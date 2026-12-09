@@ -338,6 +338,26 @@ window through Tauri channels. Polling slows to every five minutes while the win
 background and runs at once when it returns. Engine errors become a kind and a plain message that
 says what to do next.
 
+The app decides from the monitor's reports, in Rust, when to tell the person about others' work:
+
+- When a project just gained local changes (not at its first check after start) while other
+  members are working on it, it says who, since when, and that whoever shares second will be
+  asked what to keep. It does not say it again while the same members keep working since the
+  same time.
+- When a poll finds a new latest version of a project on this computer (its number changed since
+  the previous poll; the first poll after start only sets the baseline), it reads that version
+  record, one request per new version, and tells who shared it and their note. Versions the
+  person shared and moves to the trash are left out.
+
+The window shows each notice until it is dismissed, followed or no longer true. While the window
+is in the background the system's notifications show it too, through the notification plugin
+called from Rust (the window has no notification permission). New versions that arrive within
+three seconds, from any register, share one notification. Clicking one brings the window to its
+project where the system reports clicks. The person can turn system notifications off; the choice
+is kept in `preferences.json` in the app's data folder (the keychain folder in a trial), so it
+holds for this computer only. When the system refuses notifications the window still shows
+everything.
+
 `--local-storage` and `--local-keychain` start a trial: a folder stands in for the bucket, real
 setup and invite codes are refused, the window says so, and the list of registers is kept in the
 keychain folder, so each simulated computer has its own. Creating a register needs no setup code,

@@ -18,6 +18,18 @@ pub struct RegisterConfig {
     pub name: String,
     pub location: RemoteLocation,
     pub member: Author,
+    /// Files written before roles existed belong to members.
+    #[serde(default)]
+    pub role: Role,
+}
+
+/// The owner's app holds the admin credential and manages members.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Owner,
+    #[default]
+    Member,
 }
 
 impl RegisterConfig {

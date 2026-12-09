@@ -1,0 +1,160 @@
+use std::time::Duration;
+
+use ulid::Ulid;
+
+use super::fake::{ADMIN, BUCKET, FakeGoogle, PROJECT};
+use super::*;
+
+fn provisioner(google: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
+    let retry = Retry {
+        attempts: 4,
+        first_delay: Duration::ZERO,
+    };
+    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), retry)
+}
+
+fn member(name: &str) -> Author {
+    Author {
+        id: MemberId(Ulid::new()),
+        name: name.into(),
+    }
+}
+
+fn key_email(credential: &Credential) -> String {
+    let Credential::GcsServiceAccountKey(key) = credential else {
+        panic!("not a Google key");
+    };
+    let key: serde_json::Value = serde_json::from_str(key.expose()).unwrap();
+    key["client_email"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn new_member_gets_read_and_create_on_the_bucket_and_is_listed() {
+    let provisioner = provisioner(FakeGoogle::default());
+    let alex = member(&"ü".repeat(60));
+
+    let credential = provisioner.add_member(&alex).await.unwrap();
+
+    let email = key_email(&credential);
+    assert_eq!(
+        email,
+        format!(
+            "m-{}@{PROJECT}.iam.gserviceaccount.com",
+            alex.id.0.to_string().to_ascii_lowercase()
+        )
+    );
+    let principal = format!("serviceAccount:{email}");
+    for role in MEMBER_ROLES {
+        assert_eq!(
+            provisioner.api.members_of(role),
+            std::slice::from_ref(&principal)
+        );
+    }
+    assert_eq!(
+        provisioner.members().await.unwrap(),
+        [MemberAccess {
+            member: alex.id,
+            name: "ü".repeat(50),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn policy_writes_wait_for_a_new_account_and_for_concurrent_changes() {
+    let google = FakeGoogle::default();
+    {
+        let mut state = google.state();
+        state.invisible_writes = 2;
+        state.conflicting_writes = 1;
+    }
+    let provisioner = provisioner(google);
+
+    provisioner.add_member(&member("Alex")).await.unwrap();
+
+    assert_eq!(provisioner.api.members_of(MEMBER_ROLES[1]).len(), 1);
+}
+
+#[tokio::test]
+async fn failed_invite_leaves_no_account_or_grant_behind() {
+    let google = FakeGoogle::default();
+    google.state().key_creation_fails = true;
+    let before = google.state().policy.clone();
+    let provisioner = provisioner(google);
+
+    let error = provisioner.add_member(&member("Alex")).await.unwrap_err();
+
+    assert!(matches!(error, ProvisionError::Provider(_)), "{error:?}");
+    let state = provisioner.api.state();
+    assert_eq!(state.policy, before);
+    assert_eq!(state.accounts.keys().collect::<Vec<_>>(), [ADMIN]);
+}
+
+#[tokio::test]
+async fn revoke_removes_only_that_member_and_can_be_repeated() {
+    let provisioner = provisioner(FakeGoogle::default());
+    let (alex, sam) = (member("Alex"), member("Sam"));
+    provisioner.add_member(&alex).await.unwrap();
+    let kept = provisioner.add_member(&sam).await.unwrap();
+
+    provisioner.revoke(alex.id).await.unwrap();
+    provisioner.revoke(alex.id).await.unwrap();
+
+    let principal = format!("serviceAccount:{}", key_email(&kept));
+    for role in MEMBER_ROLES {
+        assert_eq!(
+            provisioner.api.members_of(role),
+            std::slice::from_ref(&principal)
+        );
+    }
+    assert_eq!(
+        provisioner
+            .api
+            .members_of(&format!("projects/{PROJECT}/roles/registerBucket")),
+        [format!("serviceAccount:{ADMIN}")]
+    );
+    let members: Vec<_> = provisioner
+        .members()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.member)
+        .collect();
+    assert_eq!(members, [sam.id]);
+}
+
+#[tokio::test]
+async fn missing_bucket_settings_are_reported() {
+    let google = FakeGoogle::default();
+    {
+        let mut state = google.state();
+        state.settings.public_access_prevented = false;
+        state.settings.aborts_incomplete_uploads = false;
+    }
+
+    let problems = provisioner(google).bucket_problems().await.unwrap();
+
+    assert_eq!(
+        problems,
+        [
+            BucketProblem::PublicAccessPossible,
+            BucketProblem::NoCleanupOfInterruptedUploads
+        ]
+    );
+}
+
+#[test]
+fn setup_command_carries_the_script_unchanged() {
+    let command = setup_command();
+    let encoded = command
+        .strip_prefix("bash -c \"$(echo ")
+        .and_then(|rest| rest.strip_suffix(" | base64 -d)\" register-setup"))
+        .unwrap();
+
+    let script = data_encoding::BASE64.decode(encoded.as_bytes()).unwrap();
+
+    assert_eq!(script, SETUP_SCRIPT.as_bytes());
+    assert!(
+        !SETUP_SCRIPT.contains('\r'),
+        "the script needs LF line endings"
+    );
+}

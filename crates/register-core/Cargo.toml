@@ -7,26 +7,29 @@ publish.workspace = true
 
 [dependencies]
 age.workspace = true
+async-trait.workspace = true
 blake3.workspace = true
 chrono.workspace = true
 data-encoding.workspace = true
+flate2.workspace = true
 futures.workspace = true
 globset.workspace = true
 keyring.workspace = true
 miniz_oxide.workspace = true
 object_store.workspace = true
+quick-xml.workspace = true
 rayon.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 ulid.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-reqwest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

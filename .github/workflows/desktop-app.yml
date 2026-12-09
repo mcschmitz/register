@@ -1,0 +1,45 @@
+name: Desktop app
+
+# Release bundles on macOS and Windows are costly on a private repository, so they are built
+# only when the app changes on the integration branch, or on request.
+on:
+  push:
+    branches: [claude/hopeful-mccarthy-7mfv3s]
+    paths:
+      - "apps/desktop/**"
+      - ".github/workflows/desktop-app.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @register/desktop tauri build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: register-${{ runner.os }}
+          path: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

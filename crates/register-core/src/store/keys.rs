@@ -26,12 +26,19 @@ pub fn version(project: ProjectId, number: u64) -> Path {
     versions(project).join(format!("{number:08}.json"))
 }
 
-pub fn activities(project: ProjectId) -> Path {
-    Path::from_iter(["activity", &project.to_string()])
+/// Flat and named by time, so that the recent events of every project are one listing.
+pub fn activities() -> Path {
+    Path::from("activity")
 }
 
-pub fn activity(project: ProjectId, event: Ulid) -> Path {
-    activities(project).join(format!("{event}.json"))
+pub fn activity(event: Ulid) -> Path {
+    activities().join(format!("{event}.json"))
+}
+
+/// The event id of an `activity/<ulid>.json` key.
+pub fn activity_id(key: &Path) -> Option<Ulid> {
+    let id = Ulid::from_string(key.filename()?.strip_suffix(".json")?).ok()?;
+    (*key == activity(id)).then_some(id)
 }
 
 /// The project a `projects/<id>` listing entry belongs to.

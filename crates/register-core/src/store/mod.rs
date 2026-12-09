@@ -14,7 +14,7 @@ use object_store::local::LocalFileSystem;
 use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::prefix::PrefixStore;
-use object_store::{ListResult, ObjectStore, ObjectStoreExt, PutMode, PutPayload};
+use object_store::{ListResult, ObjectMeta, ObjectStore, ObjectStoreExt, PutMode, PutPayload};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -139,6 +139,16 @@ impl RemoteStore {
             .list_with_delimiter(Some(prefix))
             .await
             .map_err(remote(prefix))
+    }
+
+    /// Every object below `prefix` at any depth. With `after`, only those whose key sorts after
+    /// it; the storage itself skips the others.
+    pub async fn list_all(&self, prefix: &Path, after: Option<&Path>) -> Result<Vec<ObjectMeta>> {
+        let objects = match after {
+            Some(offset) => self.inner.list_with_offset(Some(prefix), offset),
+            None => self.inner.list(Some(prefix)),
+        };
+        objects.try_collect().await.map_err(remote(prefix))
     }
 
     pub async fn exists(&self, key: &Path) -> Result<bool> {

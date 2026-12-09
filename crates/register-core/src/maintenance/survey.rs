@@ -137,6 +137,14 @@ impl Maintenance {
                 }
             }
         }
+        {
+            let listed: HashSet<&Path> = records
+                .iter()
+                .map(|(.., object)| &object.location)
+                .collect();
+            let mut cached = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+            cached.retain(|key, _| listed.contains(key));
+        }
         let read: Vec<_> = stream::iter(records)
             .map(|(project, number, object)| async move {
                 let content = self.record(project, number, &object).await?;

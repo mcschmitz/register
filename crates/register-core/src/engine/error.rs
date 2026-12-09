@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use super::view::FileProblem;
 use crate::access::{AccessError, InviteError};
-use crate::maintenance::MaintenanceError;
+use crate::maintenance::{Blocked, MaintenanceError, Unreadable};
 use crate::provision::{BucketProblem, ProvisionError, SetupCodeError};
 use crate::store::StoreError;
 use crate::versions::VersionsError;
@@ -112,11 +112,6 @@ pub enum Error {
     NewerVersionFormat { number: u64 },
     #[error("the project's record on this computer could not be read")]
     LocalRecordDamaged,
-    #[error(
-        "some versions in the register are damaged or were shared by a newer version of \
-         Register, so nothing is erased until this app can read them"
-    )]
-    UnreadableVersions,
     #[error("a file on this computer could not be read or written: {0}")]
     Io(#[from] io::Error),
 }
@@ -216,7 +211,20 @@ impl From<MaintenanceError> for Error {
         match error {
             MaintenanceError::ProjectNotFound => Self::ProjectNotFound,
             MaintenanceError::NotInTrash => Self::NotInTrash,
-            MaintenanceError::Blocked(_) => Self::UnreadableVersions,
+            // Nothing is erased while one exists; previews list them all.
+            MaintenanceError::Blocked(blocked) => match blocked.into_iter().next() {
+                Some(Blocked {
+                    number,
+                    reason: Unreadable::Damaged(reason),
+                    ..
+                }) => Self::DamagedVersion { number, reason },
+                Some(Blocked {
+                    number,
+                    reason: Unreadable::NewerFormat(_),
+                    ..
+                }) => Self::NewerVersionFormat { number },
+                None => Self::StorageFailed,
+            },
             MaintenanceError::NewerRegister => Self::NewerApp,
             MaintenanceError::CannotDelete => Self::AccessDenied,
             MaintenanceError::Versions(e) => e.into(),

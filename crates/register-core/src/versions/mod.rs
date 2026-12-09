@@ -2,10 +2,16 @@
 //! yet. Local state is recorded before and after that create, so every interruption leaves a
 //! state the next operation can resolve.
 
+mod apply;
+mod backups;
+mod operations;
+mod plan;
 mod remote;
 mod state;
 mod working_copy;
 
+#[cfg(test)]
+mod operation_tests;
 #[cfg(test)]
 mod tests;
 
@@ -23,6 +29,9 @@ use crate::model::{Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Versio
 use crate::scan::{IgnoreRules, Problem};
 use crate::store::{Progress, RemoteStore, StoreError};
 
+pub use backups::Backup;
+pub use operations::{Applied, RestoreOutcome, Restored};
+pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
 pub use working_copy::{ProjectState, Status, WorkingCopy};
 
@@ -61,7 +70,7 @@ pub enum VersionsError {
     AlreadyAProject(String),
     #[error("a project named {0:?} already exists in the register")]
     NameTaken(String),
-    #[error("some files need attention before the project can be published")]
+    #[error("some files need attention first")]
     Blocked(Vec<Problem>),
     #[error("there are no changes to publish")]
     NothingToPublish,
@@ -69,6 +78,24 @@ pub enum VersionsError {
     AlreadyInTrash,
     #[error("the project is not in the trash")]
     NotInTrash,
+    /// The version moves the project to the trash, so it has no files to bring to the folder.
+    #[error("the project is in the trash")]
+    InTrash,
+    #[error("the project is already on this computer")]
+    AlreadyDownloaded,
+    #[error("there is already a folder {0:?} with other files in it")]
+    FolderInUse(String),
+    #[error("the project has changes that are not published")]
+    UnpublishedChanges,
+    /// `path` is relative to the register folder.
+    #[error(
+        "{path:?} could not be changed; if another program is using it, close it and try again"
+    )]
+    CannotChangeFile {
+        path: String,
+        #[source]
+        source: io::Error,
+    },
     #[error("some files of the project are no longer stored")]
     MissingContent,
     #[error("version {number} of the project is damaged: {reason}")]

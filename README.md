@@ -9,6 +9,8 @@ Status: early development. See [docs/architecture.md](docs/architecture.md).
 ## Development
 
 Requires Rust (via rustup), Node 22 and pnpm.
+On Linux, building the desktop app also needs the WebKitGTK packages
+(`libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu).
 
 ```bash
 pnpm install

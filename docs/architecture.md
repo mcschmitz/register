@@ -101,7 +101,8 @@ seconds before the scan.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
   everyone's list and sits in the trash, from where any member can bring it back: that
   publishes the last version before the trash again, with `restored_from` set, once its blobs
-  are confirmed to still exist.
+  are confirmed to still exist. Local copies are not touched: each member's files stay until
+  that member frees up the space.
 - **Erase** (owner's app only): remove a trashed project's versions and every blob no remaining
   version references. Runs for projects that have been in the trash longer than the retention
   period, or immediately on the owner's request. The same pass can prune old versions.

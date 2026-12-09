@@ -1,0 +1,37 @@
+language: "typescript"
+layer: "application"
+
+fileGroups:
+  sources:
+    - "src/**/*"
+    - "public/**/*"
+    - "index.html"
+    - "package.json"
+    - "tsconfig.json"
+    - "vite.config.ts"
+  configs:
+    - "eslint.config.js"
+    - ".prettierrc.json"
+    - ".prettierignore"
+    - "src-tauri/tauri.conf.json"
+    - "src-tauri/capabilities/**/*"
+    - "/pnpm-lock.yaml"
+
+tasks:
+  format:
+    command: "pnpm run format"
+    inputs: ["@group(sources)", "@group(configs)"]
+  typecheck:
+    command: "pnpm run typecheck"
+    inputs: ["@group(sources)", "/pnpm-lock.yaml"]
+  lint:
+    command: "pnpm run lint"
+    deps: ["typecheck"]
+    inputs: ["@group(sources)", "@group(configs)"]
+  test:
+    command: "pnpm run test"
+    inputs: ["@group(sources)", "/pnpm-lock.yaml"]
+  build:
+    command: "pnpm run build"
+    inputs: ["@group(sources)", "/pnpm-lock.yaml"]
+    outputs: ["dist"]

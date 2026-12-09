@@ -23,6 +23,7 @@ keyring = "4"
 miniz_oxide = "0.9"
 notify = "9"
 object_store = { version = "0.14", features = ["aws", "azure", "gcp"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
 quick-xml = "0.42"
 rayon = "1"
 reqwest = { version = "0.13", default-features = false }

@@ -10,9 +10,9 @@ use crate::model::{ContentHash, MemberId};
 use crate::scan::{Scan, ScanCache};
 use crate::store::keys;
 
-fn no_progress(_: u64) {}
+pub(super) fn no_progress(_: u64) {}
 
-fn member(name: &str, store: &RemoteStore) -> (TempDir, Register) {
+pub(super) fn member(name: &str, store: &RemoteStore) -> (TempDir, Register) {
     let root = tempfile::tempdir().unwrap();
     let author = Author {
         id: MemberId(Ulid::new()),
@@ -22,17 +22,17 @@ fn member(name: &str, store: &RemoteStore) -> (TempDir, Register) {
     (root, register)
 }
 
-fn write(register: &Register, path: &str, content: &str) {
+pub(super) fn write(register: &Register, path: &str, content: &str) {
     let native = register.root().join(path);
     std::fs::create_dir_all(native.parent().unwrap()).unwrap();
     std::fs::write(native, content).unwrap();
 }
 
-fn rel(path: &str) -> RelPath {
+pub(super) fn rel(path: &str) -> RelPath {
     RelPath::new(path).unwrap()
 }
 
-fn entry(path: &str, content: &str) -> FileEntry {
+pub(super) fn entry(path: &str, content: &str) -> FileEntry {
     FileEntry {
         path: rel(path),
         size: content.len() as u64,
@@ -40,11 +40,11 @@ fn entry(path: &str, content: &str) -> FileEntry {
     }
 }
 
-fn paths(entries: &[FileEntry]) -> Vec<&str> {
+pub(super) fn paths(entries: &[FileEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.path.as_str()).collect()
 }
 
-async fn add_song(register: &Register) -> Version {
+pub(super) async fn add_song(register: &Register) -> Version {
     write(register, "Song/Song.als", "set 1");
     write(register, "Song/Samples/kick.wav", "kick 1");
     register
@@ -54,7 +54,7 @@ async fn add_song(register: &Register) -> Version {
 }
 
 /// Puts version 1 of the Song project in `register`, as a download would.
-async fn check_out_song(register: &Register, v1: &Version) -> WorkingCopy {
+pub(super) async fn check_out_song(register: &Register, v1: &Version) -> WorkingCopy {
     write(register, "Song/Song.als", "set 1");
     write(register, "Song/Samples/kick.wav", "kick 1");
     let mut copy = register.working_copy(v1.project).await.unwrap();
@@ -62,7 +62,11 @@ async fn check_out_song(register: &Register, v1: &Version) -> WorkingCopy {
     copy
 }
 
-async fn publish(register: &Register, project: ProjectId, message: &str) -> PublishOutcome {
+pub(super) async fn publish(
+    register: &Register,
+    project: ProjectId,
+    message: &str,
+) -> PublishOutcome {
     let mut copy = register.working_copy(project).await.unwrap();
     copy.publish(message, None, &IgnoreRules::default(), &no_progress)
         .await

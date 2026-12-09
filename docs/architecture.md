@@ -64,6 +64,13 @@ version available, or both of the last two.
 `B` = the checked-out version's manifest, `L` = the scanned folder, `R` = the latest remote
 version.
 
+Scanning a project folder skips operating-system junk, temporary files, `.register/` and the
+profile's ignore patterns (globs, case-insensitive; no `/` matches a name at any depth, a `/`
+anchors to the project folder, a trailing `/` matches folders only). Links are not followed.
+Invalid names, links, unreadable files and files that change while being read are reported and
+left out of `L`; names that clash by case are reported and kept. Hashes are reused while a file's size and modification time are
+unchanged, except for files modified in the few seconds before the scan.
+
 - **Add project**: pick a folder in the register, assign an id, publish v1.
 - **Download**: fetch a version of a project that is not on disk yet.
 - **Publish**: only when `B` is the latest version. Upload missing blobs, then create version

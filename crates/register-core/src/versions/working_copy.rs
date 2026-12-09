@@ -1,21 +1,19 @@
 use std::io;
 use std::path::PathBuf;
 
-use tokio::sync::OwnedMutexGuard;
-
 use super::state::{self, StateFile};
-use super::{PublishOutcome, Register, Result, VersionsError};
+use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, diff};
 use crate::store::{Progress, StoreError, keys};
 
-/// Exclusive use of one project's local copy within this app, until dropped.
+/// Exclusive use of one project's local copy, until dropped.
 #[derive(Debug)]
 pub struct WorkingCopy {
     pub(super) register: Register,
     pub(super) project: ProjectId,
     pub(super) state: Option<StateFile>,
-    _lock: OwnedMutexGuard<()>,
+    _lock: ProjectLock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +37,10 @@ pub struct Status {
 }
 
 impl Register {
-    /// Waits until no other operation of this app is using the project's local copy.
+    /// Waits until no other operation, of this app or another process, is using the project's
+    /// local copy.
     pub async fn working_copy(&self, project: ProjectId) -> Result<WorkingCopy> {
-        let lock = self.project_lock(project).lock_owned().await;
+        let lock = self.lock_project(project).await;
         let mut copy = WorkingCopy {
             register: self.clone(),
             project,

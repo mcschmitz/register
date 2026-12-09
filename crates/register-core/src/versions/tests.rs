@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use object_store::ObjectStoreExt;
 use object_store::memory::InMemory;
@@ -547,4 +548,28 @@ async fn a_local_record_whose_folder_is_not_a_project_folder_is_damaged() {
             "{own_folder:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn another_process_on_the_register_waits_for_a_project_in_use() {
+    let store = RemoteStore::in_memory();
+    let (dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    let other_process = Register::new(dir.path(), store.clone(), alex.author().clone());
+    let in_use = alex.working_copy(v1.project).await.unwrap();
+
+    let while_in_use = tokio::time::timeout(
+        Duration::from_millis(200),
+        other_process.working_copy(v1.project),
+    )
+    .await;
+    drop(in_use);
+    let afterwards = tokio::time::timeout(
+        Duration::from_secs(10),
+        other_process.working_copy(v1.project),
+    )
+    .await;
+
+    assert!(while_in_use.is_err());
+    assert!(afterwards.is_ok_and(|copy| copy.is_ok()));
 }

@@ -16,15 +16,17 @@ mod operation_tests;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::Utc;
+use tokio::sync::OwnedMutexGuard;
 use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::access::{names_local_dir, resolves_into_local_dir};
+use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
@@ -267,6 +269,58 @@ impl Register {
         let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
         locks.entry(project).or_default().clone()
     }
+
+    /// Waits until no other operation on the project's local copy is running, in this app or
+    /// in another process on this register folder, such as the command line next to the app.
+    pub(super) async fn lock_project(&self, project: ProjectId) -> ProjectLock {
+        let here = self.project_lock(project).lock_owned().await;
+        let path = lock_path(&self.root, project);
+        let elsewhere = tokio::task::spawn_blocking(move || {
+            let file = open_lock_file(&path)?;
+            file.lock().ok()?;
+            Some(file)
+        });
+        ProjectLock {
+            _here: here,
+            _elsewhere: elsewhere.await.ok().flatten(),
+        }
+    }
+
+    /// `None` while another operation on the project's local copy is running.
+    pub(super) fn try_lock_project(&self, project: ProjectId) -> Option<ProjectLock> {
+        let here = self.project_lock(project).try_lock_owned().ok()?;
+        let elsewhere = match open_lock_file(&lock_path(&self.root, project)) {
+            Some(file) => match file.try_lock() {
+                Ok(()) => Some(file),
+                Err(TryLockError::WouldBlock) => return None,
+                Err(TryLockError::Error(_)) => None,
+            },
+            None => None,
+        };
+        Some(ProjectLock {
+            _here: here,
+            _elsewhere: elsewhere,
+        })
+    }
+}
+
+/// Exclusive use of a project's local copy until dropped. Without a file lock, as where the
+/// file system has none, other processes are not kept out.
+#[derive(Debug)]
+pub(super) struct ProjectLock {
+    _here: OwnedMutexGuard<()>,
+    _elsewhere: Option<File>,
+}
+
+fn lock_path(root: &Path, project: ProjectId) -> PathBuf {
+    root.join(LOCAL_DIR).join("locks").join(project.to_string())
+}
+
+fn open_lock_file(path: &Path) -> Option<File> {
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    options.open(path).ok()
 }
 
 /// The name a project folder is published under: one path component, NFC-normalized.

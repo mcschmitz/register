@@ -185,19 +185,25 @@ async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
     assert_eq!(conflict.theirs.name, "Kim");
     assert_eq!(preview.backed_up, []);
     let copy = conflict.copy.clone().unwrap();
-    alex.update(song, &BTreeMap::new(), &no_progress)
-        .await
-        .unwrap();
+    // A version shared after the preview is not applied unseen.
+    write(kims, "Song/Samples/snare.wav", "snare");
+    kim.share(song, "snare", &no_progress).await.unwrap();
+    let to = preview.target_version;
+    let no_choices = BTreeMap::new();
+    let updated = alex.update(song, to, &no_choices, &no_progress).await;
+    assert_eq!(updated.unwrap().version, 2);
     assert_eq!(read(alexs, "Song/Song.als"), "kim 2");
     assert_eq!(read(&alexs.join("Song"), copy.as_str()), "alex 2");
-    assert_eq!(status(&alex, song).await, ProjectStatus::LocalChanges);
+    assert!(!alexs.join("Song/Samples/snare.wav").exists());
+    let state = status(&alex, song).await;
+    assert_eq!(state, ProjectStatus::LocalChangesAndUpdate);
 
     let preview = alex.preview_restore(song, 1).await.unwrap();
     assert_eq!(preview.backed_up, [copy]);
     let restored = alex.restore(song, 1, "", &no_progress).await.unwrap();
     assert_eq!(
         (restored.version.number, restored.version.restored_from),
-        (3, Some(1))
+        (4, Some(1))
     );
     assert_eq!(read(alexs, "Song/Song.als"), "kim 1");
     assert_eq!(alex.backups().await.unwrap().len(), 1);
@@ -205,10 +211,12 @@ async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
     kim.trash(song, "").await.unwrap();
     assert_eq!(status(&alex, song).await, ProjectStatus::InTrash);
     let back = alex.put_back(song, "").await.unwrap();
-    assert_eq!((back.number, back.restored_from), (5, Some(3)));
-    kim.update(song, &BTreeMap::new(), &no_progress)
+    assert_eq!((back.number, back.restored_from), (6, Some(4)));
+    let to = (kim.preview_update(song, &BTreeMap::new()).await.unwrap()).target_version;
+    kim.update(song, to, &BTreeMap::new(), &no_progress)
         .await
         .unwrap();
     assert_eq!(read(kims, "Song/Song.als"), "kim 1");
+    assert!(!kims.join("Song/Samples/snare.wav").exists());
     assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
 }

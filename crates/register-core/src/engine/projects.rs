@@ -18,7 +18,7 @@ use super::{Error, Register, Result};
 use crate::access::LOCAL_DIR;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile;
-use crate::scan::{self, Diff, IgnoreRules, ScanCache};
+use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
 use crate::versions::{
     Choices, HistoryEntry, ProjectState, PublishOutcome, RestoreOutcome, Status, UpdatePlan,
     VersionsError, WorkingCopy,
@@ -276,22 +276,28 @@ impl Register {
         Ok(change_preview(&plan, &status.changes, conflicts, false))
     }
 
-    /// Brings the folder to the latest version. Local changes stay; conflicts are settled by
-    /// `choices`, and those without one keep both files.
+    /// Brings the folder to version `to`, the `target_version` a preview showed, so that a
+    /// version published since is not applied unseen; it shows up as newer afterwards. Local
+    /// changes stay; conflicts are settled by `choices`, and those without one keep both files.
     pub async fn update(
         &self,
         project: ProjectId,
+        to: u64,
         choices: &BTreeMap<RelPath, ConflictChoice>,
         on_progress: OnProgress<'_>,
     ) -> Result<Applied> {
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
         let rules = downloaded_rules(&copy)?;
-        let choices = engine_choices(choices);
-        let plan = copy.preview_update(&choices, &rules).await?;
-        reporter.expect(Phase::Downloading, written(&plan));
+        let base = (copy.checked_out().ok_or(Error::NotDownloaded)?.files).clone();
+        let target = self.versions.read_version(project, to).await?;
+        reporter.expect(
+            Phase::Downloading,
+            new_content(&base, &diff(&base, &target.files)),
+        );
         let progress = |moved| reporter.transferred(moved);
-        let applied = copy.update(plan.to, &choices, &rules, &progress).await?;
+        let choices = engine_choices(choices);
+        let applied = copy.update(to, &choices, &rules, &progress).await?;
         reporter.finish();
         Ok(Applied {
             version: applied.version.number,

@@ -106,6 +106,9 @@ enum Command {
         /// Take the newer version's file for a conflicting path.
         #[arg(long, value_name = "PATH")]
         take_theirs: Vec<String>,
+        /// The version a preview showed; by default the latest.
+        #[arg(long, value_name = "VERSION")]
+        to: Option<u64>,
     },
     /// Make the folder match an old version and share that as a new version.
     Restore {
@@ -379,6 +382,7 @@ async fn on_register(
             preview,
             keep_mine,
             take_theirs,
+            to,
         } => {
             let id = find(register, project).await?;
             let mut choices = BTreeMap::new();
@@ -396,7 +400,11 @@ async fn on_register(
                 let shown = register.preview_update(id, &choices).await?;
                 out.print(&shown, change_preview_text);
             } else {
-                let applied = register.update(id, &choices, progress).await?;
+                let to = match to {
+                    Some(to) => *to,
+                    None => register.preview_update(id, &choices).await?.target_version,
+                };
+                let applied = register.update(id, to, &choices, progress).await?;
                 out.print(&applied, |a| {
                     format!("Now at v{}{}", a.version, backup_text(a.backup.as_ref()))
                 });

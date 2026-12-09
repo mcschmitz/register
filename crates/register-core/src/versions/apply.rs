@@ -15,7 +15,7 @@ use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath};
 use crate::scan::ScanCache;
-use crate::store::{DOWNLOAD_TEMP_PREFIX, Progress};
+use crate::store::{DOWNLOAD_TEMP_PREFIX, Progress, Transferred};
 
 /// One project folder and what is known about the content it may lose.
 pub(super) struct Target<'a> {
@@ -88,7 +88,10 @@ impl Target<'_> {
                     .map_err(io::Error::other)??;
             }
             if ready {
-                progress(size);
+                progress(Transferred {
+                    bytes: size,
+                    files: 1,
+                });
                 step();
             } else {
                 downloads.push((hash, dest));

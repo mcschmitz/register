@@ -8,9 +8,9 @@ use ulid::Ulid;
 use super::*;
 use crate::model::{ContentHash, MemberId};
 use crate::scan::{Scan, ScanCache};
-use crate::store::keys;
+use crate::store::{Transferred, keys};
 
-pub(super) fn no_progress(_: u64) {}
+pub(super) fn no_progress(_: Transferred) {}
 
 pub(super) fn member(name: &str, store: &RemoteStore) -> (TempDir, Register) {
     let root = tempfile::tempdir().unwrap();

@@ -265,11 +265,18 @@ visible yet.
 ## Code layout
 
 ```
-crates/register-core   engine: model, remote store, scanning, versions, working copy, access
-crates/register-cli    `register` command line, a thin wrapper used for end-to-end tests
+crates/register-core   engine: model, remote store, scanning, versions, working copy, access;
+                       its `engine` module is the facade every application uses
+crates/register-cli    `register` command line, a thin wrapper over the facade
 apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
 setup/google           Cloud Shell script that creates the owner's bucket and admin credential
 ```
+
+Applications open, create and join register folders through `engine::Engine` and work with
+projects through `engine::Register`, which also starts the activity monitor; they never choose
+ignore rules, take locks or combine the other modules. The keychain and the storage provider are passed in as trait objects, so tests and
+the command line's `--local-storage` mode, which stands a local folder in for the bucket, swap
+them out. The `two_members` test runs two members through the facade against a local folder.
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.

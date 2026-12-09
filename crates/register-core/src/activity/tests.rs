@@ -21,10 +21,10 @@ use super::*;
 use crate::model::{ActivityState, Author, MemberId, Version};
 use crate::profile::{Ableton, Profile};
 use crate::scan::{IgnoreRules, ScanCache};
-use crate::store::{RemoteStore, keys};
+use crate::store::{RemoteStore, Transferred, keys};
 use crate::versions::Register;
 
-fn no_progress(_: u64) {}
+fn no_progress(_: Transferred) {}
 
 fn member(name: &str, store: &RemoteStore) -> (TempDir, Register) {
     let root = tempfile::tempdir().unwrap();

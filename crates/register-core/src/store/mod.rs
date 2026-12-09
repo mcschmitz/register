@@ -18,7 +18,7 @@ use object_store::{ListResult, ObjectMeta, ObjectStore, ObjectStoreExt, PutMode,
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use blob::{DOWNLOAD_TEMP_PREFIX, Progress, Uploaded};
+pub use blob::{DOWNLOAD_TEMP_PREFIX, Progress, Transferred, Uploaded};
 pub use location::{Bucket, Credential, RemoteLocation, Secret};
 
 /// A register's bucket, scoped to its prefix: every key is relative to it.

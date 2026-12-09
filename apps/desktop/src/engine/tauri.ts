@@ -9,7 +9,11 @@ import {
   type CreateRegisterInput,
   type Engine,
   type EngineEvent,
+  type ErasePreview,
   type InviteDetails,
+  type InviteMade,
+  type InvitePart,
+  type Member,
   type LeftOver,
   type NewFolder,
   type OnProgress,
@@ -21,9 +25,12 @@ import {
   type RegisterId,
   type RegisterInfo,
   type Restored,
+  type SetupDetails,
   type SharePreview,
   type StorageProvider,
   type StorageSetup,
+  type StorageUsage,
+  type TrashRetention,
   type VersionInfo,
 } from "./types";
 
@@ -53,6 +60,14 @@ export class TauriEngine implements Engine {
 
   chooseFolder() {
     return call<string | null>("choose_folder");
+  }
+
+  checkSetupCode(setupCode: string) {
+    return call<SetupDetails>("check_setup_code", { setupCode });
+  }
+
+  forgetSetupCode() {
+    return call<undefined>("forget_setup_code");
   }
 
   createRegister(input: CreateRegisterInput) {
@@ -195,6 +210,50 @@ export class TauriEngine implements Engine {
 
   removeStaged(register: RegisterId, project: string) {
     return this.change<undefined>(register, "remove_staged", { register, project });
+  }
+
+  listMembers(register: RegisterId) {
+    return call<Member[]>("list_members", { register });
+  }
+
+  invite(register: RegisterId, name: string, withPassphrase: boolean) {
+    return call<InviteMade>("invite_member", { register, name, withPassphrase });
+  }
+
+  copyInvite(part: InvitePart) {
+    return call<undefined>("copy_invite", { part });
+  }
+
+  saveInvite() {
+    return call<string | null>("save_invite");
+  }
+
+  forgetCreatedInvite() {
+    return call<undefined>("forget_created_invite");
+  }
+
+  removeAccess(register: RegisterId, member: string) {
+    return call<undefined>("remove_access", { register, member });
+  }
+
+  trashRetention(register: RegisterId) {
+    return call<TrashRetention>("trash_retention", { register });
+  }
+
+  setTrashRetention(register: RegisterId, retention: TrashRetention) {
+    return this.change<TrashRetention>(register, "set_trash_retention", { register, retention });
+  }
+
+  storageUsage(register: RegisterId) {
+    return call<StorageUsage>("storage_usage", { register });
+  }
+
+  previewErase(register: RegisterId, project: string) {
+    return call<ErasePreview>("preview_erase", { register, project });
+  }
+
+  erase(register: RegisterId, project: string) {
+    return this.change<ErasePreview>(register, "erase", { register, project });
   }
 
   subscribe(listener: (event: EngineEvent) => void) {

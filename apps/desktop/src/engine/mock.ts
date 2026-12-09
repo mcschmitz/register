@@ -9,9 +9,11 @@ import {
   type CreateRegisterInput,
   type Engine,
   type EngineEvent,
+  type ErasePreview,
   type FileChange,
   type FileProblem,
   type InviteDetails,
+  type InviteMade,
   type LeftOver,
   type LiveSetInfo,
   type Member,
@@ -24,9 +26,12 @@ import {
   type RegisterEntry,
   type RegisterInfo,
   type Restored,
+  type SetupDetails,
   type SharePreview,
   type StagedContent,
   type StorageSetup,
+  type StorageUsage,
+  type TrashRetention,
   type UnreadableProject,
   type VersionInfo,
   type Warning,
@@ -51,6 +56,8 @@ interface VersionRecord {
   message: string;
   restoredFrom?: number;
   deleted: boolean;
+  /** On a trash marker: the register's setting when it was moved; absent means 30 days. */
+  trashDays?: number | null;
   files: Files;
 }
 
@@ -75,6 +82,10 @@ interface MockRegister {
   newFolders: (NewFolder & { files: Files; warnings?: Warning[] })[];
   backups: BackupInfo[];
   staged: StagedContent[];
+  /** Everyone with access except the owner. */
+  members: Member[];
+  /** Null keeps projects in the trash until the owner erases them. */
+  trashDays: number | null;
 }
 
 export interface MockOptions {
@@ -92,7 +103,9 @@ export class MockEngine implements Engine {
   private listeners = new Set<(event: EngineEvent) => void>();
   private readonly delayScale: number;
   private readonly trial: boolean;
-  private invite: { code: string } | null = null;
+  private checkedInvite: { code: string } | null = null;
+  private setup: SetupDetails | null = null;
+  private created: InviteMade | null = null;
   private nextId = 1;
 
   constructor(options: MockOptions = {}) {
@@ -135,13 +148,50 @@ export class MockEngine implements Engine {
     return this.settle("/Users/mia/Projects/Register");
   }
 
-  async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
-    await this.wait(600);
-    if (this.trial ? input.setupCode !== "" : input.setupCode.trim().length < 12) {
+  async checkSetupCode(setupCode: string): Promise<SetupDetails> {
+    await this.wait(300);
+    this.setup = null;
+    const code = setupCode.trim().toLowerCase();
+    if (this.trial) {
+      throw new EngineError(
+        "trial-mode",
+        "This is the trial version of Register. It only works with trial registers, not with real invite or setup codes. Start Register normally to use them.",
+      );
+    }
+    if (code.startsWith("register1-")) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "This is an invite code. Use it to join a register instead.",
+      );
+    }
+    if (!code.startsWith("register-setup1-") || code.length < 30) {
       throw new EngineError(
         "setup-code-invalid",
         "The setup code is incomplete or was changed. Copy the whole code again.",
       );
+    }
+    this.setup = { storage: { provider: "google", name: "register-k3x9q2mz", host: null } };
+    return structuredClone(this.setup);
+  }
+
+  forgetSetupCode(): Promise<void> {
+    this.setup = null;
+    return this.settle(undefined);
+  }
+
+  async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
+    await this.wait(900);
+    const setup = this.trial
+      ? {
+          storage: {
+            provider: "amazon" as const,
+            name: "local-folder",
+            host: "local-folder.invalid",
+          },
+        }
+      : this.setup;
+    if (!setup) {
+      throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
     }
     const register = emptyRegister({
       id: this.id("reg"),
@@ -149,8 +199,10 @@ export class MockEngine implements Engine {
       folder: input.folder,
       me: { id: this.id("mem"), name: input.myName },
       isOwner: true,
-      storage: { provider: "google", name: "register-mia-7f3k", host: null },
+      storage: setup.storage,
     });
+    register.trashDays = input.trashRetention === "never" ? null : input.trashRetention.days;
+    this.setup = null;
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
     return register.info;
@@ -159,7 +211,7 @@ export class MockEngine implements Engine {
   async checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails> {
     await this.wait(300);
     const code = inviteCode.trim();
-    this.invite = null;
+    this.checkedInvite = null;
     if (code.length < 20) {
       throw new EngineError(
         "invite-code-invalid",
@@ -172,7 +224,7 @@ export class MockEngine implements Engine {
         "This invite code is protected by a passphrase. Enter the passphrase you were given.",
       );
     }
-    this.invite = { code };
+    this.checkedInvite = { code };
     return {
       register: "reg-tour",
       registerName: INVITED_REGISTER,
@@ -182,19 +234,19 @@ export class MockEngine implements Engine {
   }
 
   forgetInvite(): Promise<void> {
-    this.invite = null;
+    this.checkedInvite = null;
     return this.settle(undefined);
   }
 
   async joinRegister(folder: string): Promise<RegisterInfo> {
     await this.wait(600);
-    if (!this.invite) {
+    if (!this.checkedInvite) {
       throw new EngineError(
         "invite-code-invalid",
         "Paste the invite code again, then check where it leads.",
       );
     }
-    this.invite = null;
+    this.checkedInvite = null;
     const register = emptyRegister({
       id: "reg-tour",
       name: INVITED_REGISTER,
@@ -517,6 +569,7 @@ export class MockEngine implements Engine {
       createdAt: now(),
       message,
       deleted: true,
+      trashDays: register.trashDays,
       files: new Map(),
     };
     p.versions.push(record);
@@ -567,6 +620,104 @@ export class MockEngine implements Engine {
     this.changed(registerId);
   }
 
+  listMembers(registerId: string): Promise<Member[]> {
+    return this.settle(this.owned(registerId).members);
+  }
+
+  async invite(registerId: string, name: string, withPassphrase: boolean): Promise<InviteMade> {
+    await this.wait(700);
+    const register = this.owned(registerId);
+    this.created = null;
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > 100) {
+      throw new EngineError(
+        "invalid-name",
+        "Names can’t be empty or very long. Choose another name.",
+      );
+    }
+    register.members.push({ id: this.id("mem"), name: trimmed });
+    this.created = {
+      member: trimmed,
+      passphrase: withPassphrase ? mockPassphrase() : null,
+      codeLength: 3012,
+    };
+    return structuredClone(this.created);
+  }
+
+  copyInvite(): Promise<void> {
+    if (!this.created) return Promise.reject(inviteGone());
+    return this.settle(undefined);
+  }
+
+  saveInvite(): Promise<string | null> {
+    if (!this.created) return Promise.reject(inviteGone());
+    return this.settle(`/Users/mia/Downloads/Invite for ${this.created.member}.txt`);
+  }
+
+  forgetCreatedInvite(): Promise<void> {
+    this.created = null;
+    return this.settle(undefined);
+  }
+
+  async removeAccess(registerId: string, member: string): Promise<void> {
+    await this.wait(500);
+    const register = this.owned(registerId);
+    register.members = register.members.filter((m) => m.id !== member);
+  }
+
+  trashRetention(registerId: string): Promise<TrashRetention> {
+    const days = this.register(registerId).trashDays;
+    return this.settle(days === null ? "never" : { days });
+  }
+
+  async setTrashRetention(registerId: string, retention: TrashRetention): Promise<TrashRetention> {
+    await this.wait(300);
+    this.owned(registerId).trashDays = retention === "never" ? null : retention.days;
+    this.changed(registerId);
+    return retention;
+  }
+
+  storageUsage(registerId: string): Promise<StorageUsage> {
+    const register = this.register(registerId);
+    const projects = register.projects
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        inTrash: latestVersion(p).deleted,
+        versions: p.versions.length,
+        sizeBytes: storedBytes(p),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return this.settle({
+      projects,
+      totalBytes: projects.reduce((total, p) => total + p.sizeBytes, 0),
+    });
+  }
+
+  previewErase(registerId: string, projectId: string): Promise<ErasePreview> {
+    const p = this.project(registerId, projectId);
+    if (!latestVersion(p).deleted) {
+      return Promise.reject(
+        new EngineError("not-in-trash", "Someone already put this project back."),
+      );
+    }
+    return this.settle({
+      project: p.id,
+      name: p.name,
+      versions: p.versions.length,
+      freesBytes: storedBytes(p),
+    });
+  }
+
+  async erase(registerId: string, projectId: string): Promise<ErasePreview> {
+    const preview = await this.previewErase(registerId, projectId);
+    await this.wait(800);
+    const register = this.owned(registerId);
+    register.projects = register.projects.filter((p) => p.id !== projectId);
+    this.changed(registerId);
+    return preview;
+  }
+
   subscribe(listener: (event: EngineEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -595,6 +746,14 @@ export class MockEngine implements Engine {
   private register(id: string): MockRegister {
     const register = this.registers.find((r) => r.info.id === id);
     if (!register) throw new EngineError("register-not-open", "This register isn’t open.");
+    return register;
+  }
+
+  private owned(id: string): MockRegister {
+    const register = this.register(id);
+    if (!register.info.isOwner) {
+      throw new EngineError("not-owner", "Only the owner of the register can do this.");
+    }
     return register;
   }
 
@@ -668,7 +827,45 @@ export class MockEngine implements Engine {
 }
 
 function emptyRegister(info: RegisterInfo): MockRegister {
-  return { info, projects: [], unreadable: [], newFolders: [], backups: [], staged: [] };
+  return {
+    info,
+    projects: [],
+    unreadable: [],
+    newFolders: [],
+    backups: [],
+    staged: [],
+    members: [],
+    trashDays: 30,
+  };
+}
+
+function inviteGone() {
+  return new EngineError(
+    "invite-gone",
+    "This invite is no longer here. Make a new one from the list of people.",
+  );
+}
+
+function mockPassphrase() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const group = () =>
+    Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+  return [group(), group(), group(), group()].join("-");
+}
+
+function erasedOn(marker: VersionRecord): string | null {
+  const days = marker.trashDays === undefined ? 30 : marker.trashDays;
+  if (days === null) return null;
+  return new Date(Date.parse(marker.createdAt) + days * 86_400_000).toISOString();
+}
+
+/** Distinct content across all versions, as the online storage keeps it. */
+function storedBytes(p: MockProject): number {
+  const seen = new Map<string, number>();
+  for (const v of p.versions) {
+    for (const [path, f] of v.files) seen.set(`${path}\u0000${f.content}`, f.size);
+  }
+  return [...seen.values()].reduce((total, size) => total + size, 0);
 }
 
 function latestVersion(p: MockProject): VersionRecord {
@@ -714,6 +911,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     localVersion: p.local?.base ?? null,
     localChanges: changes.length > 0 ? counts(changes) : null,
     trashedAt: latest.deleted ? latest.createdAt : null,
+    erasedOn: latest.deleted ? erasedOn(latest) : null,
     folder: p.local ? `${register.info.folder}/${p.name}` : null,
     activity: p.activity,
   };
@@ -1323,6 +1521,8 @@ function demoRegisters(): MockRegister[] {
       project("Festival Posters", posters, "none"),
       project("Old Website Mockups", oldSite, { base: 1 }),
     ],
+    members: [ALEX, SAM, JO],
+    trashDays: 30,
     newFolders: [
       {
         name: "Untitled Idea 12",
@@ -1408,6 +1608,8 @@ function demoRegisters(): MockRegister[] {
       ),
     ],
     newFolders: [],
+    members: [],
+    trashDays: 60,
   };
 
   return [studio, shortFilm];

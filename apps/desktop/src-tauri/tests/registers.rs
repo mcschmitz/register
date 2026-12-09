@@ -4,18 +4,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use register_core::engine::{ActivityUpdate, Engine, local};
-use register_desktop::{Event, RegisterEntry, Registers, Unavailable};
+use register_core::engine::{ActivityUpdate, Engine, TrashRetention, local};
+use register_desktop::{Event, InvitePart, RegisterEntry, Registers, Unavailable};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
 
 /// One simulated computer sharing `storage` with the others.
 fn computer(storage: &Path, home: &Path) -> Registers {
+    started(storage, home, true)
+}
+
+fn started(storage: &Path, home: &Path, trial: bool) -> Registers {
     let engine = Engine::new(
         Arc::new(local::Keys(home.join("keys"))),
         Arc::new(local::Folder(storage.to_path_buf())),
     );
-    Registers::start(engine, true, &home.join("app")).unwrap()
+    Registers::start(engine, trial, &home.join("app")).unwrap()
 }
 
 fn picked(registers: &Registers, folder: PathBuf) -> PathBuf {
@@ -35,13 +39,16 @@ async fn reopens_its_registers_and_copes_with_a_moved_folder() {
     let not_picked = files.path().join("Elsewhere");
     std::fs::create_dir_all(&not_picked).unwrap();
     let refused = app
-        .create("Band", "Mia", &not_picked, "")
+        .create("Band", "Mia", &not_picked, TrashRetention::DEFAULT)
         .await
         .unwrap_err();
     assert_eq!(refused.kind, "choose-folder");
 
     let folder = picked(&app, files.path().join("Band"));
-    let created = app.create("Band", "Mia", &folder, "").await.unwrap();
+    let created = app
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
     drop(app);
     let saved = std::fs::read_to_string(home.path().join("app/registers.json")).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
@@ -70,13 +77,12 @@ async fn joins_with_the_invite_it_showed_and_then_lets_go_of_it() {
     let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let owner = computer(storage.path(), owner_home.path());
     let folder = picked(&owner, owner_home.path().join("Band"));
-    let band = owner.create("Band", "Mia", &folder, "").await.unwrap();
-    let code = owner
-        .get(band.id)
-        .unwrap()
-        .invite("Alex", None)
+    let band = owner
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
+    owner.invite(band.id, "Alex", false).await.unwrap();
+    let code = owner.created_invite(InvitePart::Code).unwrap();
 
     let member = computer(storage.path(), member_home.path());
     let details = member.check_invite(code.expose(), None).unwrap();
@@ -96,15 +102,97 @@ async fn joins_with_the_invite_it_showed_and_then_lets_go_of_it() {
 }
 
 #[tokio::test]
-async fn a_trial_refuses_real_setup_codes() {
+async fn creates_only_with_a_setup_code_it_checked_and_never_in_a_trial() {
+    let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let app = started(storage.path(), home.path(), false);
+    let folder = picked(&app, home.path().join("Band"));
+    let unchecked = app
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap_err();
+    assert_eq!(unchecked.kind, "setup-code-invalid");
+    let damaged = app.check_setup_code("register-setup1-abc").unwrap_err();
+    assert_eq!(damaged.kind, "setup-code-invalid");
+
+    let trial = computer(storage.path(), home.path());
+    let refused = trial.check_setup_code("register-setup1-abc").unwrap_err();
+    assert_eq!(refused.kind, "trial-mode");
+}
+
+#[tokio::test]
+async fn keeps_the_trash_setting_chosen_when_creating() {
     let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let app = computer(storage.path(), home.path());
     let folder = picked(&app, home.path().join("Band"));
-    let refused = app
-        .create("Band", "Mia", &folder, "register-setup1-abc")
+    let band = (app.create("Band", "Mia", &folder, TrashRetention::Never))
         .await
-        .unwrap_err();
-    assert_eq!(refused.kind, "trial-mode");
+        .unwrap();
+    let retention = app.get(band.id).unwrap().trash_retention().await.unwrap();
+    assert_eq!(retention, TrashRetention::Never);
+}
+
+#[tokio::test]
+async fn saves_an_invite_that_opens_only_with_its_generated_passphrase() {
+    let storage = TempDir::new().unwrap();
+    let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let owner = computer(storage.path(), owner_home.path());
+    let folder = picked(&owner, owner_home.path().join("Band"));
+    let band = owner
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+
+    let made = owner.invite(band.id, "Alex", true).await.unwrap();
+    let passphrase = made.passphrase.unwrap();
+    let groups: Vec<&str> = passphrase.split('-').collect();
+    assert!(groups.len() == 4 && groups.iter().all(|g| g.len() == 4));
+    assert_eq!(
+        owner.created_invite_file_name().unwrap(),
+        "Invite to Band for Alex.txt"
+    );
+    let file = owner_home.path().join("invite.txt");
+    owner.save_created_invite(&file).unwrap();
+    owner.forget_created_invite();
+    assert_eq!(
+        owner.created_invite(InvitePart::Code).unwrap_err().kind,
+        "invite-gone"
+    );
+
+    let code = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(code.trim().len(), made.code_length);
+    let member = computer(storage.path(), member_home.path());
+    assert_eq!(
+        member.check_invite(&code, None).unwrap_err().kind,
+        "passphrase-needed"
+    );
+    let details = member.check_invite(&code, Some(&passphrase)).unwrap();
+    assert_eq!(details.member.name, "Alex");
+}
+
+#[tokio::test]
+async fn lets_only_the_owner_see_and_remove_members() {
+    let storage = TempDir::new().unwrap();
+    let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let owner = computer(storage.path(), owner_home.path());
+    let folder = picked(&owner, owner_home.path().join("Band"));
+    let band = owner
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    owner.invite(band.id, "Alex", false).await.unwrap();
+    let code = owner.created_invite(InvitePart::Code).unwrap();
+    let member = computer(storage.path(), member_home.path());
+    member.check_invite(code.expose(), None).unwrap();
+    let folder = picked(&member, member_home.path().join("Band"));
+    member.join(&folder).await.unwrap();
+
+    assert_eq!(member.members(band.id).await.unwrap_err().kind, "not-owner");
+    let members = owner.members(band.id).await.unwrap();
+    let [alex] = &members[..] else {
+        panic!("expected Alex alone, got {members:?}");
+    };
+    owner.remove_access(band.id, alex.id).await.unwrap();
+    assert!(owner.members(band.id).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -116,7 +204,9 @@ async fn shows_only_folders_inside_open_registers() {
     );
     let app = computer(storage.path(), home.path());
     let folder = picked(&app, home.path().join("Band"));
-    app.create("Band", "Mia", &folder, "").await.unwrap();
+    app.create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
     std::fs::create_dir(folder.join("Song")).unwrap();
 
     assert!(app.inside_open_register(&folder.join("Song")).is_ok());
@@ -136,7 +226,10 @@ async fn passes_monitor_updates_on_with_their_register() {
         let _ = sender.send(event);
     }));
     let folder = picked(&app, home.path().join("Band"));
-    let band = app.create("Band", "Mia", &folder, "").await.unwrap();
+    let band = app
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
 
     let watching = tokio::time::timeout(Duration::from_secs(10), async {
         loop {

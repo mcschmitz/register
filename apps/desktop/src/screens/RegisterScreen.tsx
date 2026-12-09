@@ -1,4 +1,4 @@
-import { CloudOff, FolderPlus } from "lucide-react";
+import { CloudOff, FolderPlus, Settings as SettingsIcon, UserPlus, Users } from "lucide-react";
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, type Route } from "../app/route";
@@ -7,17 +7,24 @@ import { useEngine, useLive, useUnreachable } from "../engine/context";
 import type { ProjectSummary, RegisterInfo } from "../engine/types";
 import { AddProjectDialog } from "../dialogs/AddProjectDialog";
 import { ConfirmFreeUpSpace, ConfirmMoveToTrash, ConfirmPutBack } from "../dialogs/ConfirmDialogs";
+import { EraseDialog } from "../dialogs/EraseDialog";
+import { InviteDialog } from "../dialogs/InviteDialog";
 import { RestoreDialog } from "../dialogs/RestoreDialog";
 import { ShareDialog } from "../dialogs/ShareDialog";
 import { UpdateDialog } from "../dialogs/UpdateDialog";
 import { Skeleton, errorMessage } from "../ui/ui";
 import { Backups } from "./Backups";
+import { NotOwner, People } from "./People";
 import { ProjectDetail } from "./ProjectDetail";
 import { ProjectList } from "./ProjectList";
+import { Settings } from "./Settings";
 
 export type DialogRequest =
-  | { kind: "add" }
-  | { kind: "share" | "update" | "free" | "trash" | "put-back"; project: ProjectSummary }
+  | { kind: "add" | "invite" }
+  | {
+      kind: "share" | "update" | "free" | "trash" | "put-back" | "erase";
+      project: ProjectSummary;
+    }
   | { kind: "restore"; project: ProjectSummary; version: number };
 
 export interface Actions {
@@ -33,11 +40,12 @@ export function RegisterScreen({
 }: {
   register: RegisterInfo;
   showAllRegisters: boolean;
-  route: Extract<Route, { screen: "register" | "trash" | "backups" }>;
+  route: Extract<Route, { screen: "register" | "trash" | "backups" | "people" | "settings" }>;
 }) {
   const engine = useEngine();
   const tasks = useTasks();
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
+  const [invited, setInvited] = useState(0);
   const projects = useLive(
     (e) => e.listProjects(register.id),
     `projects:${register.id}`,
@@ -45,7 +53,9 @@ export function RegisterScreen({
   );
   const unreachable = useUnreachable(register.id);
   const inTrash = route.screen === "trash";
-  const projectId = route.screen === "backups" ? undefined : route.projectId;
+  const projectId =
+    route.screen === "register" || route.screen === "trash" ? route.projectId : undefined;
+  const page = route.screen === "register" || route.screen === "trash" ? null : route.screen;
 
   const actions: Actions = {
     open: setDialog,
@@ -80,7 +90,18 @@ export function RegisterScreen({
         ? { href: href({ screen: "registers" }), label: "Registers" }
         : undefined
       : { href: href({ screen: "register", registerId: register.id }), label: "Projects" };
-  const title = inTrash ? "Trash" : route.screen === "backups" ? "Backups" : register.name;
+  const titles = { backups: "Backups", people: "People", settings: "Settings" };
+  const title = inTrash ? "Trash" : page ? titles[page] : register.name;
+  const pageLink = (screen: "people" | "settings", label: string, Icon: typeof Users) => (
+    <a
+      className="button button-quiet"
+      href={href({ screen, registerId: register.id })}
+      aria-label={label}
+    >
+      <Icon aria-hidden size={18} />
+      <span className="hide-narrow">{label}</span>
+    </a>
+  );
 
   return (
     <>
@@ -89,17 +110,35 @@ export function RegisterScreen({
         back={back}
         title={<h1 className="topbar-title">{title}</h1>}
         actions={
-          route.screen === "register" && (
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => {
-                setDialog({ kind: "add" });
-              }}
-            >
-              <FolderPlus aria-hidden size={18} />
-              <span className="hide-narrow">Add project</span>
-            </button>
+          route.screen === "register" ? (
+            <>
+              {register.isOwner && pageLink("people", "People", Users)}
+              {pageLink("settings", "Settings", SettingsIcon)}
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  setDialog({ kind: "add" });
+                }}
+              >
+                <FolderPlus aria-hidden size={18} />
+                <span className="hide-narrow">Add project</span>
+              </button>
+            </>
+          ) : (
+            route.screen === "people" &&
+            register.isOwner && (
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  setDialog({ kind: "invite" });
+                }}
+              >
+                <UserPlus aria-hidden size={18} />
+                <span className="hide-narrow">Invite someone</span>
+              </button>
+            )
           )
         }
       />
@@ -112,6 +151,14 @@ export function RegisterScreen({
       )}
       {route.screen === "backups" ? (
         <Backups register={register} actions={actions} />
+      ) : route.screen === "people" ? (
+        register.isOwner ? (
+          <People register={register} reload={invited} />
+        ) : (
+          <NotOwner />
+        )
+      ) : route.screen === "settings" ? (
+        <Settings register={register} />
       ) : projects.state === "ready" ? (
         <div className={projectId ? "split has-detail" : "split"}>
           <ProjectList
@@ -178,6 +225,18 @@ export function RegisterScreen({
       )}
       {dialog?.kind === "trash" && (
         <ConfirmMoveToTrash register={register} project={dialog.project} onClose={close} />
+      )}
+      {dialog?.kind === "erase" && (
+        <EraseDialog register={register} project={dialog.project} onClose={close} />
+      )}
+      {dialog?.kind === "invite" && (
+        <InviteDialog
+          register={register}
+          onClose={close}
+          onInvited={() => {
+            setInvited((n) => n + 1);
+          }}
+        />
       )}
       {dialog?.kind === "put-back" && (
         <ConfirmPutBack register={register} project={dialog.project} onClose={close} />

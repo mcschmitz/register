@@ -35,7 +35,7 @@ pub struct Storage {
 }
 
 impl Storage {
-    pub(super) fn of(location: &RemoteLocation) -> Self {
+    pub fn of(location: &RemoteLocation) -> Self {
         let (provider, name, endpoint) = match &location.bucket {
             Bucket::Gcs { bucket } => (StorageProvider::Google, bucket.clone(), None),
             Bucket::S3 {

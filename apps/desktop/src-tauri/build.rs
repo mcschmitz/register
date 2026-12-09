@@ -6,6 +6,8 @@ const COMMANDS: &[&str] = &[
     "list_registers",
     "open_storage_setup",
     "choose_folder",
+    "check_setup_code",
+    "forget_setup_code",
     "create_register",
     "check_invite",
     "forget_invite",
@@ -31,6 +33,17 @@ const COMMANDS: &[&str] = &[
     "left_over",
     "remove_backup",
     "remove_staged",
+    "list_members",
+    "invite_member",
+    "copy_invite",
+    "save_invite",
+    "forget_created_invite",
+    "remove_access",
+    "trash_retention",
+    "set_trash_retention",
+    "storage_usage",
+    "preview_erase",
+    "erase",
 ];
 
 fn main() {

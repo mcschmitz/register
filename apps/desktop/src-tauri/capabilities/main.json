@@ -9,6 +9,8 @@
     "allow-list-registers",
     "allow-open-storage-setup",
     "allow-choose-folder",
+    "allow-check-setup-code",
+    "allow-forget-setup-code",
     "allow-create-register",
     "allow-check-invite",
     "allow-forget-invite",
@@ -33,6 +35,17 @@
     "allow-put-back",
     "allow-left-over",
     "allow-remove-backup",
-    "allow-remove-staged"
+    "allow-remove-staged",
+    "allow-list-members",
+    "allow-invite-member",
+    "allow-copy-invite",
+    "allow-save-invite",
+    "allow-forget-created-invite",
+    "allow-remove-access",
+    "allow-trash-retention",
+    "allow-set-trash-retention",
+    "allow-storage-usage",
+    "allow-preview-erase",
+    "allow-erase"
   ]
 }

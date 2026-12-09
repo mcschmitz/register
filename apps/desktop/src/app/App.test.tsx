@@ -153,6 +153,91 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
   });
 
+  it("walks the owner through creating a register and lets go of the setup code", async () => {
+    const { engine, user } = renderApp("#/create");
+    const checkSetupCode = vi.spyOn(engine, "checkSetupCode");
+    const createRegister = vi.spyOn(engine, "createRegister");
+    await user.click(await screen.findByRole("button", { name: "Start" }));
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Open Google Cloud" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(screen.getByRole("button", { name: "Copy command" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "I have the code" }));
+    const code = "register-setup1-abcdefghijklmnopqrstuvwxyz";
+    await user.type(screen.getByLabelText("Setup code"), code);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    expect(await screen.findByText(/register-k3x9q2mz/)).toBeInTheDocument();
+    expect(checkSetupCode).toHaveBeenCalledWith(code);
+    expect(screen.queryByLabelText("Setup code")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.type(screen.getByLabelText("Register name"), "Tide Pool");
+    await user.type(screen.getByLabelText("Your name"), "Mia");
+    await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await user.selectOptions(
+      screen.getByLabelText("Keep projects in the trash for"),
+      "Never erase automatically",
+    );
+    await user.click(await screen.findByRole("button", { name: "Create register" }));
+    expect(await screen.findByRole("heading", { name: "Tide Pool" })).toBeInTheDocument();
+    expect(createRegister).toHaveBeenCalledWith({
+      name: "Tide Pool",
+      myName: "Mia",
+      folder: "/Users/mia/Projects/Register",
+      trashRetention: "never",
+    });
+  });
+
+  it("invites with a generated passphrase and removes a member’s access", async () => {
+    const { engine, user } = renderApp(`${studio}/people`);
+    const copyInvite = vi.spyOn(engine, "copyInvite");
+    const forget = vi.spyOn(engine, "forgetCreatedInvite");
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
+    await user.type(within(dialog).getByLabelText("Their name"), "Robin");
+    await user.click(within(dialog).getByRole("checkbox", { name: /passphrase/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Make invite" }));
+    const ready = await screen.findByRole("dialog", { name: "Invite for Robin" });
+    expect(within(ready).getByRole("region", { name: "Passphrase" })).toHaveTextContent(
+      /[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}/,
+    );
+    await user.click(within(ready).getByRole("button", { name: "Copy invite code" }));
+    expect(copyInvite).toHaveBeenCalledWith("code");
+    await user.click(within(ready).getByRole("button", { name: "Done" }));
+    expect(forget).toHaveBeenCalled();
+    const people = screen.getByRole("main", { name: "People" });
+    expect(await within(people).findByText("Robin")).toBeInTheDocument();
+
+    await user.click(within(people).getByRole("button", { name: "Remove access: Alex" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove Alex’s access?" });
+    expect(confirm).toHaveTextContent("nothing is removed from Alex’s computer");
+    await user.click(within(confirm).getByRole("button", { name: "Remove access" }));
+    await screen.findByText("Alex no longer has access to Harbour Lane Studio.");
+    expect(within(people).queryByText("Alex")).not.toBeInTheDocument();
+  });
+
+  it("keeps the owner’s controls from other members", async () => {
+    const { user } = renderApp("#/r/reg-film");
+    await screen.findByRole("main", { name: "Projects" });
+    expect(screen.queryByRole("link", { name: "People" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByText(/Only the owner can change this/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  });
+
+  it("shows when a trashed project is erased and erases it on request", async () => {
+    const { user } = renderApp(`${studio}/trash`);
+    const trash = await screen.findByRole("main", { name: "Trash" });
+    expect(within(trash).getByText(/^Erased for good on/)).toBeInTheDocument();
+    await user.click(within(trash).getByRole("link", { name: "Old Website Mockups" }));
+    await user.click(await (await projectPane()).findByRole("button", { name: "Erase now…" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Erase Old Website Mockups for good?",
+    });
+    expect(await within(dialog).findByText("Register can’t undo this.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Erase for good" }));
+    expect(await within(trash).findByText("The trash is empty.")).toBeInTheDocument();
+  });
+
   it("says when the online storage can’t be reached", async () => {
     const { engine } = renderApp(studio);
     await screen.findByRole("main", { name: "Projects" });

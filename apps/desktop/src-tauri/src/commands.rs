@@ -4,19 +4,21 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, Applied, BackupInfo, ChangePreview, ConflictChoice, InviteDetails, NewFolder, Progress,
-    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
-    RelPath, Restored, SharePreview, StagedContent, StorageProvider, StorageSetup, VersionInfo,
+    self, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview, InviteDetails, Member,
+    MemberId, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register,
+    RegisterId, RegisterInfo, RelPath, Restored, SharePreview, StagedContent, Storage,
+    StorageProvider, StorageSetup, StorageUsage, TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::problem::Problem;
 use crate::progress::Throttled;
-use crate::registers::{Event, RegisterEntry, Registers};
+use crate::registers::{Event, InviteMade, InvitePart, RegisterEntry, Registers};
 
 type Answer<T> = Result<T, Problem>;
 
@@ -66,14 +68,34 @@ pub async fn choose_folder(
     Ok(Some(folder))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupDetails {
+    storage: Storage,
+}
+
+/// Checks a setup code and keeps it for `create_register`, so the window can drop it.
+#[tauri::command]
+pub fn check_setup_code(
+    registers: State<'_, Registers>,
+    setup_code: String,
+) -> Answer<SetupDetails> {
+    let storage = registers.check_setup_code(&setup_code)?;
+    Ok(SetupDetails { storage })
+}
+
+#[tauri::command]
+pub fn forget_setup_code(registers: State<'_, Registers>) {
+    registers.forget_setup_code();
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateInput {
     name: String,
     my_name: String,
     folder: PathBuf,
-    /// Not kept anywhere; parsed and dropped.
-    setup_code: String,
+    trash_retention: TrashRetention,
 }
 
 #[tauri::command]
@@ -85,7 +107,7 @@ pub async fn create_register(
         &input.name,
         &input.my_name,
         &input.folder,
-        &input.setup_code,
+        input.trash_retention,
     ))
     .await
 }
@@ -353,6 +375,122 @@ pub async fn remove_staged(
     project: ProjectId,
 ) -> Answer<()> {
     Ok(registers.get(register)?.remove_staged(project).await?)
+}
+
+#[tauri::command]
+pub async fn list_members(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<Vec<Member>> {
+    registers.members(register).await
+}
+
+/// The invite code stays in the app; the window copies or saves it with the commands below.
+#[tauri::command]
+pub async fn invite_member(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    name: String,
+    with_passphrase: bool,
+) -> Answer<InviteMade> {
+    registers.invite(register, &name, with_passphrase).await
+}
+
+#[tauri::command]
+pub fn copy_invite(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    part: InvitePart,
+) -> Answer<()> {
+    let text = registers.created_invite(part)?;
+    app.clipboard()
+        .write_text(text.expose().to_owned())
+        .map_err(|_| {
+            Problem::new(
+                "cannot-copy",
+                "This computer didn’t let Register copy. Save the invite as a file instead.",
+            )
+        })
+}
+
+/// Asks where to save the invite code in the system's save dialog; `None` when cancelled.
+#[tauri::command]
+pub async fn save_invite(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+) -> Answer<Option<PathBuf>> {
+    let name = registers.created_invite_file_name()?;
+    let picked = (app.dialog().file())
+        .set_file_name(name)
+        .add_filter("Text", &["txt"])
+        .blocking_save_file();
+    let Some(path) = picked.and_then(|picked| picked.into_path().ok()) else {
+        return Ok(None);
+    };
+    registers.save_created_invite(&path)?;
+    Ok(Some(path))
+}
+
+#[tauri::command]
+pub fn forget_created_invite(registers: State<'_, Registers>) {
+    registers.forget_created_invite();
+}
+
+#[tauri::command]
+pub async fn remove_access(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    member: MemberId,
+) -> Answer<()> {
+    registers.remove_access(register, member).await
+}
+
+#[tauri::command]
+pub async fn trash_retention(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<TrashRetention> {
+    Ok(registers.get(register)?.trash_retention().await?)
+}
+
+/// For the owner; returns the setting as stored.
+#[tauri::command]
+pub async fn set_trash_retention(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    retention: TrashRetention,
+) -> Answer<TrashRetention> {
+    Ok(registers
+        .get(register)?
+        .set_trash_retention(retention)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn storage_usage(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<StorageUsage> {
+    Ok(registers.get(register)?.storage_usage().await?)
+}
+
+#[tauri::command]
+pub async fn preview_erase(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<ErasePreview> {
+    Ok(registers.get(register)?.preview_erase(project).await?)
+}
+
+/// For the owner: erases a project in the trash for good.
+#[tauri::command]
+pub async fn erase(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<ErasePreview> {
+    Ok(registers.get(register)?.erase(project).await?)
 }
 
 fn reporter(channel: &Channel<Progress>) -> Throttled<impl Fn(Progress) + Send + Sync + '_> {

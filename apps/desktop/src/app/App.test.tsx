@@ -19,7 +19,7 @@ function renderApp(hash: string, engine = new MockEngine({ delayScale: 0 })) {
   return { engine, user: userEvent.setup() };
 }
 
-const band = "#/r/reg-night-owls";
+const studio = "#/r/reg-harbour-lane";
 
 async function projectPane() {
   return within(await screen.findByRole("region", { name: "Project" }));
@@ -27,7 +27,7 @@ async function projectPane() {
 
 describe("App", () => {
   it("shows every project state in plain words", async () => {
-    renderApp(band);
+    renderApp(studio);
     const list = await screen.findByRole("main", { name: "Projects" });
     for (const status of [
       "up-to-date",
@@ -46,29 +46,29 @@ describe("App", () => {
   });
 
   it("gets the latest version with the conflict choice the user made", async () => {
-    const { engine, user } = renderApp(`${band}/p/prj-3`);
+    const { engine, user } = renderApp(`${studio}/p/prj-3`);
     const update = vi.spyOn(engine, "update");
     await user.click(await (await projectPane()).findByRole("button", { name: "Get latest" }));
-    const dialog = await screen.findByRole("dialog", { name: "What changes in Glasshouse" });
-    expect(await within(dialog).findByText("Strings print.wav")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: "What changes in Glasshouse Rebrand" });
+    expect(await within(dialog).findByText("Brand guide print.pdf")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
     await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
     await user.click(within(dialog).getByRole("button", { name: "Get version 5" }));
     expect(update).toHaveBeenCalledWith(
-      "reg-night-owls",
+      "reg-harbour-lane",
       "prj-3",
       5,
-      { "Glasshouse.als": "keep-mine" },
+      { "Brand guide.indd": "keep-mine" },
       expect.any(Function),
     );
-    expect(await screen.findByText("Glasshouse now matches version 5.")).toBeInTheDocument();
+    expect(await screen.findByText("Glasshouse Rebrand now matches version 5.")).toBeInTheDocument();
   });
 
   it("offers the latest version when someone else shared first", async () => {
-    const { user } = renderApp(`${band}/p/prj-2`);
+    const { user } = renderApp(`${studio}/p/prj-2`);
     await user.click(await (await projectPane()).findByRole("button", { name: "Share changes" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(await within(dialog).findByLabelText("What did you change?"), "Harmony take 4");
+    await user.type(await within(dialog).findByLabelText("What did you change?"), "Harbour at dawn");
     await user.click(within(dialog).getByRole("button", { name: "Share as version 4" }));
     expect(
       await within(dialog).findByText(
@@ -77,12 +77,12 @@ describe("App", () => {
     ).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Get latest" }));
     expect(
-      await screen.findByRole("dialog", { name: "What changes in Paper Boats" }),
+      await screen.findByRole("dialog", { name: "What changes in Ferry Documentary" }),
     ).toBeInTheDocument();
   });
 
   it("shows what to check before sharing without blocking it", async () => {
-    const { user } = renderApp(band);
+    const { user } = renderApp(studio);
     await user.click(await screen.findByRole("button", { name: "Add project" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a project" });
     await user.click(await within(dialog).findByRole("radio", { name: /Untitled Idea 12/ }));
@@ -94,17 +94,17 @@ describe("App", () => {
   });
 
   it("will not add a folder with files that would not share cleanly", async () => {
-    const { user } = renderApp(band);
+    const { user } = renderApp(studio);
     await user.click(await screen.findByRole("button", { name: "Add project" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a project" });
-    await user.click(await within(dialog).findByRole("radio", { name: /Sketches for May/ }));
+    await user.click(await within(dialog).findByRole("radio", { name: /Moodboard for May/ }));
     expect(await within(dialog).findByText("4 files need your attention first.")).toBeVisible();
     expect(within(dialog).getByText("An app is still saving it.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Share as version 1" })).toBeDisabled();
   });
 
   it("asks before freeing up space that holds unshared changes", async () => {
-    const { engine, user } = renderApp(`${band}/p/prj-4`);
+    const { engine, user } = renderApp(`${studio}/p/prj-4`);
     const freeUpSpace = vi.spyOn(engine, "freeUpSpace");
     await user.click(await (await projectPane()).findByRole("button", { name: "Free up space" }));
     const dialog = await screen.findByRole("dialog", { name: "Free up space?" });
@@ -113,11 +113,11 @@ describe("App", () => {
     await user.click(
       within(dialog).getByRole("button", { name: "Put changes aside and free up space" }),
     );
-    expect(freeUpSpace).toHaveBeenCalledWith("reg-night-owls", "prj-4", true);
+    expect(freeUpSpace).toHaveBeenCalledWith("reg-harbour-lane", "prj-4", true);
   });
 
   it("moves a project to the trash and puts it back", async () => {
-    const { user } = renderApp(`${band}/p/prj-5`);
+    const { user } = renderApp(`${studio}/p/prj-5`);
     await user.click(await (await projectPane()).findByRole("button", { name: "Move to trash" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Move to trash" }));
@@ -138,21 +138,21 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Check the code" }));
     const details = await screen.findByRole("region", { name: "Where this code leads" });
     expect(check).toHaveBeenCalledWith(code, null);
-    expect(details).toHaveTextContent("This code lets you join Tour Rehearsals as Mia.");
+    expect(details).toHaveTextContent("This code lets you join Spring Catalogue as Mia.");
     expect(details).toHaveTextContent("Google Cloud");
     expect(screen.queryByLabelText("Invite code")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Choose folder…" }));
-    await user.click(await screen.findByRole("button", { name: "Join Tour Rehearsals" }));
-    expect(await screen.findByRole("heading", { name: "Tour Rehearsals" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
+    expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
   });
 
   it("says when the online storage can’t be reached", async () => {
-    const { engine } = renderApp(band);
+    const { engine } = renderApp(studio);
     await screen.findByRole("main", { name: "Projects" });
     act(() => {
       engine.report({
         type: "activity",
-        register: "reg-night-owls",
+        register: "reg-harbour-lane",
         update: { type: "failed", project: null, reason: "offline" },
       });
     });

@@ -108,7 +108,7 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
     );
     let dest = work.path().join("copy").join("take.wav");
     store
-        .download_blob(SONG, hash, &dest, &count)
+        .download_blob(SONG, hash, content.len() as u64, &dest, &count)
         .await
         .unwrap();
 

@@ -101,7 +101,7 @@ impl Target<'_> {
                 });
                 step();
             } else {
-                downloads.push((hash, dest));
+                downloads.push((hash, size, dest));
             }
         }
         (self.register.store)

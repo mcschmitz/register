@@ -161,7 +161,7 @@ async fn multipart_blob_round_trips_through_local_backend() {
     );
     let dest = work.path().join("copy").join("take.wav");
     store
-        .download_blob(SONG, hash, &dest, &count)
+        .download_blob(SONG, hash, content.len() as u64, &dest, &count)
         .await
         .unwrap();
 
@@ -225,11 +225,35 @@ async fn corrupted_blob_is_rejected_and_leaves_no_file() {
     let dest = work.path().join("a.als");
 
     let error = store
-        .download_blobs(SONG, [(hash, dest.clone())], 2, &no_progress)
+        .download_blobs(SONG, [(hash, 8, dest.clone())], 2, &no_progress)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::Integrity(_)), "{error:?}");
     assert_eq!(std::fs::read_dir(work.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn blob_longer_than_its_size_is_refused_before_it_is_written() {
+    let store = RemoteStore::in_memory();
+    let hash = ContentHash::of(b"kick");
+    let replaced = vec![0; 1 << 20];
+    store
+        .inner
+        .put(&keys::blob(SONG, &hash), replaced.into())
+        .await
+        .unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let written = std::sync::atomic::AtomicU64::new(0);
+    let count = |n: Transferred| {
+        written.fetch_add(n.bytes, std::sync::atomic::Ordering::Relaxed);
+    };
+
+    let error = (store.download_blob(SONG, hash, 4, &work.path().join("kick.wav"), &count))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, StoreError::Integrity(_)), "{error:?}");
+    assert_eq!(written.into_inner(), 0);
 }
 
 #[tokio::test]
@@ -305,7 +329,7 @@ async fn downloaded_file_gets_the_permissions_of_a_newly_created_file() {
 
     let dest = work.path().join("downloaded.wav");
     store
-        .download_blob(SONG, hash, &dest, &no_progress)
+        .download_blob(SONG, hash, 6, &dest, &no_progress)
         .await
         .unwrap();
 

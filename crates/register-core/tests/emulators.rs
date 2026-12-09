@@ -170,7 +170,7 @@ mod fake_gcs_server {
         let work = tempfile::tempdir().unwrap();
         let dest = work.path().join("copy");
         store
-            .download_blob(SONG, hash, &dest, &|_| {})
+            .download_blob(SONG, hash, content.len() as u64, &dest, &|_| {})
             .await
             .unwrap();
         assert_eq!(std::fs::read(dest).unwrap(), content);

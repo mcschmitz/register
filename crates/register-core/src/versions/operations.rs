@@ -258,7 +258,7 @@ impl WorkingCopy {
         .map_err(VersionsError::Blocked)?;
         let missing = (version.files.iter())
             .filter(|file| !present.contains(file))
-            .map(|file| (file.hash, file.path.to_native(dest)));
+            .map(|file| (file.hash, file.size, file.path.to_native(dest)));
         (self.register.store)
             .download_blobs(self.project, missing, PARALLEL_TRANSFERS, progress)
             .await?;

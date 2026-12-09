@@ -76,12 +76,25 @@ impl WorkingCopy {
     /// Records that `folder` now holds `version`, as after a download or update. A publish
     /// that has not been settled yet is forgotten.
     pub async fn set_checked_out(&mut self, folder: &str, version: Version) -> Result<()> {
+        self.record_checked_out(folder, version, ScanCache::default())
+            .await
+    }
+
+    /// Like [`set_checked_out`](Self::set_checked_out), also keeping the hashes of the files
+    /// the operation placed.
+    pub(super) async fn record_checked_out(
+        &mut self,
+        folder: &str,
+        version: Version,
+        placed: ScanCache,
+    ) -> Result<()> {
         match &mut self.state {
             Some(state) => {
                 if state.folder != folder {
                     state.folder = folder.to_owned();
                     state.cache = ScanCache::default();
                 }
+                state.cache.extend(placed);
                 state.checked_out = Some(version);
                 state.publishing = None;
             }
@@ -90,11 +103,18 @@ impl WorkingCopy {
                     folder: folder.to_owned(),
                     checked_out: Some(version),
                     publishing: None,
-                    cache: ScanCache::default(),
+                    cache: placed,
                 });
             }
         }
         self.save().await
+    }
+
+    /// Hashes from the last scan of the folder and of the files operations placed since.
+    pub(crate) fn cache(&self) -> ScanCache {
+        (self.state.as_ref())
+            .map(|state| state.cache.clone())
+            .unwrap_or_default()
     }
 
     /// Scans the project folder away from the async runtime and keeps the new scan cache.

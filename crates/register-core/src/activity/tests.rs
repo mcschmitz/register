@@ -20,7 +20,7 @@ use super::tracker::{Mine, Tracker, decide};
 use super::*;
 use crate::model::{ActivityState, Author, MemberId, Version};
 use crate::profile::{Ableton, Profile};
-use crate::scan::{IgnoreRules, ScanCache};
+use crate::scan::IgnoreRules;
 use crate::store::{RemoteStore, Transferred, keys};
 use crate::versions::Register;
 
@@ -67,9 +67,8 @@ async fn add_song(register: &Register) -> Version {
 /// A check made once every file has been left alone long enough to be read.
 async fn check(tracker: &mut Tracker, project: ProjectId, now: DateTime<Utc>) -> Vec<Update> {
     let settle = tracker.settings.settle;
-    let cache = tracker.cache(project);
     let later = SystemTime::now() + settle;
-    let inspection = inspect(&tracker.register, project, cache, later, settle).await;
+    let inspection = inspect(&tracker.register, project, later, settle).await;
     tracker.checked(project, inspection, now).await
 }
 
@@ -256,24 +255,55 @@ async fn a_file_being_written_counts_as_changed_without_being_read() {
     let (_dir, alex) = member("Alex", &store);
     let project = add_song(&alex).await.project;
     let settle = Settings::default().settle;
-    let inspect_at = async |cache, now| {
-        (inspect(&alex, project, cache, now, settle).await)
+    let inspect_at = async |now| {
+        (inspect(&alex, project, now, settle).await)
             .unwrap()
             .unwrap()
     };
-    let before = inspect_at(ScanCache::default(), SystemTime::now()).await;
+    let before = inspect_at(SystemTime::now()).await;
     assert!(!before.has_changes);
 
     // The same content saved again: only reading the file could show that nothing changed.
     let saved_at = SystemTime::now() - Duration::from_secs(600);
     write_at(&alex, "Song/Song.als", "set 1", saved_at);
-    let writing = inspect_at(before.cache, saved_at + Duration::from_secs(1)).await;
+    let writing = inspect_at(saved_at + Duration::from_secs(1)).await;
     assert!(writing.has_changes);
     assert!(!writing.settled);
 
-    let settled = inspect_at(writing.cache, saved_at + settle).await;
+    let settled = inspect_at(saved_at + settle).await;
     assert!(!settled.has_changes);
     assert!(settled.settled);
+}
+
+#[tokio::test]
+async fn files_the_app_downloaded_are_not_changes_but_an_edit_right_after_is() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(bo.clone(), Settings::default());
+    tracker.poll(Utc::now()).await;
+    let mut check_now = async || {
+        let settle = tracker.settings.settle;
+        let inspection = inspect(&bo, project, SystemTime::now(), settle).await;
+        tracker.checked(project, inspection, Utc::now()).await
+    };
+    let has_changes = |updates: Vec<Update>| match &updates[..] {
+        [Update::LocalChanges { has_changes, .. }] => *has_changes,
+        _ => panic!("expected local changes: {updates:?}"),
+    };
+
+    let mut copy = bo.working_copy(project).await.unwrap();
+    copy.download(&IgnoreRules::default(), &no_progress)
+        .await
+        .unwrap();
+    drop(copy);
+    assert!(!has_changes(check_now().await));
+    assert!(working_on(&store, project).await.is_empty());
+
+    write(&bo, "Song/Song.als", "set 2");
+    assert!(has_changes(check_now().await));
+    assert_eq!(working_on(&store, project).await, ["Bo"]);
 }
 
 #[tokio::test]
@@ -396,7 +426,6 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
         has_changes: false,
         settled: true,
         rules: Ableton.ignore_rules(),
-        cache: ScanCache::default(),
     };
     folders.set(project, Some(&inspection));
     let at = |path: &str| path.split('/').fold(root.to_path_buf(), |p, c| p.join(c));

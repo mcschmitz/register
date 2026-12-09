@@ -7,7 +7,6 @@ use super::local::{FolderMap, Inspection};
 use super::poll::Poller;
 use super::{Settings, Update};
 use crate::model::{ActivityState, ProjectId};
-use crate::scan::ScanCache;
 use crate::versions::{Register, VersionsError};
 
 /// This member's activity in a project as last written, or as found in the bucket at start.
@@ -138,13 +137,6 @@ impl Tracker {
             updates.extend(self.reconcile(project, now).await);
         }
         updates
-    }
-
-    /// The hashes the next check of the project compares metadata against.
-    pub fn cache(&self, project: ProjectId) -> ScanCache {
-        (self.local.get(&project).and_then(Option::as_ref))
-            .map(|inspection| inspection.cache.clone())
-            .unwrap_or_default()
     }
 
     /// Whether the last check of the project left its answer to a later check.

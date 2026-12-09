@@ -404,6 +404,29 @@ async fn download_fills_a_missing_or_partly_downloaded_folder_only() {
 }
 
 #[tokio::test]
+async fn files_a_download_placed_are_not_read_by_the_next_scan() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let v1 = add_song(&alex).await;
+    let mut copy = bo.working_copy(v1.project).await.unwrap();
+    copy.download(&IgnoreRules::default(), &no_progress)
+        .await
+        .unwrap();
+
+    // Same size and time: only reading the file could tell.
+    let native = bo.root().join("Song/Song.als");
+    let modified = std::fs::metadata(&native).unwrap().modified().unwrap();
+    std::fs::write(&native, "set X").unwrap();
+    let file = std::fs::File::options().write(true).open(&native).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+
+    let scan = copy.scan(&IgnoreRules::default()).await.unwrap();
+    assert_eq!(scan.files, v1.files);
+}
+
+#[tokio::test]
 async fn restore_publishes_an_old_version_as_previewed_and_keeps_unpublished_content() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);

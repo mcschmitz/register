@@ -26,6 +26,11 @@ jobs:
         with:
           # moon compares against the base branch even with --force.
           fetch-depth: 0
+      - name: Install webview libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -35,3 +40,74 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm moon run :format :lint :test --force
+
+  emulators:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REGISTER_TEST_GCS_URL: http://127.0.0.1:4443
+      REGISTER_TEST_S3_URL: http://127.0.0.1:9000
+      REGISTER_TEST_S3_OWNER_KEY: minioadmin
+      REGISTER_TEST_S3_OWNER_SECRET: minioadmin
+      REGISTER_TEST_S3_MEMBER_KEY: member
+      REGISTER_TEST_S3_MEMBER_SECRET: member-secret-1234
+      REGISTER_TEST_AZURE_URL: http://127.0.0.1:10000/devstoreaccount1
+      # The fixed key every Azurite instance ships with.
+      REGISTER_TEST_AZURE_OWNER_KEY: Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      # MinIO no longer publishes container images, so it is built from source.
+      - uses: actions/cache@v4
+        id: minio
+        with:
+          path: ~/minio-bin
+          key: minio-v0.0.0-20260212201848-7aac2a2c5b7c-mc-v0.0.0-20251106162529-77f82e18b540
+      - if: steps.minio.outputs.cache-hit != 'true'
+        run: |
+          export GOBIN=$HOME/minio-bin
+          go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c
+          go install github.com/minio/mc@v0.0.0-20251106162529-77f82e18b540
+      - name: Start emulators
+        run: |
+          docker run -d -p 4443:4443 fsouza/fake-gcs-server:1.56.1 \
+            -scheme http -port 4443 -backend memory -public-host 127.0.0.1:4443
+          docker run -d -p 10000:10000 mcr.microsoft.com/azure-storage/azurite:3.38.0 \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin \
+            nohup ~/minio-bin/minio server "$RUNNER_TEMP/minio" --address 127.0.0.1:9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
+          for url in http://127.0.0.1:4443/storage/v1/b http://127.0.0.1:9000/minio/health/live http://127.0.0.1:10000/; do
+            curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors "$url"
+          done
+      - name: Create buckets and member credentials
+        run: |
+          curl --silent --fail -X POST -H 'content-type: application/json' \
+            -d '{"name":"register-test"}' "$REGISTER_TEST_GCS_URL/storage/v1/b"
+
+          cat > "$RUNNER_TEMP/member-policy.json" <<'POLICY'
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {"Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"],
+               "Resource": ["arn:aws:s3:::register-test", "arn:aws:s3:::register-test/*"]},
+              {"Effect": "Allow", "Action": ["s3:PutObject"],
+               "Resource": ["arn:aws:s3:::register-test/*"]}
+            ]
+          }
+          POLICY
+          export MC_CONFIG_DIR="$RUNNER_TEMP/mc"
+          mc=~/minio-bin/mc
+          $mc alias set local "$REGISTER_TEST_S3_URL" minioadmin minioadmin
+          $mc mb local/register-test
+          $mc admin policy create local register-member "$RUNNER_TEMP/member-policy.json"
+          $mc admin user add local "$REGISTER_TEST_S3_MEMBER_KEY" "$REGISTER_TEST_S3_MEMBER_SECRET"
+          $mc admin policy attach local register-member --user "$REGISTER_TEST_S3_MEMBER_KEY"
+
+          connection="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$REGISTER_TEST_AZURE_OWNER_KEY;BlobEndpoint=$REGISTER_TEST_AZURE_URL;"
+          az storage container create --connection-string "$connection" --name register-test
+          sas=$(az storage container generate-sas --connection-string "$connection" --name register-test \
+            --permissions rcl --expiry "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)" --output tsv)
+          echo "::add-mask::$sas"
+          echo "REGISTER_TEST_AZURE_MEMBER_SAS=$sas" >> "$GITHUB_ENV"
+      - run: cargo test -p register-core --test emulators -- --ignored

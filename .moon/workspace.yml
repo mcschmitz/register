@@ -1,7 +1,10 @@
 projects:
-  - "crates/*"
-  - "apps/*"
+  globs:
+    - "crates/*"
+    - "apps/*"
+  sources:
+    register-desktop: "apps/desktop/src-tauri"
 
 vcs:
-  defaultBranch: "main"
+  defaultBranch: "claude/hopeful-mccarthy-7mfv3s"
   provider: "github"

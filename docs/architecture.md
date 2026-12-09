@@ -38,7 +38,13 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 
 - A project's history is the listing of `projects/<id>/v/`; the highest number is the latest.
 - Publishing version `n+1` is a create-if-absent of that key. If it already exists, somebody else
-  published first: that is the only conflict signal, and it needs no locks or server.
+  published first: that is the only conflict signal, and it needs no locks or server. A create
+  reported as existing still succeeded when the stored record is identical to the one sent (a
+  retried request whose first attempt went through).
+- Apps check every version record they read, since another member wrote it: it must match its
+  key, use a supported `format`, name a single valid folder, list sorted unique paths, and list
+  no files when `deleted`. A record that fails is shown as unreadable in the history and the
+  project list; it does not hide the other versions or projects.
 - Identical files are stored once across all versions and projects. A new version uploads only
   files whose hash is not in `blobs/` yet.
 - Wire types are in `crates/register-core/src/model.rs`.
@@ -48,8 +54,8 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 ```
 <register root>/
   .register/
-    config.json             register id, remote location, member id and name — no secrets
-    projects/<id>.json      checked-out version number and its manifest, plus scan cache
+    config.json             register id and name, remote location, member id and name — no secrets
+    projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
   <project folder>/…
 ```
@@ -57,7 +63,11 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 Credentials live in the OS keychain, keyed by register id.
 
 A project is in one of these local states: not downloaded, up to date, local changes, newer
-version available, or both of the last two.
+version available, or both of the last two. Scan problems count as local changes.
+
+A version being published is recorded locally before it is created. The next operation on the
+project reads that key back: if the identical record is there it becomes the checked-out
+version, otherwise the record is dropped.
 
 ## Operations
 
@@ -72,7 +82,8 @@ reported and left out of `L`; names that clash by case are reported and kept. Ha
 while a file's size and modification time are unchanged, except for files modified in the few
 seconds before the scan.
 
-- **Add project**: pick a folder in the register, assign an id, publish v1.
+- **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
+  folder is already a project or a project in the register has the same name, ignoring case.
 - **Download**: fetch a version of a project that is not on disk yet.
 - **Publish**: only when `B` is the latest version. Upload missing blobs, then create version
   `n+1` from `L`. If the create fails, run Update and let the user publish again.
@@ -88,7 +99,10 @@ seconds before the scan.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
-  everyone's list and sits in the trash, from where any member can bring it back.
+  everyone's list and sits in the trash, from where any member can bring it back: that
+  publishes the last version before the trash again, with `restored_from` set, once its blobs
+  are confirmed to still exist. Local copies are not touched: each member's files stay until
+  that member frees up the space.
 - **Erase** (owner's app only): remove a trashed project's versions and every blob no remaining
   version references. Runs for projects that have been in the trash longer than the retention
   period, or immediately on the owner's request. The same pass can prune old versions.
@@ -98,10 +112,11 @@ seconds before the scan.
 
 ## Profiles
 
-A project's profile is picked when it is added: the first one that recognises the folder, else
-the generic profile, which adds nothing. A profile supplies ignore patterns, a check that runs
-before publishing and returns warnings (they never block publishing), and a summary of a version
-for display.
+The app detects a project's profile from its folder every time it scans: the first profile that
+recognises the folder, else the generic profile, which adds nothing. The choice is not stored, so
+every member's app makes the same one from the same files. A profile supplies ignore patterns, a
+check that runs before publishing and returns warnings (they never block publishing), and a
+summary of a version for display.
 
 Ableton Live recognises a folder with an `Ableton Project Info` folder or a `.als` set directly
 inside it. It ignores only what Live recreates: analysis files (`*.asd`) and Live's automatic
@@ -141,6 +156,17 @@ An invite code is the register's location plus that member's credential, encoded
 and optionally protected by a passphrase. Whoever holds it has that member's access until the
 owner revokes it; revoking deletes the credential at the provider.
 
+The code is `register1-` followed by base32 of the register's id and name, its location, the
+member's id and name and the credential, with a checksum against copy mistakes; letter case and
+line breaks are ignored. A passphrase encrypts the content with `age` (scrypt). A code without a
+passphrase is not authenticated: anyone can craft one that points at their own bucket, so the app
+shows the register's name and where it is stored before joining. A Google key in a code is
+accepted only with the fields Google issues and Google's token endpoint, so it cannot redirect
+requests or switch authentication off. Custom S3 and Azure endpoints stay allowed for
+S3-compatible services; the join screen shows their host. Joining checks that the bucket's
+`register.json` has the invited register id and refuses a register this computer has already
+joined, then stores the credential in the keychain and writes `.register/config.json`.
+
 Author names in versions are self-declared. The provider's audit log is the ground truth for who
 wrote an object.
 
@@ -157,6 +183,8 @@ apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
+The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite;
+CI starts them, a plain `cargo test` skips it.
 
 ## Not in the first release
 

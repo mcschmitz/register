@@ -1,0 +1,81 @@
+import type { ChangeCounts } from "./engine/types";
+
+const units = ["bytes", "KB", "MB", "GB", "TB"];
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} bytes`;
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  const digits = value < 10 ? 1 : 0;
+  return `${value.toLocaleString(undefined, { maximumFractionDigits: digits })} ${units[unit] ?? ""}`;
+}
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const dayWithYear = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const full = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "short" });
+
+export function formatWhen(iso: string, now = Date.now()): string {
+  const then = new Date(iso);
+  const minutes = Math.round((now - then.getTime()) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (hours < 12) return relative.format(-hours, "hour");
+  const days = Math.round(hours / 24);
+  if (days < 1) return `today at ${clock.format(then)}`;
+  if (days < 7) return relative.format(-days, "day");
+  return new Date(now).getFullYear() === then.getFullYear()
+    ? day.format(then)
+    : dayWithYear.format(then);
+}
+
+export function formatClock(iso: string): string {
+  return clock.format(new Date(iso));
+}
+
+export function formatFull(iso: string): string {
+  return full.format(new Date(iso));
+}
+
+export function daysSince(iso: string, now = Date.now()): number {
+  return Math.floor((now - new Date(iso).getTime()) / 86_400_000);
+}
+
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export function describeCounts(counts: ChangeCounts): string {
+  const parts = [
+    counts.added && `${counts.added} added`,
+    counts.changed && `${counts.changed} changed`,
+    counts.removed && `${counts.removed} removed`,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "No file changes";
+}
+
+export function totalCount(counts: ChangeCounts): number {
+  return counts.added + counts.changed + counts.removed;
+}
+
+/** "Samples/Recorded/Take 3.wav" → ["Take 3.wav", "Samples/Recorded"] */
+export function splitPath(path: string): [name: string, folder: string] {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? [path, ""] : [path.slice(slash + 1), path.slice(0, slash)];
+}
+
+export const fileManagerName = /Mac/i.test(navigator.userAgent)
+  ? "Finder"
+  : /Win/i.test(navigator.userAgent)
+    ? "File Explorer"
+    : "your files";

@@ -1,0 +1,248 @@
+//! The only coordination between members is creating version `n + 1` only if it does not exist
+//! yet. Local state is recorded before and after that create, so every interruption leaves a
+//! state the next operation can resolve.
+
+mod remote;
+mod state;
+mod working_copy;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use chrono::Utc;
+use ulid::Ulid;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::access::LOCAL_DIR;
+use crate::model::{Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
+use crate::scan::{IgnoreRules, Problem};
+use crate::store::{Progress, RemoteStore, StoreError};
+
+pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
+pub use working_copy::{ProjectState, Status, WorkingCopy};
+
+const PARALLEL_TRANSFERS: usize = 8;
+
+type ProjectLocks = HashMap<ProjectId, Arc<tokio::sync::Mutex<()>>>;
+
+/// A register folder on this computer and its bucket, as used by one member.
+#[derive(Clone, Debug)]
+pub struct Register {
+    root: PathBuf,
+    store: RemoteStore,
+    author: Author,
+    locks: Arc<Mutex<ProjectLocks>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublishOutcome {
+    Published(Version),
+    /// Another version was published after the one this was based on. Nothing changed
+    /// locally: update, then publish again.
+    SomeonePublishedFirst,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VersionsError {
+    #[error("the project is not on this computer")]
+    NotDownloaded,
+    #[error("the project does not exist in the register")]
+    ProjectNotFound,
+    #[error("there is no folder {0:?} in the register")]
+    FolderNotFound(String),
+    #[error("{name:?} cannot be used as a project folder: {reason}")]
+    InvalidFolderName { name: String, reason: String },
+    #[error("the folder {0:?} is already a project")]
+    AlreadyAProject(String),
+    #[error("a project named {0:?} already exists in the register")]
+    NameTaken(String),
+    #[error("some files need attention before the project can be published")]
+    Blocked(Vec<Problem>),
+    #[error("there are no changes to publish")]
+    NothingToPublish,
+    #[error("the project is already in the trash")]
+    AlreadyInTrash,
+    #[error("the project is not in the trash")]
+    NotInTrash,
+    #[error("some files of the project are no longer stored")]
+    MissingContent,
+    #[error("version {number} of the project is damaged: {reason}")]
+    DamagedVersion {
+        project: ProjectId,
+        number: u64,
+        reason: String,
+    },
+    #[error("version {number} of the project was published by a newer version of Register")]
+    UnsupportedFormat { number: u64, format: u32 },
+    #[error("the project's record on this computer could not be read")]
+    DamagedState(#[source] serde_json::Error),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+pub type Result<T, E = VersionsError> = std::result::Result<T, E>;
+
+impl Register {
+    pub fn new(root: impl Into<PathBuf>, store: RemoteStore, author: Author) -> Self {
+        Self {
+            root: root.into(),
+            store,
+            author,
+            locks: Arc::default(),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn store(&self) -> &RemoteStore {
+        &self.store
+    }
+
+    pub fn author(&self) -> &Author {
+        &self.author
+    }
+
+    /// Makes `folder`, a folder directly inside the register, a new project and publishes it
+    /// as version 1.
+    pub async fn add_project(
+        &self,
+        folder: &str,
+        message: &str,
+        rules: &IgnoreRules,
+        progress: Progress<'_>,
+    ) -> Result<Version> {
+        let name = project_name(folder)?;
+        let is_folder = tokio::fs::symlink_metadata(self.root.join(folder))
+            .await
+            .is_ok_and(|metadata| metadata.is_dir());
+        if !is_folder {
+            return Err(VersionsError::FolderNotFound(folder.to_owned()));
+        }
+        if state::folders(&self.root)
+            .await?
+            .iter()
+            .any(|existing| same_name(existing, folder))
+        {
+            return Err(VersionsError::AlreadyAProject(folder.to_owned()));
+        }
+        if self
+            .projects()
+            .await?
+            .projects
+            .iter()
+            .any(|project| !project.trashed && same_name(&project.name, &name))
+        {
+            return Err(VersionsError::NameTaken(name));
+        }
+        let mut copy = self.working_copy(ProjectId(Ulid::new())).await?;
+        copy.add(folder, name, message, rules, progress).await
+    }
+
+    /// Publishes a version marked as deleted. The project's files stay stored, so any member
+    /// can bring it back.
+    pub async fn trash(&self, project: ProjectId, message: &str) -> Result<PublishOutcome> {
+        let latest = self
+            .latest(project)
+            .await?
+            .ok_or(VersionsError::ProjectNotFound)?;
+        let current = self.read_version(project, latest).await?;
+        if current.deleted {
+            return Err(VersionsError::AlreadyInTrash);
+        }
+        let mut version = self.new_version(project, latest + 1, current.name, message, Vec::new());
+        version.deleted = true;
+        self.publish_record(version).await
+    }
+
+    /// Publishes the last version before the project went to the trash again, with
+    /// `restored_from` pointing at it.
+    pub async fn bring_back(&self, project: ProjectId, message: &str) -> Result<PublishOutcome> {
+        let numbers = self.version_numbers(project).await?;
+        let (&latest, earlier) = numbers.split_last().ok_or(VersionsError::ProjectNotFound)?;
+        if !self.read_version(project, latest).await?.deleted {
+            return Err(VersionsError::NotInTrash);
+        }
+        let mut restored = None;
+        for &number in earlier.iter().rev() {
+            let version = self.read_version(project, number).await?;
+            if !version.deleted {
+                restored = Some(version);
+                break;
+            }
+        }
+        let restored = restored.ok_or(VersionsError::MissingContent)?;
+        if !self.all_stored(&restored.files).await? {
+            return Err(VersionsError::MissingContent);
+        }
+        let mut version =
+            self.new_version(project, latest + 1, restored.name, message, restored.files);
+        version.restored_from = Some(restored.number);
+        self.publish_record(version).await
+    }
+
+    async fn publish_record(&self, version: Version) -> Result<PublishOutcome> {
+        Ok(if self.create_version(&version).await? {
+            PublishOutcome::Published(version)
+        } else {
+            PublishOutcome::SomeonePublishedFirst
+        })
+    }
+
+    fn new_version(
+        &self,
+        project: ProjectId,
+        number: u64,
+        name: String,
+        message: &str,
+        files: Vec<FileEntry>,
+    ) -> Version {
+        Version {
+            format: FORMAT_VERSION,
+            project,
+            number,
+            name,
+            author: self.author.clone(),
+            created_at: Utc::now(),
+            message: message.to_owned(),
+            restored_from: None,
+            deleted: false,
+            files,
+        }
+    }
+
+    fn project_lock(&self, project: ProjectId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
+        locks.entry(project).or_default().clone()
+    }
+}
+
+/// The name a project folder is published under: one path component, NFC-normalized.
+fn project_name(folder: &str) -> Result<String> {
+    let invalid = |reason: String| VersionsError::InvalidFolderName {
+        name: folder.to_owned(),
+        reason,
+    };
+    let path = RelPath::new(folder).map_err(|e| invalid(e.to_string()))?;
+    if path.components().count() > 1 {
+        return Err(invalid("it is not directly inside the register".into()));
+    }
+    if path.as_str().eq_ignore_ascii_case(LOCAL_DIR) {
+        return Err(invalid("Register uses this name itself".into()));
+    }
+    Ok(path.into())
+}
+
+/// Whether two folder names would be the same folder on macOS or Windows.
+fn same_name(a: &str, b: &str) -> bool {
+    let key = |name: &str| name.nfc().collect::<String>().to_lowercase();
+    key(a) == key(b)
+}

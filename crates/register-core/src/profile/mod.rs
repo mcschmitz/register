@@ -20,7 +20,7 @@ pub type Opener<'a> = &'a dyn Fn(&RelPath) -> io::Result<Box<dyn Read>>;
 /// Knowledge about one kind of project. Every method is safe on folders and files that come
 /// from someone else's machine; problems become warnings, never errors.
 pub trait Profile: Send + Sync {
-    /// Stable across releases; stored in local config.
+    /// Stable across releases, for the app to tell profiles apart.
     fn id(&self) -> &'static str;
 
     fn detects(&self, folder: &Path) -> bool;
@@ -41,21 +41,14 @@ pub trait Profile: Send + Sync {
 
 const PROFILES: &[&dyn Profile] = &[&Ableton];
 
-/// The first specific profile that recognises `folder`, or [`Generic`].
+/// The first specific profile that recognises `folder`, or [`Generic`]. Nothing stores the
+/// choice: it is made again from the folder on every scan, so every member's app agrees on it.
 pub fn detect(folder: &Path) -> &'static dyn Profile {
     PROFILES
         .iter()
         .copied()
         .find(|profile| profile.detects(folder))
         .unwrap_or(&Generic)
-}
-
-pub fn by_id(id: &str) -> Option<&'static dyn Profile> {
-    PROFILES
-        .iter()
-        .copied()
-        .chain([&Generic as &dyn Profile])
-        .find(|profile| profile.id() == id)
 }
 
 /// Opens files of a version that is on disk in `folder`.
@@ -68,9 +61,9 @@ pub fn open_in(folder: &Path) -> impl Fn(&RelPath) -> io::Result<Box<dyn Read>> 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Warning {
-    /// The sample exists on this computer but outside the project, so others will not get it.
-    /// Live's "Collect All and Save" copies it in. `pack` names the Live Pack it came from,
-    /// which others could install instead.
+    /// The sample is outside the project, so others will not get it from Register. With
+    /// `pack`, it belongs to that Live Pack, which others can install. Without, it is a file only
+    /// on this computer, which Live's "Collect All and Save" copies into the project.
     SampleOutsideProject {
         set: RelPath,
         sample: String,
@@ -119,15 +112,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detect_falls_back_to_generic_and_ids_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("cut.mov"), "video").unwrap();
+    fn detect_prefers_a_specific_profile_and_falls_back_to_generic() {
+        let video = tempfile::tempdir().unwrap();
+        std::fs::write(video.path().join("cut.mov"), "video").unwrap();
+        let live = tempfile::tempdir().unwrap();
+        std::fs::write(live.path().join("Song.als"), "").unwrap();
 
-        let profile = detect(dir.path());
-
-        assert_eq!(profile.id(), "generic");
-        for id in ["generic", "ableton-live"] {
-            assert_eq!(by_id(id).unwrap().id(), id);
-        }
+        assert_eq!(detect(video.path()).id(), "generic");
+        assert_eq!(detect(live.path()).id(), "ableton-live");
     }
 }

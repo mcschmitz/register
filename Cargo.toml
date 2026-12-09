@@ -15,11 +15,13 @@ blake3 = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive"] }
 data-encoding = "2"
+flate2 = "1"
 futures = "0.3"
 globset = "0.4"
 keyring = "4"
 miniz_oxide = "0.9"
 object_store = { version = "0.14", features = ["aws", "azure", "gcp"] }
+quick-xml = "0.42"
 rayon = "1"
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }

@@ -4,8 +4,6 @@ use unicode_normalization::UnicodeNormalization;
 /// Files the operating system or other apps leave behind, plus Register's own folder.
 const BUILT_IN: &[&str] = &[
     ".register",
-    // Partial downloads; to be replaced by `store::DOWNLOAD_TEMP_PREFIX` once both modules merge.
-    ".register-download-*",
     // macOS
     ".DS_Store",
     "._*",
@@ -58,7 +56,10 @@ impl IgnoreRules {
         let mut folder_names = GlobSetBuilder::new();
         let mut paths = GlobSetBuilder::new();
         let mut folder_paths = GlobSetBuilder::new();
-        let built_in = BUILT_IN.iter().map(|p| (*p).to_owned());
+        let built_in = BUILT_IN
+            .iter()
+            .map(|p| (*p).to_owned())
+            .chain([format!("{}*", crate::store::DOWNLOAD_TEMP_PREFIX)]);
         let supplied = patterns.into_iter().map(|p| p.as_ref().to_owned());
         for pattern in built_in.chain(supplied) {
             let normalized: String = pattern.nfc().collect();

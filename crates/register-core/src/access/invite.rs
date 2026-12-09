@@ -204,7 +204,7 @@ impl Payload {
     }
 }
 
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     !name.trim().is_empty()
         && name.chars().count() <= MAX_NAME_CHARS
         && !name.chars().any(char::is_control)
@@ -231,7 +231,7 @@ struct GoogleServiceAccountKey {
     client_x509_cert_url: Option<IgnoredAny>,
 }
 
-fn is_google_issued_key(key: &str) -> bool {
+pub(crate) fn is_google_issued_key(key: &str) -> bool {
     const GOOGLE_TOKEN_URIS: [&str; 2] = [
         "https://oauth2.googleapis.com/token",
         "https://accounts.google.com/o/oauth2/token",

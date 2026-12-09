@@ -136,6 +136,11 @@ pub fn run(mode: Mode) {
             commands::save_invite,
             commands::forget_created_invite,
             commands::remove_access,
+            commands::trash_retention,
+            commands::set_trash_retention,
+            commands::storage_usage,
+            commands::preview_erase,
+            commands::erase,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

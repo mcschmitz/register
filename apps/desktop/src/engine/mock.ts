@@ -56,6 +56,8 @@ interface VersionRecord {
   message: string;
   restoredFrom?: number;
   deleted: boolean;
+  /** On a trash marker: the register's setting when it was moved; absent means 30 days. */
+  trashDays?: number | null;
   files: Files;
 }
 
@@ -567,6 +569,7 @@ export class MockEngine implements Engine {
       createdAt: now(),
       message,
       deleted: true,
+      trashDays: register.trashDays,
       files: new Map(),
     };
     p.versions.push(record);
@@ -667,33 +670,27 @@ export class MockEngine implements Engine {
     return this.settle(days === null ? "never" : { days });
   }
 
-  async setTrashRetention(registerId: string, retention: TrashRetention): Promise<void> {
+  async setTrashRetention(registerId: string, retention: TrashRetention): Promise<TrashRetention> {
     await this.wait(300);
     this.owned(registerId).trashDays = retention === "never" ? null : retention.days;
     this.changed(registerId);
+    return retention;
   }
 
   storageUsage(registerId: string): Promise<StorageUsage> {
     const register = this.register(registerId);
     const projects = register.projects
-      .map((p) => {
-        const size = storedBytes(p);
-        return {
-          id: p.id,
-          name: p.name,
-          inTrash: latestVersion(p).deleted,
-          versions: p.versions.length,
-          sizeBytes: size,
-          ownBytes: size,
-        };
-      })
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        inTrash: latestVersion(p).deleted,
+        versions: p.versions.length,
+        sizeBytes: storedBytes(p),
+      }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    const unfinishedBytes = register.info.isOwner && register.projects.length > 0 ? 38_000_000 : 0;
     return this.settle({
       projects,
-      unfinishedBytes,
-      erasingBytes: 0,
-      totalBytes: projects.reduce((total, p) => total + p.sizeBytes, unfinishedBytes),
+      totalBytes: projects.reduce((total, p) => total + p.sizeBytes, 0),
     });
   }
 
@@ -705,16 +702,10 @@ export class MockEngine implements Engine {
       );
     }
     return this.settle({
-      projects: [
-        {
-          project: p.id,
-          name: p.name,
-          versions: p.versions.map((v) => v.number),
-          wholeProject: true,
-        },
-      ],
+      project: p.id,
+      name: p.name,
+      versions: p.versions.length,
       freesBytes: storedBytes(p),
-      unreadable: [],
     });
   }
 
@@ -862,6 +853,12 @@ function mockPassphrase() {
   return [group(), group(), group(), group()].join("-");
 }
 
+function erasedOn(marker: VersionRecord): string | null {
+  const days = marker.trashDays === undefined ? 30 : marker.trashDays;
+  if (days === null) return null;
+  return new Date(Date.parse(marker.createdAt) + days * 86_400_000).toISOString();
+}
+
 /** Distinct content across all versions, as the online storage keeps it. */
 function storedBytes(p: MockProject): number {
   const seen = new Map<string, number>();
@@ -914,10 +911,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     localVersion: p.local?.base ?? null,
     localChanges: changes.length > 0 ? counts(changes) : null,
     trashedAt: latest.deleted ? latest.createdAt : null,
-    erasedOn:
-      latest.deleted && register.trashDays !== null
-        ? new Date(Date.parse(latest.createdAt) + register.trashDays * 86_400_000).toISOString()
-        : null,
+    erasedOn: latest.deleted ? erasedOn(latest) : null,
     folder: p.local ? `${register.info.folder}/${p.name}` : null,
     activity: p.activity,
   };

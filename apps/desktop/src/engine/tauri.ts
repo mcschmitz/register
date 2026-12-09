@@ -236,25 +236,24 @@ export class TauriEngine implements Engine {
     return call<undefined>("remove_access", { register, member });
   }
 
-  // The engine side of the trash settings, erasing and usage is not merged yet (#13).
-  trashRetention(): Promise<TrashRetention> {
-    return Promise.reject(notYet());
+  trashRetention(register: RegisterId) {
+    return call<TrashRetention>("trash_retention", { register });
   }
 
-  setTrashRetention(): Promise<void> {
-    return Promise.reject(notYet());
+  setTrashRetention(register: RegisterId, retention: TrashRetention) {
+    return this.change<TrashRetention>(register, "set_trash_retention", { register, retention });
   }
 
-  storageUsage(): Promise<StorageUsage> {
-    return Promise.reject(notYet());
+  storageUsage(register: RegisterId) {
+    return call<StorageUsage>("storage_usage", { register });
   }
 
-  previewErase(): Promise<ErasePreview> {
-    return Promise.reject(notYet());
+  previewErase(register: RegisterId, project: string) {
+    return call<ErasePreview>("preview_erase", { register, project });
   }
 
-  erase(): Promise<ErasePreview> {
-    return Promise.reject(notYet());
+  erase(register: RegisterId, project: string) {
+    return this.change<ErasePreview>(register, "erase", { register, project });
   }
 
   subscribe(listener: (event: EngineEvent) => void) {
@@ -276,10 +275,6 @@ export class TauriEngine implements Engine {
   private emit(event: EngineEvent) {
     for (const listener of this.listeners) listener(event);
   }
-}
-
-function notYet() {
-  return new EngineError("unsupported", "This isn’t possible with this version of Register yet.");
 }
 
 function progress(onProgress: OnProgress) {

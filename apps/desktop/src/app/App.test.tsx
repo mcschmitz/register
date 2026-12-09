@@ -233,7 +233,7 @@ describe("App", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Erase Old Website Mockups for good?",
     });
-    expect(await within(dialog).findByText("This can’t be undone.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Register can’t undo this.")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Erase for good" }));
     expect(await within(trash).findByText("The trash is empty.")).toBeInTheDocument();
   });

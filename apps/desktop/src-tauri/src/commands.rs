@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, Applied, BackupInfo, ChangePreview, ConflictChoice, InviteDetails, Member, MemberId,
-    NewFolder, Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register,
+    self, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview, InviteDetails, Member,
+    MemberId, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register,
     RegisterId, RegisterInfo, RelPath, Restored, SharePreview, StagedContent, Storage,
-    StorageProvider, StorageSetup, VersionInfo,
+    StorageProvider, StorageSetup, StorageUsage, TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -95,6 +95,7 @@ pub struct CreateInput {
     name: String,
     my_name: String,
     folder: PathBuf,
+    trash_retention: TrashRetention,
 }
 
 #[tauri::command]
@@ -102,7 +103,13 @@ pub async fn create_register(
     registers: State<'_, Registers>,
     input: CreateInput,
 ) -> Answer<RegisterInfo> {
-    (registers.create(&input.name, &input.my_name, &input.folder)).await
+    (registers.create(
+        &input.name,
+        &input.my_name,
+        &input.folder,
+        input.trash_retention,
+    ))
+    .await
 }
 
 #[tauri::command]
@@ -436,6 +443,54 @@ pub async fn remove_access(
     member: MemberId,
 ) -> Answer<()> {
     registers.remove_access(register, member).await
+}
+
+#[tauri::command]
+pub async fn trash_retention(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<TrashRetention> {
+    Ok(registers.get(register)?.trash_retention().await?)
+}
+
+/// For the owner; returns the setting as stored.
+#[tauri::command]
+pub async fn set_trash_retention(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    retention: TrashRetention,
+) -> Answer<TrashRetention> {
+    Ok(registers
+        .get(register)?
+        .set_trash_retention(retention)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn storage_usage(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<StorageUsage> {
+    Ok(registers.get(register)?.storage_usage().await?)
+}
+
+#[tauri::command]
+pub async fn preview_erase(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<ErasePreview> {
+    Ok(registers.get(register)?.preview_erase(project).await?)
+}
+
+/// For the owner: erases a project in the trash for good.
+#[tauri::command]
+pub async fn erase(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<ErasePreview> {
+    Ok(registers.get(register)?.erase(project).await?)
 }
 
 fn reporter(channel: &Channel<Progress>) -> Throttled<impl Fn(Progress) + Send + Sync + '_> {

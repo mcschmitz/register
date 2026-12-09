@@ -284,33 +284,28 @@ export interface InviteMade {
 
 export type InvitePart = "code" | "passphrase";
 
+/** Everything a project stores: all its versions and their files. Erasing it frees this. */
 export interface ProjectStorage {
   id: ProjectId;
   name: string;
   inTrash: boolean;
   versions: number;
-  /** All its versions; files other projects also use are counted in each. */
   sizeBytes: number;
-  /** What erasing the project frees. */
-  ownBytes: number;
 }
 
 /** How much the register takes in its online storage. */
 export interface StorageUsage {
+  /** Sorted by name. */
   projects: ProjectStorage[];
-  /** Files of shares that were interrupted. */
-  unfinishedBytes: number;
-  /** Erased files, kept for a week in case someone's app still needs them. */
-  erasingBytes: number;
   totalBytes: number;
 }
 
-/** What erasing removes for good. */
+/** What erasing a project removes for good. */
 export interface ErasePreview {
-  projects: { project: ProjectId; name: string; versions: number[]; wholeProject: boolean }[];
+  project: ProjectId;
+  name: string;
+  versions: number;
   freesBytes: number;
-  /** Versions this app cannot read; nothing is erased while there are any. */
-  unreadable: { project: ProjectId; number: number; reason: string }[];
 }
 
 export interface StorageSetup {
@@ -489,8 +484,9 @@ export interface Engine {
   removeAccess(register: RegisterId, member: MemberId): Promise<void>;
 
   trashRetention(register: RegisterId): Promise<TrashRetention>;
-  /** For the owner. */
-  setTrashRetention(register: RegisterId, retention: TrashRetention): Promise<void>;
+  /** For the owner: applies to projects moved to the trash from now on. Returns the setting as
+   * stored. */
+  setTrashRetention(register: RegisterId, retention: TrashRetention): Promise<TrashRetention>;
   storageUsage(register: RegisterId): Promise<StorageUsage>;
   previewErase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
   /** For the owner: erases a project in the trash for good. */

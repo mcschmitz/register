@@ -329,7 +329,9 @@ dialog (readable only by the user where the system allows). A passphrase is made
 16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
 and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
 permissions of its own. Only the owner sees the People screen, where members are invited and
-their access removed.
+their access removed. The trash retention chosen when creating a register is written as its first
+setting right after the register exists; if that fails, the default stays and the owner sees it in
+the register's settings, where they can change it later.
 
 Each open register runs one activity monitor; its updates and the progress of transfers reach the
 window through Tauri channels. Polling slows to every five minutes while the window is in the

@@ -23,8 +23,6 @@ export function EraseDialog({
   );
   const busy = Boolean(operation.running);
   const ready = preview.state === "ready" ? preview.data : null;
-  const blocked = ready !== null && ready.unreadable.length > 0;
-  const versions = ready?.projects.find((p) => p.project === project.id)?.versions.length ?? 0;
 
   return (
     <Modal
@@ -39,7 +37,7 @@ export function EraseDialog({
           <button
             type="button"
             className="button button-danger-solid"
-            disabled={busy || !ready || blocked}
+            disabled={busy || !ready}
             onClick={() => {
               operation.start(
                 () => engine.erase(register.id, project.id),
@@ -69,23 +67,14 @@ export function EraseDialog({
       {ready && (
         <>
           <p>
-            This removes {versions > 0 ? `all ${plural(versions, "version")}` : "every version"} of{" "}
-            <strong>{project.name}</strong> from the online storage for everyone and frees about{" "}
-            {formatSize(ready.freesBytes)}. Nobody can put it back afterwards.
+            This removes all {plural(ready.versions, "version")} of <strong>{project.name}</strong>{" "}
+            from the online storage, for everyone, and frees about {formatSize(ready.freesBytes)}.
+            Nobody can put it back from the trash afterwards.
           </p>
           <p>
-            <strong>This can’t be undone.</strong> Files on people’s computers aren’t touched:
-            whoever still has a copy keeps it until they free up the space.
+            <strong>Register can’t undo this.</strong> Files on people’s computers aren’t touched:
+            whoever still has a copy keeps it.
           </p>
-          {blocked && (
-            <Notice tone="problem" icon={CircleAlert}>
-              It can’t be erased right now:{" "}
-              {ready.unreadable
-                .map((v) => `version ${v.number} can’t be read here (${v.reason})`)
-                .join("; ")}
-              . Updating Register usually helps.
-            </Notice>
-          )}
         </>
       )}
       {operation.error !== null && (

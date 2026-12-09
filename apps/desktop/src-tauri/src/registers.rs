@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use register_core::engine::{
     ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
-    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, Storage, local,
+    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, Storage,
+    TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -242,6 +243,7 @@ impl Registers {
         name: &str,
         my_name: &str,
         folder: &Path,
+        trash_retention: TrashRetention,
     ) -> Result<RegisterInfo, Problem> {
         let folder = self.new_register_folder(folder)?;
         let setup = match self.trial {
@@ -257,6 +259,11 @@ impl Registers {
             .create_register(&setup, name, my_name, &folder)
             .await?;
         *lock(&self.setup) = None;
+        // The register exists either way; if this fails it keeps the default, which the owner
+        // sees and can change in its settings.
+        if trash_retention != TrashRetention::DEFAULT {
+            let _ = register.set_trash_retention(trash_retention).await;
+        }
         Ok(self.add(folder, register))
     }
 

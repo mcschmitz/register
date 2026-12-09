@@ -73,7 +73,7 @@ function TrashSettings({ register }: { register: RegisterInfo }) {
             setWorking(false);
             setChoice(null);
             setSaved((n) => n + 1);
-            tasks.notify("Saved. Dates in the trash now follow the new setting.");
+            tasks.notify("Saved. It applies to projects moved to the trash from now on.");
           },
           (caught: unknown) => {
             setError(caught);
@@ -102,7 +102,8 @@ function TrashSettings({ register }: { register: RegisterInfo }) {
           {shown === "never"
             ? "Projects stay in the trash until you erase them yourself."
             : "After that they’re erased for good for everyone and their space is freed."}{" "}
-          It applies to projects already in the trash too.
+          It applies to projects moved to the trash from now on; those already there keep their
+          date.
         </span>
       </div>
       {error !== null && (
@@ -154,22 +155,7 @@ function UsageTable({ usage }: { usage: StorageUsage }) {
           ))}
         </ul>
       )}
-      {(usage.unfinishedBytes > 0 || usage.erasingBytes > 0) && (
-        <ul className="usage-extra muted small">
-          {usage.unfinishedBytes > 0 && (
-            <li>{formatSize(usage.unfinishedBytes)} from shares that didn’t finish.</li>
-          )}
-          {usage.erasingBytes > 0 && (
-            <li>
-              {formatSize(usage.erasingBytes)} recently erased, kept for a week in case someone’s
-              app still needs it.
-            </li>
-          )}
-        </ul>
-      )}
-      <p className="muted small">
-        Files that several projects share are stored once but counted in each of them.
-      </p>
+      <p className="muted small">Erasing a project in the trash frees the space shown for it.</p>
     </>
   );
 }

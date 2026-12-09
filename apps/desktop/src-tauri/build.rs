@@ -39,6 +39,11 @@ const COMMANDS: &[&str] = &[
     "save_invite",
     "forget_created_invite",
     "remove_access",
+    "trash_retention",
+    "set_trash_retention",
+    "storage_usage",
+    "preview_erase",
+    "erase",
 ];
 
 fn main() {

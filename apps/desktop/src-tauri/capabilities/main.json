@@ -41,6 +41,11 @@
     "allow-copy-invite",
     "allow-save-invite",
     "allow-forget-created-invite",
-    "allow-remove-access"
+    "allow-remove-access",
+    "allow-trash-retention",
+    "allow-set-trash-retention",
+    "allow-storage-usage",
+    "allow-preview-erase",
+    "allow-erase"
   ]
 }

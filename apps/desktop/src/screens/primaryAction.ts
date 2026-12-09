@@ -1,0 +1,49 @@
+import { ArrowDownToLine, RefreshCw, Send, Undo2, type LucideIcon } from "lucide-react";
+import type { ProjectSummary } from "../engine/types";
+import type { Actions } from "./RegisterScreen";
+
+export interface PrimaryAction {
+  label: string;
+  icon: LucideIcon;
+  run: () => void;
+}
+
+export function primaryAction(project: ProjectSummary, actions: Actions): PrimaryAction | null {
+  switch (project.status) {
+    case "not-downloaded":
+      return {
+        label: "Download",
+        icon: ArrowDownToLine,
+        run: () => {
+          actions.download(project);
+        },
+      };
+    case "update-available":
+    case "local-changes-and-update":
+      return {
+        label: "Get latest",
+        icon: RefreshCw,
+        run: () => {
+          actions.open({ kind: "update", project });
+        },
+      };
+    case "local-changes":
+      return {
+        label: "Share changes",
+        icon: Send,
+        run: () => {
+          actions.open({ kind: "share", project });
+        },
+      };
+    case "in-trash":
+      return {
+        label: "Put back",
+        icon: Undo2,
+        run: () => {
+          actions.putBack(project);
+        },
+      };
+    case "up-to-date":
+      return null;
+  }
+}

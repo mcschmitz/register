@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window. The engine bridge (#9) adds only the permissions its commands need.",
+  "windows": ["main"],
+  "permissions": []
+}

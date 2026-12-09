@@ -3,5 +3,5 @@ projects:
   - "apps/*"
 
 vcs:
-  defaultBranch: "main"
+  defaultBranch: "claude/hopeful-mccarthy-7mfv3s"
   provider: "github"

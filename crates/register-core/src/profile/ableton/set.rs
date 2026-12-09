@@ -14,6 +14,9 @@ use serde::Serialize;
 /// Typical sets decompress to 5–20 MB. A larger limit only costs time on hostile input, which
 /// is read as a stream and never held in memory.
 const MAX_XML_BYTES: u64 = 512 << 20;
+/// Sets nest a few dozen elements deep, more with racks inside racks. Every open element is
+/// kept until it closes, so a hostile set nesting millions deep would take gigabytes.
+const MAX_DEPTH: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct LiveVersion {
@@ -150,6 +153,9 @@ fn samples_with_limit(file: Box<dyn Read>, limit: u64) -> io::Result<BTreeSet<Sa
     loop {
         match xml.read_event_into(&mut buf).map_err(invalid)? {
             Event::Start(element) => {
+                if stack.len() == MAX_DEPTH {
+                    return Err(io::Error::other("the set is nested too deeply to check"));
+                }
                 let name = element.name().as_ref().to_owned();
                 if stack.is_empty() {
                     if saw_root || name != "Ableton" {
@@ -461,5 +467,8 @@ mod tests {
         assert!(read(b"\x1f\x8bnot gzip".to_vec(), MAX_XML_BYTES).is_err());
         assert!(read(b"<Ableton><Unclosed></Ableton>".to_vec(), MAX_XML_BYTES).is_err());
         assert!(read(compressed, 1024).is_err());
+        let nested = "<a>".repeat(MAX_DEPTH) + &"</a>".repeat(MAX_DEPTH);
+        let deep = gzip(&set("Ableton Live 12.2.1", &nested));
+        assert!(read(deep, MAX_XML_BYTES).is_err());
     }
 }

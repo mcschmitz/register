@@ -1,0 +1,350 @@
+# Threat model
+
+For the owner of a register: who could do harm, what Register stops, what it only makes
+smaller, and what it leaves to you. Commands are for Google Cloud, the only provider the app sets
+up; run them in Cloud Shell signed in with your own Google account, which owns the register's
+project. `BUCKET` and `PROJECT` are the names the setup script printed (`register-…`).
+
+## What there is to take
+
+- **Project files and their history.** Every member can read every project.
+- **A member key.** It sits in each member's keychain and inside their invite code. It can read,
+  list, create and delete every file in the bucket, so it can also replace one (delete, then
+  create). It cannot change who has access, the bucket's settings, or files Google keeps after
+  deletion.
+- **The owner key.** It sits in the owner's keychain and inside the setup code. It does
+  everything a member key does, creates and deletes member accounts and their keys, and changes
+  who has access to the bucket. That last power has no limit: it can give any Google account,
+  itself included, any role on the bucket, including roles that turn soft delete off or delete
+  the bucket. It can also create new keys for itself and for every member account. **Whoever has
+  this key controls the bucket.** It reaches nothing else in your Google account.
+- **Members' computers.** The app writes other members' files into the register folder, and
+  runs with the rights of the person using it.
+
+Two things limit the damage in the bucket:
+
+- **Soft delete.** Google keeps every deleted or replaced file for 7 days. No member key can
+  purge it; the owner key can, by first giving itself that right.
+- **The audit log.** It records which account did what. Changes to access and to bucket
+  settings are always logged and kept 400 days. File creations and deletions are logged only
+  where the setup script turned data-write logs on: registers set up from this version on, or
+  by hand (see [Recovery](#turn-on-the-record-of-who-changed-files)). Those entries are kept 30
+  days. Reads are never logged.
+
+## Adversaries
+
+### Someone who gets an invite code
+
+**Without a passphrase**, the code is the member key.
+
+- **They can:** join, read everything, and do whatever a hostile member can (next section).
+- **Prevents:** the code reaches only this bucket and does not reveal the owner key.
+- **Limits:** soft delete and the audit log; see "A member who turns hostile".
+- **Not covered:**
+  - Anything they downloaded stays with them.
+  - Reads are not logged, so assume they have every project.
+  - A copied code can stay in clipboard history (Windows can sync it to other devices) and in
+    chat history.
+- **Afterwards:** [After a leaked invite](#after-a-leaked-invite).
+
+**With a passphrase**, they also need the passphrase.
+
+- **Prevents:** the app makes up a 16-character passphrase, about 79 bits, and `age` slows
+  each guess with scrypt, so guessing it is out of reach. This holds only while the passphrase
+  travels by another channel than the code.
+- **Not covered:**
+  - A passphrase someone chose for the command line (`REGISTER_PASSPHRASE`) is only as strong
+    as they made it.
+
+### A member who turns hostile, or whose app is modified
+
+The key does not know whether it is used by the app or by a script. Anything the key allows,
+they can do, from any computer, whatever the app offers.
+
+- **They can:**
+  - Delete or replace any file or version record. A replaced record silently changes history
+    for everyone who reads it later.
+  - Write an erased record for any project. Every app then deletes that project's files at its
+    next pass, within six hours.
+  - Change the trash setting, which only the owner's app offers. It can go down to one day.
+  - Publish under another member's name: author names are what each app says they are.
+  - Publish hostile files (see "A hostile project").
+  - Create objects by the thousand, so every app has more to list and the owner pays a little
+    more.
+- **Prevents:**
+  - Every app checks what it reads.
+  - A version record must match its key and use a known format. It must name a single valid
+    folder that no file system takes for `.register`, and list sorted, unique, portable paths.
+  - A file whose content does not match its hash is refused.
+  - A download stops once more than the declared size arrives.
+  - Activity events the storage received more than 12 hours ago are ignored.
+  - The trash setting is brought into range: 1 to 365 days, or never.
+- **Limits:**
+  - **Soft delete:** what they delete or replace can be brought back for 7 days.
+  - **The audit log:** for new registers, it names their account for each creation and
+    deletion for 30 days.
+  - An erase pass deletes only the project that has the erased record.
+- **Not covered:**
+  - Apps cannot tell a replaced version record from the original; there are no signatures.
+  - What they downloaded stays with them.
+  - Changes nobody notices within 7 days cannot be undone.
+- **Afterwards:**
+  - [Remove the member](#remove-a-member).
+  - Read the audit log for their account.
+  - [Restore](#undo-a-wrong-erase-or-a-deletion) what they deleted.
+  - Check each project's history and restore an earlier version where needed.
+
+### Someone who can write to the bucket
+
+That is anyone holding a member key or the owner key, or a Google account you gave a role in
+the project. At the file level they are a hostile member, possibly with no name in the app. What
+every app does with what they write is the same: records and content are checked as above, and
+nothing they write can make an app create, change or delete files outside the register folder.
+With the owner key, see "A lost or leaked owner key".
+
+### A compromised member computer
+
+Malware running as the user.
+
+- **It can:**
+  - Read the member key from the keychain. Windows Credential Manager and the Secret Service on
+    Linux hand it to any program the user runs; macOS asks unless the program is Register
+    itself.
+  - Read the app's memory.
+  - Change the register folder, including `.register/`.
+  - Read the clipboard and the keys typed, so a passphrase entered there is lost too.
+  - On the owner's computer, take the owner key.
+- **Prevents:**
+  - Keys never go into files, logs, error messages or version records, so backups, sync
+    tools and support logs do not carry them.
+  - Each key reaches only its own bucket.
+- **Not covered:**
+  - Keys are not wiped from memory. Anything that can read the app's memory can read the
+    keychain the same way, so wiping would gain nothing.
+  - Someone who can write a register's `.register/config.json`, for example in a folder synced
+    by another service, can point that computer's key at another location. With a Google key
+    the key itself only ever goes to Google.
+- **Afterwards:**
+  - [Remove that member](#remove-a-member), clean the computer, and invite them again.
+  - If it was the owner's computer, see the next section.
+
+### A lost or leaked owner key
+
+- **They can:**
+  - Everything in [What there is to take](#what-there-is-to-take).
+  - Keep their access by creating keys for the owner account or for member accounts.
+  - Create service accounts of their own. Only those named `m-…` appear in the app's People
+    screen.
+  - Give any Google account any role on the bucket.
+  - Turn soft delete off, then delete files or the whole bucket for good.
+  - A lost laptop exposes the key when its login, or its disk, can be read.
+- **Prevents:** nothing in the bucket, once the key is in other hands. It cannot touch other
+  projects in your Google account, billing, or the project's own access settings.
+- **Limits:** every change to accounts, keys, bucket access and bucket settings is in the audit
+  log for 400 days, so you can see what they changed.
+- **Not covered:**
+  - **The app cannot take a replacement owner key yet.** After you delete the leaked one, your
+    own app can no longer open the register. Members are not affected.
+  - Making the owner key narrower (so that it can only grant the member role and only create
+    keys for member accounts) is not done.
+- **Afterwards:** [Replace the owner key](#replace-the-owner-key).
+
+### A crafted invite or setup code
+
+Anyone can make a code without a passphrase that points at their own storage.
+
+**A crafted invite** makes your app join their register.
+
+- **Prevents:**
+  - Before joining, the app shows the register's name and where it is stored: provider, bucket,
+    and the host of a custom S3 or Azure address.
+  - A Google key in the code must use only the fields and token address Google issues.
+  - An S3 region or Azure account name must be a plain name, so the host shown is the host
+    used.
+  - Plain `http` is refused.
+  - A code is read only up to 128 KiB, unpacked to at most 64 KiB, and checked like any input
+    from a stranger.
+  - It cannot replace a register this computer already joined.
+- **Limits:** a crafted passphrase-protected code can make the app spend up to about 16 times
+  the time and memory of opening a real one, once.
+- **Not covered:** your judgement. What you share there is theirs, and what they publish is a
+  hostile project.
+- **Afterwards:** remove the register from the list and delete its folder. Your other registers
+  are not affected.
+
+**A crafted setup code** makes the owner's app create a register in their bucket with their key.
+The app checks the bucket's settings, but a bucket someone else set up can pass those checks.
+Everything you and your members put there is theirs. Only use a setup code your own Cloud Shell
+printed.
+
+### A hostile project
+
+A project another member, or anyone with a member key, published.
+
+- **File and folder names:**
+  - Paths are relative, without `..`, valid on every system, and without reserved names.
+  - Paths that differ only by case are refused.
+  - A project folder is one plain name that no file system takes for `.register`: not in
+    another letter case, not with characters macOS HFS+ ignores, not a Windows short name such
+    as `REGIST~1`.
+  - A folder about to be claimed, and the folder in each local project record, must not
+    resolve to `.register` or inside it, whatever name reached it.
+  - Updates leave links in your project folder, and everything below them, untouched, and are
+    refused when the version would change something there.
+  - Local files that would be replaced are moved to backups first.
+- **Set files:**
+  - Read up to 512 MB unpacked and 1024 elements deep, with no entity expansion.
+  - References that make no sense are skipped.
+  - A sample on a network share (`\\host\share\…`) is reported as outside the project without
+    being looked for. On Windows, looking would make the system offer your network login to
+    that host.
+- **Sizes:**
+  - A download stops past the size the version declares.
+  - Declared sizes are otherwise only shown.
+  - A genuinely huge project fills the disk of whoever downloads it.
+- **Not covered:**
+  - What the files do. A Live Set can load Max for Live devices and plug-ins that run code.
+  - A project can hold programs.
+  - Files from Register carry no "downloaded from the internet" mark, so macOS and Windows do
+    not warn before opening them.
+  - Treat a project as you would treat the same files sent by that person any other way.
+
+### Someone on the network
+
+- **They can:**
+  - See that you talk to Google's storage, when, and how much. That shows when members publish
+    and roughly how large their changes are.
+- **Prevents:**
+  - Everything goes over HTTPS to the provider's own addresses, so they cannot read or change
+    the content or the keys.
+- **Not covered:**
+  - The provider itself can read everything: files are not encrypted on your computer before
+    upload.
+  - A network that installs its own root certificate on your computer, as some companies do,
+    can read everything too.
+
+## Decisions on items left open earlier
+
+| Item | Decision |
+| --- | --- |
+| Keys are plain strings, not wiped from memory | Accepted: whatever reads the app's memory can read the keychain the same way. |
+| A storage location error could quote part of a key | Settled: the engine turns it into a fixed message before any application sees it, and Google keys are checked before they reach the storage library. |
+| Custom S3 and Azure addresses in invite codes | Accepted: the code carries only its own key, `http` is refused, the host is shown before joining, and it is now the host actually used. A crafted code gains nothing a stranger's own bucket would not. |
+| Real keychain prompts in signed and unsigned builds | Not checked; needs a manual run on macOS and Windows. |
+| A file saved at the destination between the check and the move is replaced | Fixed on Linux and macOS: the move itself refuses an existing destination. On Windows, and on file systems that cannot refuse (FAT, exFAT, some network drives), the check stays, leaving microseconds. Linking and then removing the source was rejected on Windows: when another program holds the file open, as Live does with samples, the link succeeds but neither name can be removed, leaving a second name for the user's file in a backup where today the move fails cleanly. |
+| The command line and the app on one register | Fixed: work on a project holds an exclusive lock on `.register/locks/<project id>`; the other process waits. A background check holds it while it reads changed files, seconds for a large new recording; showing the project list holds each project's lock across a few storage requests; downloads and updates hold it until they finish. Where the file system cannot lock, the processes are not kept apart. |
+| Single-instance and focus switching in a real window | Not checked here. |
+
+## Recovery
+
+### Remove a member
+
+1. In the app, open People and choose Remove access next to their name. With the command line,
+   in the register folder: `register members`, then `register revoke <member id>`. This takes
+   the account's access to the bucket away first, then deletes the account and every key it
+   had. Google applies it within a few minutes.
+2. Check that it is gone. `m-<member id>`, with the id in lower case, must be missing from
+   `gcloud iam service-accounts list --project=PROJECT` and from
+   `gcloud storage buckets get-iam-policy gs://BUCKET`.
+3. Their files on their computer stay with them.
+
+### After a leaked invite
+
+1. Remove the member the invite was for, as above. An invite nobody used yet appears in People
+   too.
+2. Make a new invite with a passphrase, and send the passphrase another way.
+3. See what the leaked key did. Use the commands in `setup/google/README.md` under "Who
+   changed what", adding `AND protoPayload.authenticationInfo.principalEmail:"m-<member id>"`
+   with the id in lower case.
+   [Undo](#undo-a-wrong-erase-or-a-deletion) what it deleted.
+4. Assume whoever had it read every project.
+
+### Undo a wrong erase or a deletion
+
+This works only within the soft-delete window: 7 days unless you made it longer.
+Only your own Google account can restore files; the owner key cannot.
+
+1. **Find the project.** An erased project keeps one file, its erased record. To list erased
+   records with the project's id, number and name:
+
+   ```bash
+   for record in $(gcloud storage ls 'gs://BUCKET/projects/*/v/*.json'); do
+     gcloud storage cat "$record" | grep -q '"erased":true' && echo "$record"
+   done
+   ```
+
+2. **Restore the project's deleted files.** Run this without a pause before step 3: every
+   member's app deletes the files of an erased project again at its next pass.
+
+   ```bash
+   gcloud storage restore 'gs://BUCKET/projects/ID/**' 'gs://BUCKET/blobs/ID/**'
+   ```
+
+   For a large project add `--async`. The console also shows deleted files: open the bucket
+   and choose "Show deleted data".
+3. **Delete the erased record** found in step 1:
+   `gcloud storage rm gs://BUCKET/projects/ID/v/000000NN.json`.
+4. **Put the project back.** Restart Register on your computer, open the trash and put the
+   project back at once. Until then it is in the trash past its date, and any member's next
+   pass erases it again; if that happens, repeat from step 1. Members who had Register open
+   see the project again after they restart it.
+
+For files deleted some other way, step 2 alone brings them back.
+
+### Replace the owner key
+
+Do this if the owner's computer is lost or the key may have leaked. In Cloud Shell, with
+`ADMIN=register-admin@PROJECT.iam.gserviceaccount.com`:
+
+1. **Stop the key.** `gcloud iam service-accounts disable $ADMIN` stops every key of the owner
+   account at once.
+2. **See what was changed.** Every account, key and access change it made:
+
+   ```bash
+   gcloud logging read --project=PROJECT --freshness=400d \
+     "logName=\"projects/PROJECT/logs/cloudaudit.googleapis.com%2Factivity\" AND protoPayload.authenticationInfo.principalEmail=\"$ADMIN\""
+   ```
+
+3. **Undo what it changed.**
+   - **Accounts:** `gcloud iam service-accounts list --project=PROJECT` must show only
+     `register-admin` and one `m-…` account per member. Delete any other with
+     `gcloud iam service-accounts delete`.
+   - **Member keys:** each member account should have one key
+     (`gcloud iam service-accounts keys list --iam-account=m-…@PROJECT.iam.gserviceaccount.com --managed-by=user`).
+     For an account with more, remove that member in the app later and invite them again.
+   - **Bucket access:** `gcloud storage buckets get-iam-policy gs://BUCKET` must list only
+     `registerBucket` for `register-admin`, `registerMemberFiles` for the `m-…` accounts, and
+     Google's own `projectOwner:`, `projectEditor:` and `projectViewer:` entries. Remove
+     anything else with `gcloud storage buckets remove-iam-policy-binding`.
+   - **Bucket settings:**
+     `gcloud storage buckets describe gs://BUCKET --format="yaml(soft_delete_policy,public_access_prevention,uniform_bucket_level_access)"`
+     must show 7 days or more of soft delete, `enforced` and `true`. Restore what is missing
+     with `gcloud storage buckets update`.
+4. **Delete the old keys.** List them with
+   `gcloud iam service-accounts keys list --iam-account=$ADMIN --managed-by=user` and delete
+   each with `gcloud iam service-accounts keys delete`.
+5. **Bring your own app back.** The app cannot take a new owner key yet (see "A lost or leaked
+   owner key"), so keep the account disabled until it can. Members go on working.
+
+### Turn on the record of who changed files
+
+For a register set up before the setup script did this. In the console, open IAM & Admin →
+Audit Logs, choose Google Cloud Storage, tick "Data Write" and save. Or in Cloud Shell:
+
+```bash
+gcloud projects get-iam-policy PROJECT --format=json | python3 -c 'import json,sys; p=json.load(sys.stdin); p.setdefault("auditConfigs",[]).append({"service":"storage.googleapis.com","auditLogConfigs":[{"logType":"DATA_WRITE"}]}); print(json.dumps(p))' > policy.json && gcloud projects set-iam-policy PROJECT policy.json
+```
+
+## Not checked
+
+Nothing above was tried against a real Google project. These come from Google's documentation:
+
+- which roles a bucket's access settings can grant;
+- that data-write logs are off by default;
+- how long logs are kept and what they cost;
+- how `gcloud storage restore` treats wildcards;
+- how long access changes take to apply.
+
+The commands were not run. File-system behaviour behind the name rules was not tried either: how
+Windows short names, HFS+ and case-insensitive APFS resolve names. The checks that resolve
+folders with the file system are there for the cases the rules miss.

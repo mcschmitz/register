@@ -56,9 +56,10 @@ pub struct StorageTime {
 #[derive(Debug)]
 pub struct Maintenance {
     register: versions::Register,
-    /// Erased projects and the number of their erased record; erased stays erased, so a pass
-    /// reads each once.
-    erased: Mutex<HashMap<ProjectId, u64>>,
+    /// Erased projects with the number and storage time of their erased record, so a pass reads
+    /// each once. The time tells a record that replaced it, as when the owner undid the erase
+    /// and the project was brought back under the same number.
+    erased: Mutex<HashMap<ProjectId, (u64, DateTime<Utc>)>>,
 }
 
 impl Maintenance {

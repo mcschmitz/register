@@ -9,6 +9,7 @@ use super::{Register, Result};
 use crate::activity::{self, Control, Settings, Update, Working};
 use crate::maintenance::Maintenance;
 use crate::model::{Author, MemberId, ProjectId};
+use crate::versions::VersionsError;
 
 /// Another member with unshared changes in a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -34,6 +35,20 @@ pub struct ProjectActivity {
     pub project: ProjectId,
     /// Possibly nobody.
     pub others: Vec<Activity>,
+}
+
+/// A version as an app tells its member about it: which project, who shared it, their note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedVersion {
+    pub project: ProjectId,
+    /// The project's folder name in this version.
+    pub name: String,
+    pub number: u64,
+    pub author: Author,
+    pub message: String,
+    /// Moved the project to the trash.
+    pub deleted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -187,6 +202,35 @@ impl Register {
             first_erase,
         };
         (monitor, control)
+    }
+
+    /// One version record, as for telling the member about a [`NewerVersion`]: one read.
+    /// `None` when the project has been erased.
+    pub async fn shared_version(
+        &self,
+        project: ProjectId,
+        number: u64,
+    ) -> Result<Option<SharedVersion>> {
+        let version = match self.versions.read_version(project, number).await {
+            Ok(version) => version,
+            Err(VersionsError::ProjectNotFound) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Some(SharedVersion {
+            project,
+            name: version.name,
+            number,
+            author: version.author,
+            message: version.message,
+            deleted: version.deleted,
+        }))
+    }
+
+    /// The name of a project on this computer, from its local state; no request. `None` when
+    /// it is not on this computer. Waits while an operation of this app uses the project.
+    pub async fn local_name(&self, project: ProjectId) -> Result<Option<String>> {
+        let copy = self.versions.working_copy(project).await?;
+        Ok(copy.checked_out().map(|version| version.name.clone()))
     }
 
     /// Who else is working on which project now.

@@ -8,6 +8,13 @@ export interface PrimaryAction {
   run: () => void;
 }
 
+/** The person has unshared changes in a project others are changing too. */
+export function changingToo(project: ProjectSummary): boolean {
+  const changed =
+    project.status === "local-changes" || project.status === "local-changes-and-update";
+  return changed && project.activity.length > 0;
+}
+
 export function primaryAction(project: ProjectSummary, actions: Actions): PrimaryAction | null {
   switch (project.status) {
     case "not-downloaded":

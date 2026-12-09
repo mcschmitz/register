@@ -244,3 +244,18 @@ async fn passes_monitor_updates_on_with_their_register() {
     });
     assert_eq!(watching.await.unwrap(), band.id);
 }
+
+#[tokio::test]
+async fn keeps_the_notification_setting_on_this_computer() {
+    let (storage, home, other) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let app = computer(storage.path(), home.path());
+    assert!(app.notifications());
+    app.set_notifications(false).unwrap();
+    drop(app);
+    assert!(!computer(storage.path(), home.path()).notifications());
+    assert!(computer(storage.path(), other.path()).notifications());
+}

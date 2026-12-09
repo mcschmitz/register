@@ -8,7 +8,7 @@ use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt};
 use object_store::memory::InMemory;
 use object_store::path::Path;
-use object_store::{ObjectMeta, ObjectStore, PutPayload};
+use object_store::{ObjectMeta, ObjectStore, ObjectStoreExt, PutPayload};
 use tempfile::TempDir;
 use ulid::Ulid;
 
@@ -423,6 +423,42 @@ async fn what_arrives_after_the_erase_is_deleted_by_the_next_pass() {
 
     assert_eq!(swept.swept, [project]);
     f.assert_erased(project).await;
+}
+
+#[tokio::test]
+async fn an_erase_the_owner_undid_is_not_repeated_by_an_app_that_saw_it() {
+    let f = Fixture::new();
+    let project = f.app.add("Song", SONG).await.project;
+    let marker = f.app.trash(project, TrashRetention::DEFAULT).await;
+    let mut kept = Vec::new();
+    for key in f.keys_of(project).await {
+        let bytes = f
+            .bucket
+            .inner
+            .get(&key)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        kept.push((key, bytes));
+    }
+    f.wait(31);
+    f.app.pass().await;
+
+    // The owner restores what soft delete kept, deletes the erased record and puts the project
+    // back at once, under the number the erased record had.
+    for (key, bytes) in kept {
+        f.bucket.inner.put(&key, bytes.into()).await.unwrap();
+    }
+    let erased_record = keys::version(project, marker.number + 1);
+    f.bucket.inner.delete(&erased_record).await.unwrap();
+    let owner = App::new(&f.store, "Owner");
+    let put_back = owner.register.bring_back(project, "").await.unwrap();
+    assert!(matches!(put_back, PublishOutcome::Published(_)));
+    f.app.pass().await;
+
+    assert_eq!(f.keys_of(project).await.len(), 5);
 }
 
 #[tokio::test]

@@ -20,6 +20,7 @@ async function chooseEngine(): Promise<Engine> {
     delayScale: Number(params.get("speed") ?? 1),
     trial: params.has("trial"),
     newerVersion: params.get("newer") ?? undefined,
+    simulateOthers: params.has("others"),
   });
 }
 

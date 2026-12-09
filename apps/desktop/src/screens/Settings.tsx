@@ -1,8 +1,13 @@
-import { CircleAlert, HardDrive, Trash2 } from "lucide-react";
+import { Bell, CircleAlert, HardDrive, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
-import type { RegisterInfo, StorageUsage, TrashRetention } from "../engine/types";
+import type {
+  NotificationSettings,
+  RegisterInfo,
+  StorageUsage,
+  TrashRetention,
+} from "../engine/types";
 import { describeStorage, formatSize, plural } from "../format";
 import { Notice, Skeleton, errorMessage } from "../ui/ui";
 import { AboutApp } from "./AboutApp";
@@ -24,6 +29,12 @@ export function Settings({ register }: { register: RegisterInfo }) {
         </h2>
         <p className="muted">Its files are kept {describeStorage(register.storage, trial)}.</p>
         <Usage register={register} />
+      </section>
+      <section className="settings-section">
+        <h2>
+          <Bell aria-hidden size={18} /> Notifications on this computer
+        </h2>
+        <NotificationChoice />
       </section>
       <AboutApp />
     </main>
@@ -114,6 +125,58 @@ function TrashSettings({ register }: { register: RegisterInfo }) {
         </Notice>
       )}
     </form>
+  );
+}
+
+function NotificationChoice() {
+  const engine = useEngine();
+  const loaded = useLive((e) => e.notificationSettings(), "notifications");
+  const [changed, setChanged] = useState<NotificationSettings | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const hint = useId();
+
+  if (loaded.state === "loading") return <Skeleton lines={1} />;
+  const settings = changed ?? (loaded.state === "ready" ? loaded.data : null);
+  if (!settings) {
+    return (
+      <Notice tone="problem" icon={CircleAlert}>
+        {errorMessage(loaded.state === "error" ? loaded.error : null)}
+      </Notice>
+    );
+  }
+  return (
+    <>
+      <label className="check-option">
+        <input
+          type="checkbox"
+          checked={settings.enabled}
+          aria-describedby={hint}
+          onChange={(event) => {
+            setError(null);
+            engine.setNotifications(event.target.checked).then(setChanged, setError);
+          }}
+        />
+        <span>
+          <strong>Notify me while Register is in the background</strong>
+          <span id={hint} className="muted small">
+            When someone shares a new version of a project on this computer, and when you start
+            changing a project someone else is already changing. Register’s window always shows them
+            too. This applies to every register on this computer.
+          </span>
+        </span>
+      </label>
+      {settings.enabled && settings.blocked && (
+        <Notice tone="info" icon={Bell}>
+          This computer doesn’t let Register show notifications, so you’ll see them in Register’s
+          window only. You can allow them in the system settings.
+        </Notice>
+      )}
+      {error !== null && (
+        <Notice tone="problem" icon={CircleAlert}>
+          {errorMessage(error)}
+        </Notice>
+      )}
+    </>
   );
 }
 

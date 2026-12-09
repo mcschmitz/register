@@ -66,10 +66,15 @@ clock/<ulid>.json                     written and deleted again to read the stor
                             files the app replaced or removed while they held unpublished content
     staging/<project id>/…  verified content waiting to be moved into a project folder; removed
                             when the operation finishes, by Free up space, or on request
+    locks/<project id>      locked while an operation uses the project
   <project folder>/…
 ```
 
 Credentials live in the OS keychain, keyed by register id.
+
+An operation on a project holds an exclusive lock on `.register/locks/<project id>`, so another
+process on the same register folder (the command line next to the app) waits for it. Where the
+file system cannot lock files, processes are not kept apart.
 
 A project is in one of these local states: not downloaded, up to date, local changes, newer
 version available, or both of the last two. Scan problems count as local changes.
@@ -118,7 +123,11 @@ app's own writes do not count as changes, and any later change still gives the f
   `.register/staging/` first (copied from local files where they have it), then local files are
   moved aside, then the new files are moved into place, and the checked-out version is recorded
   last. If a file cannot be moved aside, for example because another program holds it open, the
-  moves before it are undone. An interrupted update is finished by running it again.
+  moves before it are undone. An interrupted update is finished by running it again. Files are
+  moved with a rename that refuses to replace what is at the destination (Linux, macOS). On
+  Windows and on file systems that cannot refuse (FAT, exFAT, some network drives) the
+  destination is checked just before the rename, which leaves microseconds in which a file
+  another program saves there is replaced.
 - **Restore**: make the folder match an old version, then publish that as a new version with
   `restored_from` set. History is never rewritten. Local changes are replaced, so restore is
   refused while the scan reports problems. It works on top of a latest version that cannot be
@@ -144,10 +153,12 @@ app's own writes do not count as changes, and any later change still gives the f
   needs it checked out), the project leaves every list, and any app deletes everything else
   under `projects/<id>/` and `blobs/<id>/`, in any order and as often as needed. The erased record
   stays for good: it holds the number, so an app that slept in the middle of bringing the
-  project back cannot recreate it. A pass deletes what such an app still uploads or publishes
-  below it. A project whose latest version this app cannot read, or that a newer app wrote, is
-  left alone. Each member's app forgets an erased project it had on the computer: its folder
-  and files stay, and the folder can be shared again as a new project.
+  project back cannot recreate it. Only the owner deletes it, to undo an erase; apps remember an
+  erased record with its storage time and read the number again once that changes, so a project
+  put back under that number is not swept. A pass deletes what such an app still uploads or
+  publishes below it. A project whose latest version this app cannot read, or that a newer app
+  wrote, is left alone. Each member's app forgets an erased project it had on the computer: its
+  folder and files stay, and the folder can be shared again as a new project.
 
   How long a project stays in the trash is a register setting: a number of days from 1 to 365,
   or until erased by hand; 30 days when never set. The owner's app adds a record to `settings/`
@@ -192,29 +203,39 @@ about samples others will not get: ones outside the project (with the Live Pack 
 if any) and ones that are missing; relative paths are resolved against the nearest folder with
 `Ableton Project Info`. Its summary lists each set with the Live version that saved it, because
 Live cannot open a set saved by a newer version. Set files come from other machines: reading one
-is bounded in size and a reference that makes no sense is skipped.
+is bounded in size and nesting depth, a reference that makes no sense is skipped, and a sample on
+a network share (`\\host\share\…`) is reported as outside the project without being looked for,
+since looking would make Windows offer the user's network login to that host.
 
 ## Safety invariants
+
+`docs/threat-model.md` says whom these protect against, what they leave open, and how the owner
+recovers.
 
 1. Apps never overwrite remote objects, and delete only what belongs to an erased project (see
    Erase) and their own clock objects. Member credentials can delete, and so can also replace
    objects; the credential no longer stops a leaked or misused member key, nor a member's app
    from writing settings only the owner's app offers. The bucket's soft delete is the safety
    net: whatever is deleted can be brought back within its window (7 days on Google Cloud), and
-   the provider's audit log shows which key deleted it. An owner undoes a wrong erase within
-   that window by restoring the deleted objects under `projects/<id>/` and `blobs/<id>/` and
-   deleting the erased record with the owner's key; the project is then back in the trash.
+   the provider's audit log shows which key created or deleted what (on Google Cloud the setup
+   script turns on data-write audit logs for this; they are kept 30 days). An owner undoes a
+   wrong erase within that window by restoring the deleted objects under `projects/<id>/` and
+   `blobs/<id>/`, deleting the erased record and putting the project back from the trash at
+   once, before any member's next erase pass.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
    is moved there first; it is deleted only when its content, read after the move, belongs to a
    version the operation involves, its blob exists, and it has not changed since it was read.
 3. Every download is verified against its hash, written to a temporary file and renamed into
-   place.
+   place. It stops once more bytes arrive than the version lists for the file.
 4. Paths from manifests are `RelPath`s: relative, no `..`, valid on macOS, Windows and Linux.
    Every problem a scan reports blocks publishing: a name that cannot be a `RelPath`, two paths
    that differ only by case, a link, an unreadable file, a file that changed while being read.
    Update leaves the paths named in those problems untouched and is refused if the newer version
-   changes one of them.
+   changes one of them. A project folder is a single such name that no file system may take for
+   `.register`: in any letter case, with characters HFS+ ignores, or as a Windows short name
+   (`REGIST~1`). A folder about to be claimed, and the folder a local project record names, must
+   not resolve to `.register` or inside it, whatever name reached it.
 5. Credentials never appear in logs, config files, error messages or version records.
 
 ## Access
@@ -243,12 +264,14 @@ passphrase is not authenticated: anyone can craft one that points at their own b
 shows the register's name and where it is stored before joining. A Google key in a code is
 accepted only with the fields Google issues and Google's token endpoint, so it cannot redirect
 requests or switch authentication off. Custom S3 and Azure endpoints stay allowed for
-S3-compatible services; the join screen shows their host. Joining checks that the bucket's
-`register.json` has the invited register id and refuses a register this computer has already
-joined, then stores the credential in the keychain and writes `.register/config.json`.
+S3-compatible services; the join screen shows their host. The S3 region and the Azure account,
+which otherwise become part of the host name, must be plain names, so the host shown is the host
+used. Joining checks that the bucket's `register.json` has the invited register id and refuses a
+register this computer has already joined, then stores the credential in the keychain and writes
+`.register/config.json`.
 
 Author names in versions are self-declared. The provider's audit log is the ground truth for who
-wrote an object.
+wrote or deleted an object, where its data-write log is on.
 
 Owner setup must not require cloud knowledge: the app opens a pre-filled provider page or script
 that creates the bucket and admin credential, and the owner pastes one resulting code back.
@@ -296,13 +319,16 @@ project level. In that project the admin service account holds:
   `.setIamPolicy`, `storage.objects.create`, `.delete`, `.get`, `.list`,
   `storage.multipartUploads.create`, `.abort`, `.listParts`, `.list`.
 
-It cannot delete the bucket, change its settings or touch anything outside the project. Each
-member is a service account `m-<member id>` with the setup script's custom role
-`registerMemberFiles` on the bucket: `storage.objects.get`, `.list`, `.create`, `.delete` and
-`storage.multipartUploads.create`, `.abort`, `.listParts`, which the XML API that `object_store`
-writes through needs for multipart uploads. The bucket has uniform bucket-level access, public
-access prevention, 7 days of soft delete and a lifecycle rule that aborts multipart uploads left
-unfinished for 7 days.
+It holds no permission to delete the bucket or change its settings, but `.setIamPolicy` lets it
+grant any role on the bucket to any account, itself included, and key creation covers every
+service account in the project, itself included: whoever has its key controls the bucket. It
+reaches nothing outside the project. Each member is a service account `m-<member id>` with the
+setup script's custom role `registerMemberFiles` on the bucket: `storage.objects.get`, `.list`,
+`.create`, `.delete` and `storage.multipartUploads.create`, `.abort`, `.listParts`, which the
+XML API that `object_store` writes through needs for multipart uploads. The bucket has uniform
+bucket-level access, public access prevention, 7 days of soft delete and a lifecycle rule that
+aborts multipart uploads left unfinished for 7 days. The project's audit log records data writes
+to Cloud Storage, so it names the account behind every file created or deleted.
 
 Soft delete is the net against a wrong erase or a misused member key. 7 days is the least Google
 allows. A longer window costs only for deleted bytes, at the storage price: an erased project's
@@ -337,6 +363,26 @@ Each open register runs one activity monitor; its updates and the progress of tr
 window through Tauri channels. Polling slows to every five minutes while the window is in the
 background and runs at once when it returns. Engine errors become a kind and a plain message that
 says what to do next.
+
+The app decides from the monitor's reports, in Rust, when to tell the person about others' work:
+
+- When a project just gained local changes (not at its first check after start) while other
+  members are working on it, it says who, since when, and that whoever shares second will be
+  asked what to keep. It does not say it again while the same members keep working since the
+  same time.
+- When a poll finds a new latest version of a project on this computer (its number changed since
+  the previous poll; the first poll after start only sets the baseline), it reads that version
+  record, one request per new version, and tells who shared it and their note. Versions the
+  person shared and moves to the trash are left out.
+
+The window shows each notice until it is dismissed, followed or no longer true. While the window
+is in the background the system's notifications show it too, through the notification plugin
+called from Rust (the window has no notification permission). New versions that arrive within
+three seconds, from any register, share one notification. Clicking one brings the window to its
+project where the system reports clicks. The person can turn system notifications off; the choice
+is kept in `preferences.json` in the app's data folder (the keychain folder in a trial), so it
+holds for this computer only. When the system refuses notifications the window still shows
+everything.
 
 Release builds that were given an update address and the update key's public half (see
 `docs/releasing.md`) look for a newer version when the app starts and every 12 hours, through

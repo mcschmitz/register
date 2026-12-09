@@ -351,11 +351,46 @@ export type ActivityUpdate =
     }
   | { type: "failed"; project: ProjectId | null; reason: string };
 
+/** A version as the app tells about it: which project, who shared it, their note. */
+export interface SharedVersion {
+  project: ProjectId;
+  name: string;
+  number: number;
+  author: Member;
+  message: string;
+  /** Moved the project to the trash. */
+  deleted: boolean;
+}
+
+/** Something about other members' work, decided by the app. While the window is in the
+ * background the system also shows it, if the person allows. */
+export type Notice =
+  /** The person just started changing a project that others are changing too. */
+  | { kind: "both-changing"; project: ProjectId; name: string; others: Activity[] }
+  /** Others shared new versions of projects on this computer. */
+  | { kind: "new-versions"; versions: SharedVersion[] };
+
+/** Where a clicked system notification leads; no register means the list of registers. */
+export interface NoticeTarget {
+  register: RegisterId | null;
+  project: ProjectId | null;
+}
+
+export interface NotificationSettings {
+  /** System notifications while the window is in the background. Kept on this computer. */
+  enabled: boolean;
+  /** The system does not let Register show them; the app shows them inside anyway. */
+  blocked: boolean;
+}
+
 export type EngineEvent =
   | { type: "registers-changed" }
   /** The app changed a register's projects itself. */
   | { type: "projects-changed"; register: RegisterId }
-  | { type: "activity"; register: RegisterId; update: ActivityUpdate };
+  | { type: "activity"; register: RegisterId; update: ActivityUpdate }
+  | { type: "notice"; register: RegisterId; notice: Notice }
+  /** A system notification was clicked. */
+  | { type: "show"; target: NoticeTarget };
 
 export type EngineErrorKind =
   | "newer-version-exists"
@@ -504,6 +539,10 @@ export interface Engine {
   /** Installs the version the last check found and restarts the app; resolves only when that
    * fails to start. */
   installUpdate(): Promise<undefined>;
+
+  notificationSettings(): Promise<NotificationSettings>;
+  /** Turning them on asks the system for permission where it expects to be asked. */
+  setNotifications(enabled: boolean): Promise<NotificationSettings>;
 
   subscribe(listener: (event: EngineEvent) => void): () => void;
 }

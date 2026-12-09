@@ -20,7 +20,10 @@ Billed by Google to the owner's billing account (list prices for `us-central1`, 
 - storage about $0.020 per GB per month, including deleted files for the 7 days Google keeps
   them (see "Erased files" below);
 - downloads about $0.12 per GB;
-- about $0.005 per 1,000 uploads and $0.0004 per 1,000 reads or listings.
+- about $0.005 per 1,000 uploads and $0.0004 per 1,000 reads or listings;
+- nothing for the record of who changed files (see "Who changed what" below): Google keeps it
+  30 days at no charge, and a register's few thousand entries a month stay far inside the
+  50 GiB of logs a month that every project gets free.
 
 A 50 GB register that members download 50 GB from each month costs about $7 a month. Google's
 free allowance (5 GB of storage and 100 GB of downloads a month) applies only in `us-central1`,
@@ -42,6 +45,24 @@ under "Show deleted data", and in Cloud Shell `gcloud storage ls --soft-deleted`
 `gcloud storage restore` brings them back. To undo an erase, bring back everything deleted under
 `projects/<project id>/` and `blobs/<project id>/`, then delete the newest version record there
 (the one that erased the project) with the owner's key; the project is back in the trash.
+
+## Who changed what
+
+The script turns on Cloud Storage's data-write audit log for the project, so every file
+created or deleted in the bucket is recorded with the service account that did it: the owner's
+app is `register-admin@<project>.iam.gserviceaccount.com`, each member `m-<member id>@…`, whose
+display name is the member's name (`gcloud iam service-accounts list --project=<project>`).
+Without it Google records changes to access and settings, but not who deleted or replaced a
+file. Deletions of the last 30 days:
+
+```bash
+gcloud logging read --project=<project> --freshness=30d \
+  'protoPayload.serviceName="storage.googleapis.com" AND protoPayload.methodName="storage.objects.delete"' \
+  --format='table(timestamp, protoPayload.authenticationInfo.principalEmail, protoPayload.resourceName)'
+```
+
+`storage.objects.create` lists additions the same way. To turn the log on for a bucket made
+before the script did it, see "Recovery" in `docs/threat-model.md`.
 
 ## Testing against a real bucket
 
@@ -90,6 +111,7 @@ Run once with a fresh personal Google account, then with an account that has no 
       with only a member's app running, and nothing is left under its `blobs/<project id>/`.
 - [ ] Revoking the member stops their access within about ten minutes and removes them from the
       member list.
-- [ ] In the console, the admin service account cannot delete the bucket, and holds no role
-      outside the project.
+- [ ] In the console, the admin service account holds no role outside the project.
+- [ ] After a member publishes, `gcloud logging read` (see "Who changed what") lists the
+      member's service account creating the version record.
 - [ ] With a company Google Workspace account the script explains that keys are not allowed.

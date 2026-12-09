@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use object_store::ObjectStoreExt;
 use object_store::memory::InMemory;
@@ -6,6 +7,7 @@ use tempfile::TempDir;
 use ulid::Ulid;
 
 use super::*;
+use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, MemberId, TrashRetention};
 use crate::scan::{Scan, ScanCache};
 use crate::store::{Transferred, keys};
@@ -468,7 +470,7 @@ async fn version_records_are_checked_against_their_key() {
     let (_dir, alex) = member("Alex", &store);
     let files = vec![entry("a.wav", "a"), entry("b.wav", "b")];
     type Change = fn(&mut Version);
-    let cases: [(&str, Change); 8] = [
+    let cases: [(&str, Change); 11] = [
         ("valid", |_| {}),
         ("other number", |v| v.number = 2),
         ("other project", |v| v.project = ProjectId(Ulid::new())),
@@ -477,6 +479,15 @@ async fn version_records_are_checked_against_their_key() {
             v.files[1].path = v.files[0].path.clone()
         }),
         ("name outside the register", |v| v.name = "..".into()),
+        ("Windows short name of .register", |v| {
+            v.name = "REGIST~1".into()
+        }),
+        ("HFS+ ignores a character of", |v| {
+            v.name = ".reg\u{200c}ister".into()
+        }),
+        ("letter that folds to .register", |v| {
+            v.name = ".regi\u{17f}ter".into()
+        }),
         ("deleted with files", |v| v.deleted = true),
         ("newer format", |v| v.format = FORMAT_VERSION + 1),
     ];
@@ -500,4 +511,65 @@ async fn version_records_are_checked_against_their_key() {
             Err(other) => panic!("{case}: {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn a_local_record_whose_folder_is_not_a_project_folder_is_damaged() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    let record =
+        (alex.root().join(LOCAL_DIR).join("projects")).join(format!("{}.json", v1.project));
+    let saved = std::fs::read(&record).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let mut state: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    state["folder"] = outside.path().to_str().unwrap().into();
+    std::fs::write(&record, state.to_string()).unwrap();
+
+    let elsewhere = alex.working_copy(v1.project).await;
+
+    assert!(
+        matches!(elsewhere, Err(VersionsError::DamagedState(_))),
+        "{elsewhere:?}"
+    );
+
+    // A name no rule knows that the file system resolves to Register's own folder.
+    #[cfg(unix)]
+    {
+        std::fs::write(&record, &saved).unwrap();
+        let song = alex.root().join("Song");
+        std::fs::remove_dir_all(&song).unwrap();
+        std::os::unix::fs::symlink(alex.root().join(LOCAL_DIR), &song).unwrap();
+
+        let own_folder = alex.working_copy(v1.project).await;
+
+        assert!(
+            matches!(own_folder, Err(VersionsError::DamagedState(_))),
+            "{own_folder:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn another_process_on_the_register_waits_for_a_project_in_use() {
+    let store = RemoteStore::in_memory();
+    let (dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    let other_process = Register::new(dir.path(), store.clone(), alex.author().clone());
+    let in_use = alex.working_copy(v1.project).await.unwrap();
+
+    let while_in_use = tokio::time::timeout(
+        Duration::from_millis(200),
+        other_process.working_copy(v1.project),
+    )
+    .await;
+    drop(in_use);
+    let afterwards = tokio::time::timeout(
+        Duration::from_secs(10),
+        other_process.working_copy(v1.project),
+    )
+    .await;
+
+    assert!(while_in_use.is_err());
+    assert!(afterwards.is_ok_and(|copy| copy.is_ok()));
 }

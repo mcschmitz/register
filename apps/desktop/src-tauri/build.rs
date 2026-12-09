@@ -46,6 +46,8 @@ const COMMANDS: &[&str] = &[
     "erase",
     "check_for_update",
     "install_update",
+    "notification_settings",
+    "set_notifications",
 ];
 
 fn main() {

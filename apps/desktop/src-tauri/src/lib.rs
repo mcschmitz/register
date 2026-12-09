@@ -1,19 +1,27 @@
 mod commands;
+mod notices;
 mod passphrase;
 mod problem;
 mod progress;
 mod registers;
 mod updates;
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use register_core::engine::{Engine, local};
-use tauri::{Manager, WindowEvent};
+use tauri::plugin::PermissionState;
+use tauri::{AppHandle, Manager, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 
+pub use notices::{Announcement, Notice, Target};
 pub use problem::Problem;
-pub use registers::{Event, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable};
+pub use registers::{
+    Announcer, Event, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable,
+};
 
 /// How the app was started.
 #[derive(Debug, PartialEq, Eq)]
@@ -62,10 +70,7 @@ pub fn run(mode: Mode) {
     match &mode {
         Mode::Normal => {
             builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                bring_to_front(app);
             }));
         }
         Mode::Trial { keychain, .. } => match lock_folder(keychain) {
@@ -79,6 +84,7 @@ pub fn run(mode: Mode) {
     builder
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(updates::Updates::new(check_for_updates))
         .setup(move |app| {
@@ -96,7 +102,9 @@ pub fn run(mode: Mode) {
             if trial && let Some(window) = app.get_webview_window("main") {
                 window.set_title("Register (trial)")?;
             }
-            app.manage(Registers::start(engine, trial, &state_folder)?);
+            let registers = Registers::start(engine, trial, &state_folder)?;
+            registers.set_announcer(announcer(app.handle()));
+            app.manage(registers);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -148,11 +156,75 @@ pub fn run(mode: Mode) {
             commands::storage_usage,
             commands::preview_erase,
             commands::erase,
+            commands::notification_settings,
+            commands::set_notifications,
             updates::check_for_update,
             updates::install_update,
         ])
         .run(context)
         .expect("error while running the app");
+}
+
+/// Shows system notifications and, where the system reports a click on one, brings the window
+/// to what it was about.
+fn announcer(app: &AppHandle) -> Announcer {
+    let targets: Arc<Mutex<HashMap<i32, Target>>> = Arc::default();
+    let clicked = targets.clone();
+    let handle = app.clone();
+    let _ = app.notification().on_action(move |performed| {
+        if performed.action_id() != "tap" {
+            return;
+        }
+        let Some(id) = performed.notification().map(|n| n.id()) else {
+            return;
+        };
+        let target = clicked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&id)
+            .copied();
+        if let Some(target) = target {
+            bring_to_front(&handle);
+            handle.state::<Registers>().show(target);
+        }
+    });
+    let next_id = AtomicI32::new(1);
+    let app = app.clone();
+    Box::new(move |announcement: Announcement| {
+        let notification = app.notification();
+        let allowed = match notification.permission_state() {
+            Ok(PermissionState::Granted) => true,
+            Ok(PermissionState::Prompt | PermissionState::PromptWithRationale) => {
+                matches!(
+                    notification.request_permission(),
+                    Ok(PermissionState::Granted)
+                )
+            }
+            _ => false,
+        };
+        if !allowed {
+            return;
+        }
+        let id = next_id.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut targets = targets.lock().unwrap_or_else(PoisonError::into_inner);
+            targets.retain(|shown, _| id - shown < 100);
+            targets.insert(id, announcement.target);
+        }
+        let _ = (notification.builder())
+            .id(id)
+            .title(announcement.title)
+            .body(announcement.body)
+            .show();
+    })
+}
+
+fn bring_to_front(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 fn lock_folder(folder: &std::path::Path) -> Result<File, String> {

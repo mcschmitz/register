@@ -14,6 +14,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::problem::Problem;
@@ -506,4 +507,42 @@ fn open(result: Result<(), tauri_plugin_opener::Error>) -> Answer<()> {
             "This computer couldn’t open it. Try again, or open it yourself.",
         )
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationSettings {
+    enabled: bool,
+    /// The system does not let Register show notifications; the window shows them anyway.
+    blocked: bool,
+}
+
+fn notification_state(app: &AppHandle, registers: &Registers) -> NotificationSettings {
+    let state = app.notification().permission_state();
+    NotificationSettings {
+        enabled: registers.notifications(),
+        blocked: matches!(state, Ok(tauri::plugin::PermissionState::Denied)),
+    }
+}
+
+#[tauri::command]
+pub fn notification_settings(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+) -> NotificationSettings {
+    notification_state(&app, &registers)
+}
+
+/// Turning notifications on asks the system for permission where it wants to be asked.
+#[tauri::command]
+pub fn set_notifications(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    enabled: bool,
+) -> Answer<NotificationSettings> {
+    registers.set_notifications(enabled)?;
+    if enabled {
+        let _ = app.notification().request_permission();
+    }
+    Ok(notification_state(&app, &registers))
 }

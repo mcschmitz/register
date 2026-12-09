@@ -265,7 +265,7 @@ impl WorkingCopy {
     }
 
     /// Settles a publish whose create may or may not have happened.
-    async fn resolve(&mut self) -> Result<()> {
+    pub(super) async fn resolve(&mut self) -> Result<()> {
         let Some(publishing) = self.state.as_ref().and_then(|s| s.publishing.clone()) else {
             return Ok(());
         };
@@ -290,7 +290,7 @@ impl WorkingCopy {
     }
 }
 
-async fn scan_folder(
+pub(super) async fn scan_folder(
     path: PathBuf,
     folder: &str,
     rules: &IgnoreRules,

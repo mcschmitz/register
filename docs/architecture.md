@@ -56,7 +56,10 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     projects/<id>.json      checked-out version, version being published, scan cache
-    backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
+    backups/<timestamp>/<project folder>/…
+                            files the app replaced or removed while they held unpublished content
+    staging/<project id>/…  verified content waiting to be moved into a project folder; removed
+                            when the operation finishes, by Free up space, or on request
   <project folder>/…
 ```
 
@@ -84,7 +87,9 @@ seconds before the scan.
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.
-- **Download**: fetch a version of a project that is not on disk yet.
+- **Download**: fetch the latest version of a project that is not on disk yet, into a folder
+  named after it that is missing, empty, or holds only files of that version (as an interrupted
+  download leaves it).
 - **Publish**: only when `B` is the latest version. Upload missing blobs, then create version
   `n+1` from `L`. If the create fails, run Update and let the user publish again.
 - **Update**: bring the folder to `R`, per path:
@@ -92,12 +97,29 @@ seconds before the scan.
   - `R == B` → keep the local file; it stays an unpublished change.
   - `L == R` → nothing to do.
   - all three differ → conflict. Default resolution keeps both: `R`'s file takes the path, the
-    local file is renamed `name (conflict, <member>, <date>).ext`. The user may instead pick one.
-    Project files such as `.als` are opaque binaries; there is no content merge.
+    local file is renamed `name (conflict, <member>, <date>).ext`, numbered if that name is
+    taken. When only one side still has a file, keeping both keeps that file. The user may instead
+    pick one. Project files such as `.als` are opaque binaries; there is no content merge.
+
+  A preview reports these changes from the same plan the update then carries out. The update is
+  refused, before anything changes, when it would change a path named in a scan problem or when
+  the resulting folder would hold names that differ only by case or a file where a folder is
+  needed. Updating to a version in the trash or to the checked-out version changes nothing, and
+  updating to an older version is refused (that is a restore). All content is fetched into
+  `.register/staging/` first (copied from local files where they have it), then local files are
+  moved aside, then the new files are moved into place, and the checked-out version is recorded
+  last. If a file cannot be moved aside, for example because another program holds it open, the
+  moves before it are undone. An interrupted update is finished by running it again.
 - **Restore**: make the folder match an old version, then publish that as a new version with
-  `restored_from` set. History is never rewritten.
+  `restored_from` set. History is never rewritten. Local changes are replaced, so restore is
+  refused while the scan reports problems. It works on top of a latest version that cannot be
+  read and on a project that is not on this computer. When the latest version already has that
+  content, nothing is published. A preview reports what it would replace and whether it would
+  publish, from the same plan.
+- **Open a copy**: write an old version into a separate folder that is not a project.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
-  no unpublished changes.
+  no unpublished changes. The folder is moved into a backup and the files whose content is
+  confirmed as stored are deleted from it; unpublished changes and ignored files stay there.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
   everyone's list and sits in the trash, from where any member can bring it back: that
   publishes the last version before the trash again, with `restored_from` set, once its blobs
@@ -132,13 +154,16 @@ is bounded in size and a reference that makes no sense is skipped.
 1. Members cannot overwrite or delete remote objects — enforced by their credential, not by the
    app.
 2. The app never destroys local content that is not stored remotely: before replacing or
-   removing such a file it moves it to `.register/backups/`.
+   removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
+   is moved there first; it is deleted only when its content, read after the move, belongs to a
+   version the operation involves, its blob exists, and it has not changed since it was read.
 3. Every download is verified against its hash, written to a temporary file and renamed into
    place.
 4. Paths from manifests are `RelPath`s: relative, no `..`, valid on macOS, Windows and Linux.
    Every problem a scan reports blocks publishing: a name that cannot be a `RelPath`, two paths
    that differ only by case, a link, an unreadable file, a file that changed while being read.
-   Update leaves the paths named in those problems untouched.
+   Update leaves the paths named in those problems untouched and is refused if the newer version
+   changes one of them.
 5. Credentials never appear in logs, config files, error messages or version records.
 
 ## Access

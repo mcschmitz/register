@@ -1374,6 +1374,10 @@ fieldset {
   text-overflow: ellipsis;
 }
 
+.update-notes-title {
+  margin-top: 14px;
+}
+
 .update-notes {
   white-space: pre-line;
 }

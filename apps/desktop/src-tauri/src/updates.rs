@@ -16,7 +16,7 @@ pub fn configured(config: &tauri::Config) -> bool {
 
 pub struct Updates {
     enabled: bool,
-    /// The update last found, kept until the person installs it or a later check replaces it.
+    /// The update last found, kept until a later check replaces it.
     found: Mutex<Option<Update>>,
 }
 
@@ -78,7 +78,7 @@ pub async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Resu
         .found
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .take()
+        .clone()
         .ok_or_else(|| {
             Problem::new(
                 "update-gone",
@@ -88,14 +88,28 @@ pub async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Resu
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|_| {
-            Problem::new(
-                "update-failed",
-                "The new version couldn’t be installed. Check the internet connection and try \
-                 again later.",
-            )
-        })?;
+        .map_err(install_failed)?;
     app.restart()
+}
+
+fn install_failed(error: tauri_plugin_updater::Error) -> Problem {
+    use tauri_plugin_updater::Error as E;
+    match error {
+        E::Minisign(_)
+        | E::Base64(_)
+        | E::SignatureUtf8(_)
+        | E::SignedVersionMismatch { .. }
+        | E::MissingSignedVersion => Problem::new(
+            "update-not-genuine",
+            "The download didn’t pass the check that it comes from Register’s publisher, so \
+             nothing was installed. Keep using this version and try again later.",
+        ),
+        _ => Problem::new(
+            "update-failed",
+            "The new version couldn’t be installed. Check the internet connection and try \
+             again later.",
+        ),
+    }
 }
 
 fn check_failed() -> Problem {

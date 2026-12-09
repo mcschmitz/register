@@ -169,7 +169,7 @@ function InstallDialog({ update, onClose }: { update: Available; onClose: () => 
       </p>
       {update.notes && (
         <>
-          <h3 className="small">What’s new</h3>
+          <h3 className="small update-notes-title">What’s new</h3>
           <p className="update-notes">{update.notes}</p>
         </>
       )}

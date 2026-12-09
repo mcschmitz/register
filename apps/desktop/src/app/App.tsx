@@ -5,6 +5,7 @@ import { JoinRegister } from "../screens/JoinRegister";
 import { RegisterList } from "../screens/RegisterList";
 import { RegisterScreen } from "../screens/RegisterScreen";
 import { Skeleton, errorMessage } from "../ui/ui";
+import { Notices } from "./Notices";
 import { useRoute } from "./route";
 import { useTasks } from "./tasks";
 
@@ -49,6 +50,7 @@ export function App() {
     <div className={trial ? "shell has-trial" : "shell"}>
       {trial && <TrialBanner />}
       <div className="app">{screen}</div>
+      <Notices />
       <Toasts />
     </div>
   );

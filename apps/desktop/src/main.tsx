@@ -19,6 +19,7 @@ async function chooseEngine(): Promise<Engine> {
     scenario: params.get("scenario") === "empty" ? "empty" : "demo",
     delayScale: Number(params.get("speed") ?? 1),
     trial: params.has("trial"),
+    simulateOthers: params.has("others"),
   });
 }
 

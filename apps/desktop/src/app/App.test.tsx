@@ -250,4 +250,42 @@ describe("App", () => {
     });
     expect(screen.getByText(/can’t reach the online storage right now/)).toBeInTheDocument();
   });
+  it("tells about others’ work inside and goes where a clicked notification leads", async () => {
+    const { engine, user } = renderApp(studio);
+    await screen.findByRole("main", { name: "Projects" });
+    const sam = { member: { id: "mem-sam", name: "Sam" }, since: new Date().toISOString() };
+    act(() => {
+      engine.report({
+        type: "notice",
+        register: "reg-harbour-lane",
+        notice: { kind: "both-changing", project: "prj-1", name: "Midnight Drive", others: [sam] },
+      });
+    });
+    const notices = within(await screen.findByRole("status", { name: "Notices" }));
+    expect(notices.getByText("Sam is also changing Midnight Drive")).toBeInTheDocument();
+    await user.click(notices.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "Notices" })).not.toBeInTheDocument();
+
+    act(() => {
+      engine.report({
+        type: "show",
+        target: { register: "reg-harbour-lane", project: "prj-5" },
+      });
+    });
+    expect(
+      await (await projectPane()).findByRole("heading", { name: "Northern Lights" }),
+    ).toBeInTheDocument();
+  });
+
+  it("lets the person turn system notifications off", async () => {
+    const { engine, user } = renderApp(`${studio}/settings`);
+    const setNotifications = vi.spyOn(engine, "setNotifications");
+    await user.click(
+      await screen.findByRole("checkbox", {
+        name: /Notify me while Register is in the background/,
+      }),
+    );
+    expect(setNotifications).toHaveBeenCalledWith(false);
+    expect(await screen.findByRole("checkbox", { name: /Notify me/ })).not.toBeChecked();
+  });
 });

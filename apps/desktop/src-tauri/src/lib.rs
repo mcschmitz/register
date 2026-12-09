@@ -1,4 +1,5 @@
 mod commands;
+mod passphrase;
 mod problem;
 mod progress;
 mod registers;
@@ -11,7 +12,7 @@ use register_core::engine::{Engine, local};
 use tauri::{Manager, WindowEvent};
 
 pub use problem::Problem;
-pub use registers::{Event, RegisterEntry, Registers, Unavailable};
+pub use registers::{Event, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable};
 
 /// How the app was started.
 #[derive(Debug, PartialEq, Eq)]
@@ -70,6 +71,7 @@ pub fn run(mode: Mode) {
         },
     }
     builder
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
@@ -101,6 +103,8 @@ pub fn run(mode: Mode) {
             commands::list_registers,
             commands::open_storage_setup,
             commands::choose_folder,
+            commands::check_setup_code,
+            commands::forget_setup_code,
             commands::create_register,
             commands::check_invite,
             commands::forget_invite,
@@ -126,6 +130,12 @@ pub fn run(mode: Mode) {
             commands::left_over,
             commands::remove_backup,
             commands::remove_staged,
+            commands::list_members,
+            commands::invite_member,
+            commands::copy_invite,
+            commands::save_invite,
+            commands::forget_created_invite,
+            commands::remove_access,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

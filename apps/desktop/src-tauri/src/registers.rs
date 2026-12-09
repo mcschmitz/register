@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use register_core::engine::{
-    ActivityUpdate, Control, Engine, Error, InviteDetails, OwnerSetup, ProjectId, Register,
-    RegisterId, RegisterInfo, Secret, Settings, local,
+    ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
+    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, Storage, local,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::passphrase;
 use crate::problem::Problem;
 
 const LIST_FILE: &str = "registers.json";
@@ -85,6 +86,31 @@ struct PendingInvite {
     passphrase: Option<Secret>,
 }
 
+/// An invite the owner just made, kept until they have copied or saved it.
+struct CreatedInvite {
+    register: String,
+    member: String,
+    code: InviteCode,
+    passphrase: Option<Secret>,
+}
+
+/// What the window learns about an invite it asked for. The code itself stays here.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteMade {
+    pub member: String,
+    /// Shown once, to be sent separately from the code.
+    pub passphrase: Option<String>,
+    pub code_length: usize,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InvitePart {
+    Code,
+    Passphrase,
+}
+
 /// The registers this app has open, and what it needs to open more.
 pub struct Registers {
     engine: Engine,
@@ -95,6 +121,9 @@ pub struct Registers {
     picked: Mutex<HashSet<PathBuf>>,
     /// Kept between showing where an invite leads and joining, so the window can drop the code.
     invite: Mutex<Option<PendingInvite>>,
+    /// Kept between checking a setup code and creating the register, for the same reason.
+    setup: Mutex<Option<OwnerSetup>>,
+    created: Mutex<Option<CreatedInvite>>,
     listener: Arc<Mutex<Option<Listener>>>,
     background: Mutex<bool>,
 }
@@ -117,6 +146,8 @@ impl Registers {
             entries: Mutex::new(Vec::new()),
             picked: Mutex::default(),
             invite: Mutex::default(),
+            setup: Mutex::default(),
+            created: Mutex::default(),
             listener: Arc::default(),
             background: Mutex::new(false),
         };
@@ -189,23 +220,119 @@ impl Registers {
         lock(&self.picked).insert(folder);
     }
 
+    /// Where a setup code leads. The setup is kept for [`Self::create`] until the next check.
+    pub fn check_setup_code(&self, code: &str) -> Result<Storage, Problem> {
+        *lock(&self.setup) = None;
+        if self.trial {
+            return Err(Problem::trial_only());
+        }
+        let setup = OwnerSetup::parse(code).map_err(Error::from)?;
+        let storage = Storage::of(&setup.location);
+        *lock(&self.setup) = Some(setup);
+        Ok(storage)
+    }
+
+    pub fn forget_setup_code(&self) {
+        *lock(&self.setup) = None;
+    }
+
+    /// Creates a register in the storage of the setup code last checked; a trial needs none.
     pub async fn create(
         &self,
         name: &str,
         my_name: &str,
         folder: &Path,
-        setup_code: &str,
     ) -> Result<RegisterInfo, Problem> {
         let folder = self.new_register_folder(folder)?;
         let setup = match self.trial {
-            true if setup_code.trim().is_empty() => local::setup(),
-            true => return Err(Problem::trial_only()),
-            false => OwnerSetup::parse(setup_code).map_err(Error::from)?,
+            true => local::setup(),
+            false => lock(&self.setup).clone().ok_or_else(|| {
+                Problem::new(
+                    "setup-code-invalid",
+                    "Paste the setup code again, then check it.",
+                )
+            })?,
         };
         let register = (self.engine)
             .create_register(&setup, name, my_name, &folder)
             .await?;
+        *lock(&self.setup) = None;
         Ok(self.add(folder, register))
+    }
+
+    /// For the owner: who has access besides them.
+    pub async fn members(&self, id: RegisterId) -> Result<Vec<Member>, Problem> {
+        Ok(self.get(id)?.members().await?)
+    }
+
+    /// For the owner: gives `name` access and keeps their invite code for
+    /// [`Self::created_invite`]. With `passphrase`, Register makes one up.
+    pub async fn invite(
+        &self,
+        id: RegisterId,
+        name: &str,
+        passphrase: bool,
+    ) -> Result<InviteMade, Problem> {
+        *lock(&self.created) = None;
+        let register = self.get(id)?;
+        let passphrase = match passphrase {
+            true => Some(passphrase::generate()?),
+            false => None,
+        };
+        let code = register.invite(name, passphrase.as_ref()).await?;
+        let made = InviteMade {
+            member: name.trim().to_owned(),
+            passphrase: passphrase.as_ref().map(|p| p.expose().to_owned()),
+            code_length: code.expose().len(),
+        };
+        *lock(&self.created) = Some(CreatedInvite {
+            register: register.info().name,
+            member: made.member.clone(),
+            code,
+            passphrase,
+        });
+        Ok(made)
+    }
+
+    /// Part of the invite last made, for the clipboard.
+    pub fn created_invite(&self, part: InvitePart) -> Result<Secret, Problem> {
+        let created = lock(&self.created);
+        let created = created.as_ref().ok_or_else(Problem::invite_gone)?;
+        match part {
+            InvitePart::Code => Ok(Secret::new(created.code.expose())),
+            InvitePart::Passphrase => created.passphrase.clone().ok_or_else(Problem::invite_gone),
+        }
+    }
+
+    /// A file name for the invite last made, from names the owner typed.
+    pub fn created_invite_file_name(&self) -> Result<String, Problem> {
+        let created = lock(&self.created);
+        let created = created.as_ref().ok_or_else(Problem::invite_gone)?;
+        Ok(invite_file_name(&created.register, &created.member))
+    }
+
+    /// Writes the invite code last made to `path`, readable only by this user where the system
+    /// allows.
+    pub fn save_created_invite(&self, path: &Path) -> Result<(), Problem> {
+        let code = self.created_invite(InvitePart::Code)?;
+        write_private(path, format!("{}\n", code.expose()).as_bytes()).map_err(|e| {
+            Problem::new(
+                "file-problem",
+                format!(
+                    "The invite couldn’t be saved there ({e}). Choose another place, or copy the \
+                     code instead."
+                ),
+            )
+        })
+    }
+
+    pub fn forget_created_invite(&self) {
+        *lock(&self.created) = None;
+    }
+
+    /// For the owner: deletes the member's access at the storage provider.
+    pub async fn remove_access(&self, id: RegisterId, member: MemberId) -> Result<(), Problem> {
+        Ok(self.get(id)?.revoke(member).await?)
     }
 
     /// Where an invite code leads. The code is kept for [`Self::join`] until the next check.
@@ -411,6 +538,33 @@ impl Registers {
         }
         Ok(folder)
     }
+}
+
+/// Keeps letters, digits, spaces and dashes of names the owner typed, so the suggestion is a
+/// valid file name everywhere.
+fn invite_file_name(register: &str, member: &str) -> String {
+    let clean = |name: &str| -> String {
+        let kept: String = (name.chars())
+            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            .take(40)
+            .collect();
+        kept.trim().to_owned()
+    };
+    match (clean(register), clean(member)) {
+        (register, member) if !register.is_empty() && !member.is_empty() => {
+            format!("Invite to {register} for {member}.txt")
+        }
+        (_, member) if !member.is_empty() => format!("Invite for {member}.txt"),
+        _ => "Register invite.txt".to_owned(),
+    }
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    io::Write::write_all(&mut options.open(path)?, bytes)
 }
 
 fn apply_background(control: &Control, background: bool) {

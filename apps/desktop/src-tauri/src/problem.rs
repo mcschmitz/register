@@ -31,6 +31,13 @@ impl Problem {
         )
     }
 
+    pub fn invite_gone() -> Self {
+        Self::new(
+            "invite-gone",
+            "This invite is no longer here. Make a new one from the list of people.",
+        )
+    }
+
     pub fn trial_only() -> Self {
         Self::new(
             "trial-mode",

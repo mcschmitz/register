@@ -1,9 +1,9 @@
-import { CircleAlert, ExternalLink, Folder } from "lucide-react";
+import { CircleAlert, Copy, ExternalLink, Folder } from "lucide-react";
 import { useId, useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
-import { useEngine } from "../engine/context";
-import type { StorageProvider } from "../engine/types";
+import { useAppInfo, useEngine } from "../engine/context";
+import type { StorageProvider, StorageSetup } from "../engine/types";
 import { Notice, errorMessage } from "../ui/ui";
 
 const providers: { id: StorageProvider; name: string }[] = [
@@ -14,15 +14,18 @@ const providers: { id: StorageProvider; name: string }[] = [
 
 export function CreateRegister() {
   const engine = useEngine();
+  const { trial } = useAppInfo();
   const [name, setName] = useState("");
   const [myName, setMyName] = useState("");
   const [provider, setProvider] = useState<StorageProvider | null>(null);
+  const [setup, setSetup] = useState<StorageSetup | null>(null);
   const [setupCode, setSetupCode] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const ids = { name: useId(), me: useId(), code: useId(), codeHint: useId() };
-  const complete = name.trim() && myName.trim() && provider && setupCode.trim() && folder;
+  const complete =
+    name.trim() && myName.trim() && (trial || (provider && setupCode.trim())) && folder;
 
   return (
     <>
@@ -30,8 +33,10 @@ export function CreateRegister() {
       <main className="page narrow">
         <h1>Create a register</h1>
         <p className="lead">
-          A register is a set of projects you share with the same people. The files are kept in
-          online storage that you own, so only you decide who gets in.
+          A register is a set of projects you share with the same people.{" "}
+          {trial
+            ? "In this trial its files are kept in the trial folder on this computer."
+            : "The files are kept in online storage that you own, so only you decide who gets in."}
         </p>
         <form
           className="steps"
@@ -44,12 +49,12 @@ export function CreateRegister() {
               .createRegister({
                 name: name.trim(),
                 myName: myName.trim(),
-                provider,
-                setupCode,
+                setupCode: trial ? "" : setupCode,
                 folder,
               })
               .then(
                 (register) => {
+                  setSetupCode("");
                   navigate({ screen: "register", registerId: register.id });
                 },
                 (caught: unknown) => {
@@ -90,66 +95,88 @@ export function CreateRegister() {
                 <span className="muted small">Others see this next to your versions.</span>
               </div>
             </li>
-            <li className="step">
-              <h2>Choose where the files are kept</h2>
-              <p className="muted">
-                Pick a company you have an account with, or make one. Each charges a small amount
-                for the space you use.
-              </p>
-              <fieldset className="choice-list">
-                <legend className="visually-hidden">Storage company</legend>
-                {providers.map((p) => (
-                  <label key={p.id} className={provider === p.id ? "option selected" : "option"}>
-                    <input
-                      type="radio"
-                      name="provider"
-                      value={p.id}
-                      checked={provider === p.id}
-                      onChange={() => {
-                        setProvider(p.id);
-                      }}
-                    />
-                    <strong>{p.name}</strong>
-                  </label>
-                ))}
-              </fieldset>
-              {provider && (
-                <div className="step-follow-up">
-                  <p>
-                    We’ll open a page that sets everything up for you. Sign in and follow it to the
-                    end; it shows a setup code.
-                  </p>
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      void engine.openStorageSetup(provider);
-                    }}
-                  >
-                    <ExternalLink aria-hidden size={18} />
-                    Open the setup page
-                  </button>
-                  <div className="field">
-                    <label className="field-label" htmlFor={ids.code}>
-                      Setup code
+            {!trial && (
+              <li className="step">
+                <h2>Choose where the files are kept</h2>
+                <p className="muted">
+                  Pick a company you have an account with, or make one. Each charges a small amount
+                  for the space you use.
+                </p>
+                <fieldset className="choice-list">
+                  <legend className="visually-hidden">Storage company</legend>
+                  {providers.map((p) => (
+                    <label key={p.id} className={provider === p.id ? "option selected" : "option"}>
+                      <input
+                        type="radio"
+                        name="provider"
+                        value={p.id}
+                        checked={provider === p.id}
+                        onChange={() => {
+                          setProvider(p.id);
+                          setSetup(null);
+                        }}
+                      />
+                      <strong>{p.name}</strong>
                     </label>
-                    <textarea
-                      id={ids.code}
-                      rows={3}
-                      value={setupCode}
-                      aria-describedby={ids.codeHint}
-                      spellCheck={false}
-                      onChange={(event) => {
-                        setSetupCode(event.target.value);
+                  ))}
+                </fieldset>
+                {provider && (
+                  <div className="step-follow-up">
+                    <p>
+                      We’ll open a page that sets everything up for you. Sign in and follow it to
+                      the end; it shows a setup code.
+                    </p>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => {
+                        setError(null);
+                        engine.openStorageSetup(provider).then(setSetup, setError);
                       }}
-                    />
-                    <span id={ids.codeHint} className="muted small">
-                      Paste the code the setup page shows at the end.
-                    </span>
+                    >
+                      <ExternalLink aria-hidden size={18} />
+                      Open the setup page
+                    </button>
+                    {setup && (
+                      <div className="setup-command">
+                        <p className="muted small">
+                          If the page asks for a command, copy this one and paste it there:
+                        </p>
+                        <code>{setup.command}</code>
+                        <button
+                          type="button"
+                          className="button button-small"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(setup.command);
+                          }}
+                        >
+                          <Copy aria-hidden size={16} />
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                    <div className="field">
+                      <label className="field-label" htmlFor={ids.code}>
+                        Setup code
+                      </label>
+                      <textarea
+                        id={ids.code}
+                        rows={3}
+                        value={setupCode}
+                        aria-describedby={ids.codeHint}
+                        spellCheck={false}
+                        onChange={(event) => {
+                          setSetupCode(event.target.value);
+                        }}
+                      />
+                      <span id={ids.codeHint} className="muted small">
+                        Paste the code the setup page shows at the end.
+                      </span>
+                    </div>
                   </div>
-                </div>
-              )}
-            </li>
+                )}
+              </li>
+            )}
             <li className="step">
               <h2>Choose a folder on this computer</h2>
               <p className="muted">Your projects will live in this folder.</p>

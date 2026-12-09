@@ -1,10 +1,11 @@
 import { CircleAlert, RefreshCw, Send, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useEngine, useLive } from "../engine/context";
-import { EngineError, type ProjectSummary, type RegisterSummary } from "../engine/types";
+import { EngineError, type ProjectSummary, type RegisterInfo } from "../engine/types";
 import { formatSize, plural } from "../format";
 import { FileList, Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
 import { ProblemList } from "./ProblemList";
+import { ProfileNotes } from "./ProfileNotes";
 import { useOperation } from "./useOperation";
 
 export function ShareDialog({
@@ -13,7 +14,7 @@ export function ShareDialog({
   onClose,
   onNeedsUpdate,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   project: ProjectSummary;
   onClose: () => void;
   onNeedsUpdate: () => void;
@@ -39,7 +40,7 @@ export function ShareDialog({
       },
       (error) =>
         error instanceof EngineError && error.kind === "newer-version-exists"
-          ? `${project.name}: ${error.message} Get the latest version, then share again.`
+          ? `${project.name}: ${error.message}`
           : `Couldn’t share ${project.name}. ${errorMessage(error)}`,
     );
   };
@@ -103,6 +104,7 @@ export function ShareDialog({
           </p>
           {blocked && <ProblemList problems={ready.problems} />}
           <FileList changes={ready.changes} />
+          <ProfileNotes warnings={ready.warnings} liveSets={ready.liveSets} />
           <p className="muted small">
             {plural(ready.changes.length, "file")} · {formatSize(ready.uploadBytes)} to send
           </p>

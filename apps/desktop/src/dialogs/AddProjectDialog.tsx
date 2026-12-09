@@ -2,17 +2,18 @@ import { CircleAlert, Folder, FolderOpen, Send } from "lucide-react";
 import { useId, useState } from "react";
 import { navigate } from "../app/route";
 import { useEngine, useLive } from "../engine/context";
-import type { RegisterSummary } from "../engine/types";
+import type { RegisterInfo } from "../engine/types";
 import { fileManagerName, formatSize, plural } from "../format";
 import { Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
 import { ProblemList } from "./ProblemList";
+import { ProfileNotes } from "./ProfileNotes";
 import { useOperation } from "./useOperation";
 
 export function AddProjectDialog({
   register,
   onClose,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   onClose: () => void;
 }) {
   const engine = useEngine();
@@ -109,6 +110,7 @@ export function AddProjectDialog({
           </fieldset>
         )}
         {blocked && ready && <ProblemList problems={ready.problems} />}
+        {ready && !blocked && <ProfileNotes warnings={ready.warnings} liveSets={ready.liveSets} />}
         {chosen && !blocked && (
           <div className="field">
             <label className="field-label" htmlFor={messageId}>

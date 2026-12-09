@@ -40,7 +40,7 @@ export function primaryAction(project: ProjectSummary, actions: Actions): Primar
         label: "Put back",
         icon: Undo2,
         run: () => {
-          actions.putBack(project);
+          actions.open({ kind: "put-back", project });
         },
       };
     case "up-to-date":

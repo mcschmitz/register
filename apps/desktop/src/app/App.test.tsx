@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
@@ -39,6 +39,7 @@ describe("App", () => {
       expect(within(list).getAllByText(statusText[status]).length).toBeGreaterThan(0);
     }
     expect(within(list).getByRole("link", { name: /Trash · 1/ })).toBeInTheDocument();
+    expect(within(list).getByText("A project this app can’t read")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(
       /\b(commit|push|pull|merge|branch|checkout|bucket|credential|sync)/i,
     );
@@ -56,6 +57,7 @@ describe("App", () => {
     expect(update).toHaveBeenCalledWith(
       "reg-night-owls",
       "prj-3",
+      5,
       { "Glasshouse.als": "keep-mine" },
       expect.any(Function),
     );
@@ -68,11 +70,27 @@ describe("App", () => {
     const dialog = await screen.findByRole("dialog");
     await user.type(await within(dialog).findByLabelText("What did you change?"), "Harmony take 4");
     await user.click(within(dialog).getByRole("button", { name: "Share as version 4" }));
-    expect(await within(dialog).findByText("Sam shared a version a moment ago.")).toBeVisible();
+    expect(
+      await within(dialog).findByText(
+        "Someone shared a newer version first. Get it, then try again.",
+      ),
+    ).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Get latest" }));
     expect(
       await screen.findByRole("dialog", { name: "What changes in Paper Boats" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows what to check before sharing without blocking it", async () => {
+    const { user } = renderApp(band);
+    await user.click(await screen.findByRole("button", { name: "Add project" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a project" });
+    await user.click(await within(dialog).findByRole("radio", { name: /Untitled Idea 12/ }));
+    expect(
+      await within(dialog).findByText(/“Hum 2.wav” in Untitled Idea 12.als is missing/),
+    ).toBeVisible();
+    expect(within(dialog).getByText("Saved with Live 12.1.5")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Share as version 1" })).toBeEnabled();
   });
 
   it("will not add a folder with files that would not share cleanly", async () => {
@@ -85,12 +103,17 @@ describe("App", () => {
     expect(within(dialog).getByRole("button", { name: "Share as version 1" })).toBeDisabled();
   });
 
-  it("warns before freeing up space that holds unshared changes", async () => {
-    const { user } = renderApp(`${band}/p/prj-4`);
+  it("asks before freeing up space that holds unshared changes", async () => {
+    const { engine, user } = renderApp(`${band}/p/prj-4`);
+    const freeUpSpace = vi.spyOn(engine, "freeUpSpace");
     await user.click(await (await projectPane()).findByRole("button", { name: "Free up space" }));
     const dialog = await screen.findByRole("dialog", { name: "Free up space?" });
     expect(within(dialog).getByText(/3 changed files nobody else has yet/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Share changes first" })).toBeEnabled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Put changes aside and free up space" }),
+    );
+    expect(freeUpSpace).toHaveBeenCalledWith("reg-night-owls", "prj-4", true);
   });
 
   it("moves a project to the trash and puts it back", async () => {
@@ -101,7 +124,38 @@ describe("App", () => {
     await user.click(await screen.findByRole("link", { name: /Trash · 2/ }));
     const trash = await screen.findByRole("main", { name: "Trash" });
     await user.click(within(trash).getByRole("button", { name: "Put back: Northern Lights" }));
+    const putBack = await screen.findByRole("dialog", { name: "Put Northern Lights back?" });
+    await user.click(within(putBack).getByRole("button", { name: "Put back" }));
     const list = await screen.findByRole("main", { name: "Projects" });
     expect(await within(list).findByRole("link", { name: "Northern Lights" })).toBeInTheDocument();
+  });
+
+  it("shows where an invite leads and asks before joining", async () => {
+    const { engine, user } = renderApp("#/join");
+    const check = vi.spyOn(engine, "checkInvite");
+    const code = "register1-abcdefghijklmnopqrstuvwxyz234567";
+    await user.type(await screen.findByLabelText("Invite code"), code);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    const details = await screen.findByRole("region", { name: "Where this code leads" });
+    expect(check).toHaveBeenCalledWith(code, null);
+    expect(details).toHaveTextContent("This code lets you join Tour Rehearsals as Mia.");
+    expect(details).toHaveTextContent("Google Cloud");
+    expect(screen.queryByLabelText("Invite code")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await user.click(await screen.findByRole("button", { name: "Join Tour Rehearsals" }));
+    expect(await screen.findByRole("heading", { name: "Tour Rehearsals" })).toBeInTheDocument();
+  });
+
+  it("says when the online storage can’t be reached", async () => {
+    const { engine } = renderApp(band);
+    await screen.findByRole("main", { name: "Projects" });
+    act(() => {
+      engine.report({
+        type: "activity",
+        register: "reg-night-owls",
+        update: { type: "failed", project: null, reason: "offline" },
+      });
+    });
+    expect(screen.getByText(/can’t reach the online storage right now/)).toBeInTheDocument();
   });
 });

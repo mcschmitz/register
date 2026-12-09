@@ -1,10 +1,15 @@
-import { FolderOpen, HardDriveDownload, History, Trash2, Undo2 } from "lucide-react";
+import { FileWarning, FolderOpen, HardDriveDownload, History, Trash2, Undo2 } from "lucide-react";
 import { href } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useLive } from "../engine/context";
-import type { ProjectDetail as Detail, RegisterSummary, VersionInfo } from "../engine/types";
+import { ProblemList } from "../dialogs/ProblemList";
+import type {
+  ProjectDetail as Detail,
+  RegisterInfo,
+  UnreadableVersion,
+  VersionInfo,
+} from "../engine/types";
 import {
-  daysSince,
   describeCounts,
   fileManagerName,
   formatClock,
@@ -24,12 +29,16 @@ export function ProjectDetail({
   inTrash,
   actions,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   projectId: string;
   inTrash: boolean;
   actions: Actions;
 }) {
-  const project = useLive((e) => e.getProject(register.id, projectId), `project:${projectId}`);
+  const project = useLive(
+    (e) => e.getProject(register.id, projectId),
+    `project:${projectId}`,
+    register.id,
+  );
   const back = inTrash
     ? href({ screen: "trash", registerId: register.id })
     : href({ screen: "register", registerId: register.id });
@@ -55,15 +64,19 @@ function Loaded({
   project,
   actions,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   project: Detail;
   actions: Actions;
 }) {
   const { running } = useTasks();
   const task = running[project.id];
   const action = primaryAction(project, actions);
-  const onDisk = project.localVersion !== undefined;
+  const folder = project.folder;
   const trashed = project.status === "in-trash";
+  const timeline: (VersionInfo | UnreadableVersion)[] = [
+    ...project.versions,
+    ...project.unreadableVersions,
+  ].sort((a, b) => b.number - a.number);
 
   return (
     <>
@@ -74,15 +87,13 @@ function Loaded({
 
       <div className={`status-card status-card-${project.status}`}>
         <StatusExplanation register={register} project={project} />
-        {project.activity
-          .filter((a) => a.member.id !== register.me.id)
-          .map((activity) => (
-            <p key={activity.member.id} className="activity">
-              <span className="activity-dot" aria-hidden />
-              {activity.member.name} has been working on this since {formatClock(activity.since)}{" "}
-              and hasn’t shared it yet.
-            </p>
-          ))}
+        {project.activity.map((activity) => (
+          <p key={activity.member.id} className="activity">
+            <span className="activity-dot" aria-hidden />
+            {activity.member.name} has been working on this since {formatClock(activity.since)} and
+            hasn’t shared it yet.
+          </p>
+        ))}
         {task ? (
           <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />
         ) : (
@@ -100,6 +111,8 @@ function Loaded({
         )}
       </div>
 
+      {project.problems.length > 0 && <ProblemList problems={project.problems} />}
+
       {project.localFileChanges.length > 0 && (
         <section className="detail-section">
           <h3>Your changes</h3>
@@ -115,39 +128,43 @@ function Loaded({
           <History aria-hidden size={18} /> Versions
         </h3>
         <ol className="timeline">
-          {project.versions.map((version) => (
-            <VersionItem
-              key={version.number}
-              register={register}
-              version={version}
-              isLatest={version.number === project.versions[0]?.number}
-              isLocal={version.number === project.localVersion}
-              canRestore={!trashed && !task && !version.deleted}
-              onRestore={() => {
-                actions.open({ kind: "restore", project, version: version.number });
-              }}
-            />
-          ))}
+          {timeline.map((version) =>
+            "reason" in version ? (
+              <UnreadableItem key={version.number} version={version} />
+            ) : (
+              <VersionItem
+                key={version.number}
+                register={register}
+                version={version}
+                isLatest={version.number === project.latest.number}
+                isLocal={version.number === project.localVersion}
+                canRestore={!trashed && !task && !version.deleted}
+                onRestore={() => {
+                  actions.open({ kind: "restore", project, version: version.number });
+                }}
+              />
+            ),
+          )}
         </ol>
       </section>
 
-      {(!trashed || onDisk) && (
+      {(!trashed || folder) && (
         <section className="detail-section manage">
           <h3>More</h3>
           <div className="button-row">
-            {onDisk && (
+            {folder && (
               <button
                 type="button"
                 className="button button-quiet"
                 onClick={() => {
-                  actions.showInFileManager(project);
+                  actions.showInFileManager(folder);
                 }}
               >
                 <FolderOpen aria-hidden size={18} />
                 Show in {fileManagerName}
               </button>
             )}
-            {onDisk && (
+            {folder && (
               <button
                 type="button"
                 className="button button-quiet"
@@ -180,9 +197,10 @@ function Loaded({
   );
 }
 
-function StatusExplanation({ register, project }: { register: RegisterSummary; project: Detail }) {
+function StatusExplanation({ register, project }: { register: RegisterInfo; project: Detail }) {
   const latest = project.latest;
   const who = latest.author.id === register.me.id ? "You" : latest.author.name;
+  const when = formatWhen(latest.publishedAt ?? latest.createdAt);
   const changed = project.localChanges ? totalCount(project.localChanges) : 0;
   switch (project.status) {
     case "up-to-date":
@@ -194,9 +212,8 @@ function StatusExplanation({ register, project }: { register: RegisterSummary; p
     case "update-available":
       return (
         <p>
-          <strong>{who}</strong> shared <strong>version {latest.number}</strong>{" "}
-          {formatWhen(latest.createdAt)}: “{latest.message}”. You have version{" "}
-          {project.localVersion}.
+          <strong>{who}</strong> shared <strong>version {latest.number}</strong> {when}: “
+          {latest.message}”. You have version {project.localVersion}.
         </p>
       );
     case "local-changes":
@@ -222,26 +239,34 @@ function StatusExplanation({ register, project }: { register: RegisterSummary; p
     case "in-trash":
       return (
         <p>
-          {trashedBy(register, project)} moved this to the trash{" "}
-          {project.trashedAt ? formatWhen(project.trashedAt) : ""}. It will be removed for good in{" "}
-          {plural(
-            Math.max(
-              0,
-              register.trashRetentionDays - (project.trashedAt ? daysSince(project.trashedAt) : 0),
-            ),
-            "day",
-          )}{" "}
-          unless someone puts it back.
-          {project.localVersion !== undefined &&
-            " Your copy stays on this computer until you free up the space."}
+          {who} moved this to the trash {when}. Anyone in the register can put it back.
+          {project.folder && " Your copy stays on this computer until you free up the space."}
         </p>
       );
   }
 }
 
-function trashedBy(register: RegisterSummary, project: Detail) {
-  const author = project.versions[0]?.author;
-  return !author || author.id === register.me.id ? "You" : author.name;
+function UnreadableItem({ version }: { version: UnreadableVersion }) {
+  return (
+    <li className="version is-unreadable">
+      <span className="avatar avatar-blank" aria-hidden>
+        <FileWarning size={14} />
+      </span>
+      <div className="version-body">
+        <div className="version-head">
+          <span className="version-number">Version {version.number}</span>
+          <span className="muted">
+            <time dateTime={version.publishedAt} title={formatFull(version.publishedAt)}>
+              {formatWhen(version.publishedAt)}
+            </time>
+          </span>
+        </div>
+        <p className="version-message muted">
+          Can’t be read here: {version.reason}. The other versions aren’t affected.
+        </p>
+      </div>
+    </li>
+  );
 }
 
 function VersionItem({
@@ -252,7 +277,7 @@ function VersionItem({
   canRestore,
   onRestore,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   version: VersionInfo;
   isLatest: boolean;
   isLocal: boolean;
@@ -260,6 +285,7 @@ function VersionItem({
   onRestore: () => void;
 }) {
   const mine = version.author.id === register.me.id;
+  const shownAt = version.publishedAt ?? version.createdAt;
   return (
     <li className={isLocal ? "version is-local" : "version"}>
       <Avatar member={version.author} />
@@ -268,12 +294,12 @@ function VersionItem({
           <span className="version-number">Version {version.number}</span>
           <span className="muted">
             {mine ? "You" : version.author.name} ·{" "}
-            <time dateTime={version.createdAt} title={formatFull(version.createdAt)}>
-              {formatWhen(version.createdAt)}
+            <time dateTime={shownAt} title={formatFull(shownAt)}>
+              {formatWhen(shownAt)}
             </time>
           </span>
           {isLocal && <span className="tag tag-local">On this computer</span>}
-          {version.restoredFrom !== undefined && !version.deleted && (
+          {version.restoredFrom !== null && !version.deleted && (
             <span className="tag">
               <Undo2 aria-hidden size={12} /> From version {version.restoredFrom}
             </span>

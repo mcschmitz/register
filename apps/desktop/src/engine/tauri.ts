@@ -1,0 +1,248 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import {
+  EngineError,
+  type Applied,
+  type AppInfo,
+  type BackupInfo,
+  type ChangePreview,
+  type ConflictChoice,
+  type CreateRegisterInput,
+  type Engine,
+  type EngineEvent,
+  type InviteDetails,
+  type LeftOver,
+  type NewFolder,
+  type OnProgress,
+  type Progress,
+  type ProjectDetail,
+  type ProjectList,
+  type ProjectSummary,
+  type RegisterEntry,
+  type RegisterId,
+  type RegisterInfo,
+  type Restored,
+  type SharePreview,
+  type StorageProvider,
+  type StorageSetup,
+  type VersionInfo,
+} from "./types";
+
+/** The engine in the desktop app: each method is one command in `src-tauri/src/commands.rs`. */
+export class TauriEngine implements Engine {
+  private listeners = new Set<(event: EngineEvent) => void>();
+
+  constructor() {
+    const events = new Channel<EngineEvent>();
+    events.onmessage = (event) => {
+      this.emit(event);
+    };
+    void call("subscribe", { events });
+  }
+
+  appInfo() {
+    return call<AppInfo>("app_info");
+  }
+
+  listRegisters() {
+    return call<RegisterEntry[]>("list_registers");
+  }
+
+  openStorageSetup(provider: StorageProvider) {
+    return call<StorageSetup>("open_storage_setup", { provider });
+  }
+
+  chooseFolder() {
+    return call<string | null>("choose_folder");
+  }
+
+  createRegister(input: CreateRegisterInput) {
+    return call<RegisterInfo>("create_register", { input });
+  }
+
+  checkInvite(inviteCode: string, passphrase: string | null) {
+    return call<InviteDetails>("check_invite", { inviteCode, passphrase });
+  }
+
+  forgetInvite() {
+    return call<undefined>("forget_invite");
+  }
+
+  joinRegister(folder: string) {
+    return call<RegisterInfo>("join_register", { folder });
+  }
+
+  locateRegister(oldFolder: string, folder: string) {
+    return call<RegisterInfo>("locate_register", { old: oldFolder, folder });
+  }
+
+  forgetRegister(folder: string) {
+    return call<undefined>("forget_register", { folder });
+  }
+
+  showInFileManager(path: string) {
+    return call<undefined>("show_in_file_manager", { path });
+  }
+
+  listProjects(register: RegisterId) {
+    return call<ProjectList>("list_projects", { register });
+  }
+
+  getProject(register: RegisterId, project: string) {
+    return call<ProjectDetail>("get_project", { register, project });
+  }
+
+  listNewFolders(register: RegisterId) {
+    return call<NewFolder[]>("list_new_folders", { register });
+  }
+
+  previewAddProject(register: RegisterId, folder: string) {
+    return call<SharePreview>("preview_add", { register, folder });
+  }
+
+  addProject(register: RegisterId, folder: string, message: string, onProgress: OnProgress) {
+    return this.change<ProjectSummary>(register, "add_project", {
+      register,
+      folder,
+      message,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  download(register: RegisterId, project: string, onProgress: OnProgress) {
+    return this.change<Applied>(register, "download", {
+      register,
+      project,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  previewShare(register: RegisterId, project: string) {
+    return call<SharePreview>("preview_share", { register, project });
+  }
+
+  share(register: RegisterId, project: string, message: string, onProgress: OnProgress) {
+    return this.change<VersionInfo>(register, "share", {
+      register,
+      project,
+      message,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  previewUpdate(register: RegisterId, project: string, choices: Record<string, ConflictChoice>) {
+    return call<ChangePreview>("preview_update", { register, project, choices });
+  }
+
+  update(
+    register: RegisterId,
+    project: string,
+    targetVersion: number,
+    choices: Record<string, ConflictChoice>,
+    onProgress: OnProgress,
+  ) {
+    return this.change<Applied>(register, "update", {
+      register,
+      project,
+      to: targetVersion,
+      choices,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  previewRestore(register: RegisterId, project: string, version: number) {
+    return call<ChangePreview>("preview_restore", { register, project, version });
+  }
+
+  restore(
+    register: RegisterId,
+    project: string,
+    version: number,
+    message: string,
+    onProgress: OnProgress,
+  ) {
+    return this.change<Restored>(register, "restore", {
+      register,
+      project,
+      version,
+      message,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  freeUpSpace(register: RegisterId, project: string, discardUnshared: boolean) {
+    return this.change<BackupInfo | null>(register, "free_up_space", {
+      register,
+      project,
+      discardUnshared,
+    });
+  }
+
+  moveToTrash(register: RegisterId, project: string, message: string) {
+    return this.change<VersionInfo>(register, "move_to_trash", { register, project, message });
+  }
+
+  putBack(register: RegisterId, project: string, message: string) {
+    return this.change<VersionInfo>(register, "put_back", { register, project, message });
+  }
+
+  listLeftOver(register: RegisterId) {
+    return call<LeftOver>("left_over", { register });
+  }
+
+  removeBackup(register: RegisterId, id: string) {
+    return this.change<undefined>(register, "remove_backup", { register, id });
+  }
+
+  removeStaged(register: RegisterId, project: string) {
+    return this.change<undefined>(register, "remove_staged", { register, project });
+  }
+
+  subscribe(listener: (event: EngineEvent) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** Runs a command that changes the register and tells listeners, whatever the outcome. */
+  private async change<T>(register: RegisterId, command: string, args: Record<string, unknown>) {
+    try {
+      return await call<T>(command, args);
+    } finally {
+      this.emit({ type: "projects-changed", register });
+    }
+  }
+
+  private emit(event: EngineEvent) {
+    for (const listener of this.listeners) listener(event);
+  }
+}
+
+function progress(onProgress: OnProgress) {
+  const channel = new Channel<Progress>();
+  channel.onmessage = onProgress;
+  return channel;
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw asEngineError(error);
+  }
+}
+
+/** Commands fail with `{ kind, message }`; anything else is a bug or a rejected argument. */
+function asEngineError(error: unknown): EngineError {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "kind" in error &&
+    "message" in error &&
+    typeof error.kind === "string" &&
+    typeof error.message === "string"
+  ) {
+    return new EngineError(error.kind, error.message);
+  }
+  return new EngineError("unknown", "Something went wrong. Try again, or restart Register.");
+}

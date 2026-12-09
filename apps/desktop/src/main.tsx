@@ -4,26 +4,38 @@ import { App } from "./app/App";
 import { TasksProvider } from "./app/tasks";
 import { applyStoredTheme } from "./app/theme";
 import { EngineProvider } from "./engine/context";
-import { MockEngine } from "./engine/mock";
+import type { Engine } from "./engine/types";
 import "./styles.css";
 
-const params = new URLSearchParams(window.location.search);
-const engine = new MockEngine({
-  scenario: params.get("scenario") === "empty" ? "empty" : "demo",
-  delayScale: Number(params.get("speed") ?? 1),
-});
+/** The real engine inside the desktop app; the mock in a plain browser, for development. */
+async function chooseEngine(): Promise<Engine> {
+  if ("__TAURI_INTERNALS__" in window) {
+    const { TauriEngine } = await import("./engine/tauri");
+    return new TauriEngine();
+  }
+  const { MockEngine } = await import("./engine/mock");
+  const params = new URLSearchParams(window.location.search);
+  return new MockEngine({
+    scenario: params.get("scenario") === "empty" ? "empty" : "demo",
+    delayScale: Number(params.get("speed") ?? 1),
+    trial: params.has("trial"),
+  });
+}
 
 applyStoredTheme();
 
 const root = document.getElementById("root");
 if (root) {
-  createRoot(root).render(
-    <StrictMode>
-      <EngineProvider engine={engine}>
-        <TasksProvider>
-          <App />
-        </TasksProvider>
-      </EngineProvider>
-    </StrictMode>,
-  );
+  void chooseEngine().then(async (engine) => {
+    const app = await engine.appInfo();
+    createRoot(root).render(
+      <StrictMode>
+        <EngineProvider engine={engine} app={app}>
+          <TasksProvider>
+            <App />
+          </TasksProvider>
+        </EngineProvider>
+      </StrictMode>,
+    );
+  });
 }

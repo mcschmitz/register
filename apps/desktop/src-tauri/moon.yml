@@ -1,0 +1,22 @@
+language: "rust"
+layer: "application"
+
+fileGroups:
+  sources:
+    - "src/**/*"
+    - "capabilities/**/*"
+    - "icons/**/*"
+    - "build.rs"
+    - "tauri.conf.json"
+    - "Cargo.toml"
+    - "/Cargo.toml"
+    - "/Cargo.lock"
+    - "/rust-toolchain.toml"
+
+# `tauri::generate_context!` embeds the built frontend, so anything that compiles this crate
+# needs it first.
+tasks:
+  lint:
+    deps: ["desktop:build"]
+  test:
+    deps: ["desktop:build"]

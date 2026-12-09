@@ -4,15 +4,15 @@ use std::path::Path;
 
 use chrono::Local;
 
-use super::apply::{Target, staging_dir, step};
-use super::backups::{Backup, BackupDir};
+use super::apply::{Target, step};
+use super::backups::{Backup, BackupDir, remove_staging};
 use super::plan::{self, Choices, ConflictNames, Plan, UpdatePlan};
 use super::working_copy::{scan_folder, unpublished_changes};
 use super::{
     PARALLEL_TRANSFERS, PublishOutcome, Result, VersionsError, WorkingCopy, same_name, state,
 };
 use crate::model::{ContentHash, FileEntry, RelPath, Version};
-use crate::scan::{IgnoreRules, Problem, ScanCache};
+use crate::scan::{Diff, IgnoreRules, Problem, ScanCache};
 use crate::store::Progress;
 
 #[derive(Debug)]
@@ -39,8 +39,24 @@ pub enum RestoreOutcome {
 #[derive(Debug)]
 pub struct Restored {
     pub outcome: RestoreOutcome,
+    pub plan: UpdatePlan,
     /// See [`Applied::backup`].
     pub backup: Option<Backup>,
+}
+
+/// What [`WorkingCopy::restore`] would do.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RestorePlan {
+    pub plan: UpdatePlan,
+    /// False when the latest version already has this content, so nothing would be published.
+    pub publishes: bool,
+}
+
+struct PreparedRestore {
+    prepared: Prepared,
+    latest: u64,
+    /// The latest version, when it already has the restored content.
+    already: Option<Version>,
 }
 
 struct Prepared {
@@ -81,7 +97,8 @@ impl WorkingCopy {
     }
 
     /// Brings the folder to version `to`, normally the one a preview showed. Local changes
-    /// stay; conflicts are settled by `choices`.
+    /// stay; conflicts are settled by `choices`. Going back to an older version is a restore,
+    /// so an older `to` is refused; the checked-out version itself changes nothing.
     pub async fn update(
         &mut self,
         to: u64,
@@ -90,6 +107,18 @@ impl WorkingCopy {
         progress: Progress<'_>,
     ) -> Result<Applied> {
         self.resolve().await?;
+        if let Some(current) = self.checked_out().filter(|current| current.number == to) {
+            return Ok(Applied {
+                version: current.clone(),
+                plan: UpdatePlan {
+                    from: Some(to),
+                    to,
+                    changes: Diff::default(),
+                    conflicts: Vec::new(),
+                },
+                backup: None,
+            });
+        }
         let prepared = self.plan_update(to, choices, rules).await?;
         let version = prepared.target.clone();
         self.finish(prepared, version, progress).await
@@ -132,6 +161,20 @@ impl WorkingCopy {
         self.finish(prepared, target, progress).await
     }
 
+    /// What [`restore`](Self::restore) would do, without changing the folder.
+    pub async fn preview_restore(
+        &mut self,
+        number: u64,
+        rules: &IgnoreRules,
+    ) -> Result<RestorePlan> {
+        self.resolve().await?;
+        let restore = self.plan_restore(number, rules).await?;
+        Ok(RestorePlan {
+            plan: restore.prepared.update_plan(),
+            publishes: restore.already.is_none(),
+        })
+    }
+
     /// Makes the folder match version `number` and publishes that as a new version with
     /// `restored_from` set. Works on top of a latest version that cannot be read, and on a
     /// project that is not on this computer. Local changes are replaced.
@@ -143,58 +186,12 @@ impl WorkingCopy {
         progress: Progress<'_>,
     ) -> Result<Restored> {
         self.resolve().await?;
-        let latest =
-            (self.register.latest(self.project).await?).ok_or(VersionsError::ProjectNotFound)?;
-        let source = self.register.read_version(self.project, number).await?;
-        if source.deleted {
-            return Err(VersionsError::InTrash);
-        }
-        if !self.register.all_stored(&source.files).await? {
-            return Err(VersionsError::MissingContent);
-        }
-        let current = match self.register.read_version(self.project, latest).await {
-            Ok(current) => Some(current),
-            Err(VersionsError::DamagedVersion { .. } | VersionsError::UnsupportedFormat { .. }) => {
-                None
-            }
-            Err(e) => return Err(e),
-        };
-        let mut known: HashSet<ContentHash> = hashes(&source.files).collect();
-        known.extend(current.iter().flat_map(|current| hashes(&current.files)));
-        let (from, folder, local) = match self.checked_out().cloned() {
-            Some(base) => {
-                known.extend(hashes(&base.files));
-                let scan = self.scan(rules).await?;
-                if !scan.problems.is_empty() {
-                    return Err(VersionsError::Blocked(scan.problems));
-                }
-                let folder = self.state.as_ref().map(|s| s.folder.clone());
-                let folder = folder.ok_or(VersionsError::NotDownloaded)?;
-                (Some(base.number), folder, scan.files)
-            }
-            None => (
-                None,
-                source.name.clone(),
-                self.claim_folder(&source, rules).await?,
-            ),
-        };
-        let plan = self.plan(
-            &folder,
-            &local,
-            &local,
-            Vec::new(),
-            &source.files,
-            &Choices::new(),
-        )?;
-        let already = current.filter(|current| !current.deleted && current.files == source.files);
-        let prepared = Prepared {
-            from,
-            target: source.clone(),
-            folder,
-            local,
-            known,
-            plan,
-        };
+        let PreparedRestore {
+            prepared,
+            latest,
+            already,
+        } = self.plan_restore(number, rules).await?;
+        let source = prepared.target.clone();
         let record = already.clone().unwrap_or_else(|| source.clone());
         let applied = self.finish(prepared, record, progress).await?;
         let outcome = if already.is_some() {
@@ -215,6 +212,7 @@ impl WorkingCopy {
         };
         Ok(Restored {
             outcome,
+            plan: applied.plan,
             backup: applied.backup,
         })
     }
@@ -266,9 +264,9 @@ impl WorkingCopy {
         Ok(version)
     }
 
-    /// Removes the project's folder from this computer. With unpublished changes this is
-    /// refused unless `discard_unpublished`; their content then stays in a backup, as does any
-    /// file whose content is not confirmed as stored in the register.
+    /// Removes the project's folder and staged content from this computer. With unpublished
+    /// changes this is refused unless `discard_unpublished`; their content then stays in a
+    /// backup, as does any file whose content is not confirmed as stored in the register.
     pub async fn free_up_space(
         &mut self,
         discard_unpublished: bool,
@@ -311,9 +309,69 @@ impl WorkingCopy {
             let known = hashes(&base.files).collect();
             kept = backup.settle(&self.register, &known, &cache).await?;
         }
+        remove_staging(&self.register.root, self.project).await?;
         self.state = None;
         self.save().await?;
         Ok(kept)
+    }
+
+    async fn plan_restore(&mut self, number: u64, rules: &IgnoreRules) -> Result<PreparedRestore> {
+        let latest =
+            (self.register.latest(self.project).await?).ok_or(VersionsError::ProjectNotFound)?;
+        let source = self.register.read_version(self.project, number).await?;
+        if source.deleted {
+            return Err(VersionsError::InTrash);
+        }
+        if !self.register.all_stored(&source.files).await? {
+            return Err(VersionsError::MissingContent);
+        }
+        let current = match self.register.read_version(self.project, latest).await {
+            Ok(current) => Some(current),
+            Err(VersionsError::DamagedVersion { .. } | VersionsError::UnsupportedFormat { .. }) => {
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        let mut known: HashSet<ContentHash> = hashes(&source.files).collect();
+        known.extend(current.iter().flat_map(|current| hashes(&current.files)));
+        let (from, folder, local) = match self.checked_out().cloned() {
+            Some(base) => {
+                known.extend(hashes(&base.files));
+                let scan = self.scan(rules).await?;
+                if !scan.problems.is_empty() {
+                    return Err(VersionsError::Blocked(scan.problems));
+                }
+                let folder = self.state.as_ref().map(|s| s.folder.clone());
+                let folder = folder.ok_or(VersionsError::NotDownloaded)?;
+                (Some(base.number), folder, scan.files)
+            }
+            None => (
+                None,
+                source.name.clone(),
+                self.claim_folder(&source, rules).await?,
+            ),
+        };
+        let plan = self.plan(
+            &folder,
+            &local,
+            &local,
+            Vec::new(),
+            &source.files,
+            &Choices::new(),
+        )?;
+        let already = current.filter(|current| !current.deleted && current.files == source.files);
+        Ok(PreparedRestore {
+            prepared: Prepared {
+                from,
+                target: source,
+                folder,
+                local,
+                known,
+                plan,
+            },
+            latest,
+            already,
+        })
     }
 
     async fn plan_update(
@@ -326,6 +384,12 @@ impl WorkingCopy {
             .checked_out()
             .ok_or(VersionsError::NotDownloaded)?
             .clone();
+        if to < base.number {
+            return Err(VersionsError::OlderThanCheckedOut {
+                to,
+                checked_out: base.number,
+            });
+        }
         let target = self.register.read_version(self.project, to).await?;
         if target.deleted {
             return Err(VersionsError::InTrash);
@@ -391,8 +455,7 @@ impl WorkingCopy {
         step();
         self.set_checked_out(&prepared.folder, version.clone())
             .await?;
-        let staging = staging_dir(&self.register.root, self.project);
-        let _ = tokio::fs::remove_dir_all(staging).await;
+        remove_staging(&self.register.root, self.project).await?;
         Ok(Applied {
             version,
             plan: prepared.update_plan(),

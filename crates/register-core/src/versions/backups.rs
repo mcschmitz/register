@@ -6,11 +6,12 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use futures::{StreamExt, stream};
+use ulid::Ulid;
 
-use super::apply::step;
+use super::apply::{STAGING, staging_dir, step};
 use super::{PARALLEL_TRANSFERS, Register, Result};
 use crate::access::LOCAL_DIR;
-use crate::model::{ContentHash, RelPath};
+use crate::model::{ContentHash, ProjectId, RelPath};
 use crate::scan::{self, IgnoreRules, ScanCache};
 use crate::store::keys;
 
@@ -24,6 +25,14 @@ pub struct Backup {
     pub path: PathBuf,
     /// Relative to `path`; the first component is the project folder.
     pub files: Vec<PathBuf>,
+    pub size: u64,
+}
+
+/// Content fetched for a project by an operation that stopped before it finished. Running
+/// the operation again uses it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Staged {
+    pub project: ProjectId,
     pub size: u64,
 }
 
@@ -53,6 +62,43 @@ impl Register {
             Ok(backups)
         });
         Ok(backups.await.map_err(io::Error::other)??)
+    }
+
+    /// Projects with staged content that no operation of this app is using.
+    pub async fn staged(&self) -> Result<Vec<Staged>> {
+        let mut entries = match tokio::fs::read_dir(self.root.join(LOCAL_DIR).join(STAGING)).await {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut staged = Vec::new();
+        while let Some(entry) = entries.next_entry().await? {
+            let Some(project) = (entry.file_name().to_str())
+                .and_then(|name| Ulid::from_string(name).ok())
+                .map(ProjectId)
+            else {
+                continue;
+            };
+            let lock = self.project_lock(project);
+            let Ok(_unused) = lock.try_lock() else {
+                continue;
+            };
+            let folder = entry.path();
+            let files = tokio::task::spawn_blocking(move || files_in(&folder));
+            let (_, size) = files.await.map_err(io::Error::other)??;
+            if size > 0 {
+                staged.push(Staged { project, size });
+            }
+        }
+        staged.sort_by_key(|staged| staged.project);
+        Ok(staged)
+    }
+
+    /// Deletes a project's staged content, after waiting for any operation of this app on the
+    /// project to finish.
+    pub async fn remove_staged(&self, project: ProjectId) -> Result<()> {
+        let _unused = self.project_lock(project).lock_owned().await;
+        remove_staging(&self.root, project).await
     }
 
     /// Deletes a backup for good.
@@ -167,6 +213,13 @@ impl BackupDir {
     }
 }
 
+pub(super) async fn remove_staging(root: &Path, project: ProjectId) -> Result<()> {
+    match tokio::fs::remove_dir_all(staging_dir(root, project)).await {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 fn backups_dir(root: &Path) -> PathBuf {
     root.join(LOCAL_DIR).join("backups")
 }
@@ -193,9 +246,21 @@ async fn create_unique(backups: &Path) -> io::Result<PathBuf> {
 }
 
 fn read_backup(id: &str, path: PathBuf) -> io::Result<Backup> {
+    let (files, size) = files_in(&path)?;
+    Ok(Backup {
+        id: id.to_owned(),
+        created_at: created_at(id).unwrap_or_default(),
+        path,
+        files,
+        size,
+    })
+}
+
+/// Every non-folder below `dir`, relative to it and sorted, and their total size.
+fn files_in(dir: &Path) -> io::Result<(Vec<PathBuf>, u64)> {
     let mut files = Vec::new();
     let mut size = 0;
-    let mut folders = vec![path.clone()];
+    let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
@@ -204,19 +269,13 @@ fn read_backup(id: &str, path: PathBuf) -> io::Result<Backup> {
                 folders.push(entry.path());
             } else {
                 size += metadata.len();
-                let relative = entry.path().strip_prefix(&path).map(Path::to_path_buf);
+                let relative = entry.path().strip_prefix(dir).map(Path::to_path_buf);
                 files.push(relative.map_err(io::Error::other)?);
             }
         }
     }
     files.sort();
-    Ok(Backup {
-        id: id.to_owned(),
-        created_at: created_at(id).unwrap_or_default(),
-        path,
-        files,
-        size,
-    })
+    Ok((files, size))
 }
 
 /// Removes `dir` and the folders below it that hold no files. Links are not followed.

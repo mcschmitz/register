@@ -404,7 +404,7 @@ async fn download_fills_a_missing_or_partly_downloaded_folder_only() {
 }
 
 #[tokio::test]
-async fn restore_publishes_an_old_version_and_keeps_unpublished_content_in_a_backup() {
+async fn restore_publishes_an_old_version_as_previewed_and_keeps_unpublished_content() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
     let rules = IgnoreRules::default();
@@ -415,9 +415,23 @@ async fn restore_publishes_an_old_version_and_keeps_unpublished_content_in_a_bac
     write(&alex, "Song/vox.wav", "vox draft");
     let mut copy = alex.working_copy(v1.project).await.unwrap();
 
+    let preview = copy.preview_restore(1, &rules).await.unwrap();
     let restored = copy.restore(1, "back", &rules, &no_progress).await.unwrap();
+    let preview_again = copy.preview_restore(1, &rules).await.unwrap();
     let again = copy.restore(1, "back", &rules, &no_progress).await.unwrap();
 
+    assert!(preview.publishes);
+    assert_eq!(restored.plan, preview.plan);
+    assert_eq!((preview.plan.from, preview.plan.to), (Some(2), 1));
+    assert_eq!(
+        preview.plan.changes,
+        Diff {
+            modified: vec![entry("Song.als", "set 1")],
+            removed: vec![entry("vox.wav", "vox draft")],
+            ..Diff::default()
+        }
+    );
+    assert!(!preview_again.publishes && preview_again.plan.changes.is_empty());
     let RestoreOutcome::Published(v3) = restored.outcome else {
         panic!("{:?}", restored.outcome);
     };
@@ -484,6 +498,75 @@ async fn old_version_opens_as_a_copy_outside_the_project() {
         expect(&[("Samples/kick.wav", "kick 1"), ("Song.als", "set 1")])
     );
     assert_eq!(project_files(&alex)["Song.als"], "set 2");
+}
+
+#[tokio::test]
+async fn update_refuses_an_older_version_and_leaves_the_checked_out_one_alone() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let rules = IgnoreRules::default();
+    let v1 = add_song(&alex).await;
+    write(&alex, "Song/Song.als", "set 2");
+    publish(&alex, v1.project, "second").await;
+    write(&alex, "Song/Song.als", "set 3 draft");
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let v2 = copy.checked_out().unwrap().clone();
+
+    let older = copy.update(1, &Choices::new(), &rules, &no_progress).await;
+    let same = (copy.update(2, &Choices::new(), &rules, &no_progress)).await;
+
+    assert!(
+        matches!(
+            older,
+            Err(VersionsError::OlderThanCheckedOut {
+                to: 1,
+                checked_out: 2
+            })
+        ),
+        "{older:?}"
+    );
+    let same = same.unwrap();
+    assert_eq!(same.version, v2);
+    assert!(same.plan.changes.is_empty() && same.plan.conflicts.is_empty());
+    assert_eq!(project_files(&alex)["Song.als"], "set 3 draft");
+}
+
+#[tokio::test]
+async fn staged_content_of_an_interrupted_update_is_reported_and_removed() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let v1 = add_song(&alex).await;
+    let project = v1.project;
+    write(&alex, "Song/Song.als", "set 2");
+    publish(&alex, project, "").await;
+    let (bos, rules_ref) = (&bo, &rules);
+    let interrupt = move || async move {
+        let mut copy = bos.working_copy(project).await.unwrap();
+        CRASH_AFTER.set(Some(0));
+        let choices = Choices::new();
+        let update = AssertUnwindSafe(copy.update(2, &choices, rules_ref, &no_progress));
+        assert!(update.catch_unwind().await.is_err());
+        CRASH_AFTER.set(None);
+        copy
+    };
+    drop(check_out_song(&bo, &v1).await);
+
+    let copy = interrupt().await;
+    let while_open = bo.staged().await.unwrap();
+    drop(copy);
+    let left = bo.staged().await.unwrap();
+    bo.remove_staged(project).await.unwrap();
+    let after_removal = bo.staged().await.unwrap();
+    let mut copy = interrupt().await;
+    copy.free_up_space(false, &rules).await.unwrap();
+    let after_free_up = bo.staged().await.unwrap();
+
+    assert_eq!(while_open, []);
+    assert_eq!(left, [Staged { project, size: 5 }]);
+    assert_eq!(after_removal, []);
+    assert_eq!(after_free_up, []);
 }
 
 #[tokio::test]

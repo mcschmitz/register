@@ -29,8 +29,8 @@ use crate::model::{Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Versio
 use crate::scan::{IgnoreRules, Problem};
 use crate::store::{Progress, RemoteStore, StoreError};
 
-pub use backups::Backup;
-pub use operations::{Applied, RestoreOutcome, Restored};
+pub use backups::{Backup, Staged};
+pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
 pub use working_copy::{ProjectState, Status, WorkingCopy};
@@ -83,6 +83,8 @@ pub enum VersionsError {
     InTrash,
     #[error("the project is already on this computer")]
     AlreadyDownloaded,
+    #[error("version {to} is older than version {checked_out}, which is on this computer")]
+    OlderThanCheckedOut { to: u64, checked_out: u64 },
     #[error("there is already a folder {0:?} with other files in it")]
     FolderInUse(String),
     #[error("the project has changes that are not published")]

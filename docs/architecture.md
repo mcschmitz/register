@@ -58,7 +58,8 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
     projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
-    staging/<project id>/…  verified content waiting to be moved into a project folder
+    staging/<project id>/…  verified content waiting to be moved into a project folder; removed
+                            when the operation finishes, by Free up space, or on request
   <project folder>/…
 ```
 
@@ -103,7 +104,8 @@ seconds before the scan.
   A preview reports these changes from the same plan the update then carries out. The update is
   refused, before anything changes, when it would change a path named in a scan problem or when
   the resulting folder would hold names that differ only by case or a file where a folder is
-  needed. Updating to a version in the trash changes nothing. All content is fetched into
+  needed. Updating to a version in the trash or to the checked-out version changes nothing, and
+  updating to an older version is refused (that is a restore). All content is fetched into
   `.register/staging/` first (copied from local files where they have it), then local files are
   moved aside, then the new files are moved into place, and the checked-out version is recorded
   last. If a file cannot be moved aside, for example because another program holds it open, the
@@ -112,7 +114,8 @@ seconds before the scan.
   `restored_from` set. History is never rewritten. Local changes are replaced, so restore is
   refused while the scan reports problems. It works on top of a latest version that cannot be
   read and on a project that is not on this computer. When the latest version already has that
-  content, nothing is published.
+  content, nothing is published. A preview reports what it would replace and whether it would
+  publish, from the same plan.
 - **Open a copy**: write an old version into a separate folder that is not a project.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes. The folder is moved into a backup and the files whose content is

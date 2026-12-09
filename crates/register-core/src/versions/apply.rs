@@ -190,10 +190,10 @@ impl Target<'_> {
     }
 }
 
+pub(super) const STAGING: &str = "staging";
+
 pub(super) fn staging_dir(root: &Path, project: ProjectId) -> PathBuf {
-    root.join(LOCAL_DIR)
-        .join("staging")
-        .join(project.to_string())
+    root.join(LOCAL_DIR).join(STAGING).join(project.to_string())
 }
 
 /// Renames `from` to `to`, which must not exist yet, creating its folder. False when `from`

@@ -1,7 +1,8 @@
 name: Desktop app
 
 # Release bundles on macOS and Windows are costly on a private repository, so they are built
-# nightly when main has changed since the last nightly build, or on request.
+# nightly when main has changed since the last nightly build, or on request. They are built like
+# releases but without secrets, so they are unsigned and never check for updates.
 on:
   schedule:
     - cron: "17 2 * * *"
@@ -24,7 +25,7 @@ jobs:
     outputs:
       changed: ${{ steps.changes.outputs.changed }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: .github/scripts
       - id: changes
@@ -35,27 +36,4 @@ jobs:
   bundle:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.changed == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: rustup show
-      - uses: Swatinem/rust-cache@v2
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @register/desktop tauri build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: register-${{ runner.os }}
-          path: |
-            target/release/bundle/dmg/*.dmg
-            target/release/bundle/nsis/*.exe
-          if-no-files-found: error
-          retention-days: 14
+    uses: ./.github/workflows/desktop-bundle.yml

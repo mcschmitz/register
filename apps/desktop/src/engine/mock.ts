@@ -33,6 +33,7 @@ import {
   type StorageUsage,
   type TrashRetention,
   type UnreadableProject,
+  type UpdateCheck,
   type VersionInfo,
   type Warning,
 } from "./types";
@@ -93,6 +94,8 @@ export interface MockOptions {
   /** Multiplies simulated transfer time; 0 finishes at once. */
   delayScale?: number;
   trial?: boolean;
+  /** A newer version the update check finds. */
+  newerVersion?: string;
 }
 
 const INVITED_REGISTER = "Spring Catalogue";
@@ -103,6 +106,7 @@ export class MockEngine implements Engine {
   private listeners = new Set<(event: EngineEvent) => void>();
   private readonly delayScale: number;
   private readonly trial: boolean;
+  private readonly newerVersion: string | undefined;
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private created: InviteMade | null = null;
@@ -111,6 +115,7 @@ export class MockEngine implements Engine {
   constructor(options: MockOptions = {}) {
     this.delayScale = options.delayScale ?? 1;
     this.trial = options.trial ?? false;
+    this.newerVersion = options.newerVersion;
     const demo = options.scenario !== "empty";
     this.registers = demo ? demoRegisters() : [];
     this.unavailable = demo
@@ -127,7 +132,7 @@ export class MockEngine implements Engine {
   }
 
   appInfo(): Promise<AppInfo> {
-    return this.settle({ trial: this.trial });
+    return this.settle({ trial: this.trial, version: "0.1.0", checksForUpdates: true });
   }
 
   listRegisters(): Promise<RegisterEntry[]> {
@@ -716,6 +721,24 @@ export class MockEngine implements Engine {
     register.projects = register.projects.filter((p) => p.id !== projectId);
     this.changed(registerId);
     return preview;
+  }
+
+  checkForUpdate(): Promise<UpdateCheck> {
+    return this.settle(
+      this.newerVersion
+        ? {
+            state: "available",
+            version: this.newerVersion,
+            notes: "Faster downloads of large projects.",
+          }
+        : { state: "up-to-date" },
+    );
+  }
+
+  /** The real app restarts into the new version; the mock only takes the time. */
+  async installUpdate(): Promise<undefined> {
+    await this.wait(1500);
+    return undefined;
   }
 
   subscribe(listener: (event: EngineEvent) => void): () => void {

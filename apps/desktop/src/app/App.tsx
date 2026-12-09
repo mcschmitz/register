@@ -7,11 +7,21 @@ import { RegisterScreen } from "../screens/RegisterScreen";
 import { Skeleton, errorMessage } from "../ui/ui";
 import { useRoute } from "./route";
 import { useTasks } from "./tasks";
+import { UpdateBanner, UpdatesProvider, useUpdates } from "./updates";
 
 export function App() {
+  return (
+    <UpdatesProvider>
+      <Shell />
+    </UpdatesProvider>
+  );
+}
+
+function Shell() {
   const route = useRoute();
   const registers = useLive((engine) => engine.listRegisters(), "registers");
   const { trial } = useAppInfo();
+  const { banner } = useUpdates();
 
   let screen;
   if (registers.state === "error") {
@@ -46,8 +56,11 @@ export function App() {
   }
 
   return (
-    <div className={trial ? "shell has-trial" : "shell"}>
+    <div
+      className={["shell", trial && "has-trial", banner && "has-update"].filter(Boolean).join(" ")}
+    >
       {trial && <TrialBanner />}
+      <UpdateBanner />
       <div className="app">{screen}</div>
       <Toasts />
     </div>

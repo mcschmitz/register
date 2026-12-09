@@ -3,6 +3,7 @@ mod passphrase;
 mod problem;
 mod progress;
 mod registers;
+mod updates;
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -50,7 +51,12 @@ impl Mode {
 }
 
 pub fn run(mode: Mode) {
+    let context = tauri::generate_context!();
     let mut builder = tauri::Builder::default();
+    let check_for_updates = updates::configured(context.config());
+    if check_for_updates {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
     // A trial lets two simulated computers run side by side, each locking its own folder.
     let mut _trial_lock: Option<File> = None;
     match &mode {
@@ -74,6 +80,7 @@ pub fn run(mode: Mode) {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(updates::Updates::new(check_for_updates))
         .setup(move |app| {
             let (engine, state_folder, trial) = match &mode {
                 Mode::Normal => (Engine::system(), app.path().app_data_dir()?, false),
@@ -141,8 +148,10 @@ pub fn run(mode: Mode) {
             commands::storage_usage,
             commands::preview_erase,
             commands::erase,
+            updates::check_for_update,
+            updates::install_update,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the app");
 }
 

@@ -5,7 +5,8 @@ brand design package — without zipping them into a shared drive. The owner con
 bucket (Google Cloud, AWS or Azure); everyone else joins with an invite code and needs no account
 anywhere.
 
-Status: early development. See [docs/architecture.md](docs/architecture.md).
+Status: early development. See [docs/architecture.md](docs/architecture.md), and
+[docs/releasing.md](docs/releasing.md) for installers, signing and updates.
 
 ## Development
 
@@ -19,7 +20,8 @@ pnpm moon run :format :lint :test
 ```
 
 `pnpm --filter @register/desktop dev` serves the app's screens in a browser with made-up projects
-(add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start).
+(add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start,
+`?newer=0.2.0` for an available update).
 
 ## Trying the app without a cloud account
 

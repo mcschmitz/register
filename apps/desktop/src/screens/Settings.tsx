@@ -5,6 +5,7 @@ import { useAppInfo, useEngine, useLive } from "../engine/context";
 import type { RegisterInfo, StorageUsage, TrashRetention } from "../engine/types";
 import { describeStorage, formatSize, plural } from "../format";
 import { Notice, Skeleton, errorMessage } from "../ui/ui";
+import { AboutApp } from "./AboutApp";
 import { RetentionSelect, describeRetention } from "./trashRetention";
 
 export function Settings({ register }: { register: RegisterInfo }) {
@@ -24,6 +25,7 @@ export function Settings({ register }: { register: RegisterInfo }) {
         <p className="muted">Its files are kept {describeStorage(register.storage, trial)}.</p>
         <Usage register={register} />
       </section>
+      <AboutApp />
     </main>
   );
 }

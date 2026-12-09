@@ -1,0 +1,94 @@
+name: Release
+
+# A tag v<version> builds signed installers (as far as the secrets allow, see docs/releasing.md)
+# and a draft release with them and the update files. A manual start builds the same files and
+# keeps them as the run's artifacts only.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: Cargo.toml
+          sparse-checkout-cone-mode: false
+      - id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the app's version $version in Cargo.toml. Tag v$version, or change the version first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  bundle:
+    needs: version
+    uses: ./.github/workflows/desktop-bundle.yml
+    secrets: inherit
+
+  publish:
+    needs: [version, bundle]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: register-*
+          path: release
+          merge-multiple: true
+      - name: Write the update manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          UPDATE_URL: ${{ vars.UPDATE_URL }}
+        working-directory: release
+        run: |
+          shopt -s nullglob
+          mac=(*_universal*.app.tar.gz)
+          windows=(*_x64-setup*.exe)
+          if [ ! -f "${mac[0]}.sig" ] || [ ! -f "${windows[0]}.sig" ]; then
+            echo "No update files were made, so there is no latest.json."
+            exit 0
+          fi
+          # The app reads latest.json at UPDATE_URL and downloads the files from the same folder.
+          base="${UPDATE_URL%/*}"
+          jq -n --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg mac_url "$base/${mac[0]}" --rawfile mac_sig "${mac[0]}.sig" \
+            --arg windows_url "$base/${windows[0]}" --rawfile windows_sig "${windows[0]}.sig" 'def trim: sub("\\s+$"; ""); {
+              version: $version,
+              pub_date: $date,
+              platforms: {
+                "darwin-aarch64": { url: $mac_url, signature: ($mac_sig | trim) },
+                "darwin-x86_64": { url: $mac_url, signature: ($mac_sig | trim) },
+                "windows-x86_64": { url: $windows_url, signature: ($windows_sig | trim) }
+              }
+            }' > latest.json
+          cat latest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.version.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+      - name: Create a draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Register $VERSION" \
+            --notes "Installers for macOS and Windows. Files named _unsigned were built without a signing certificate. latest.json and the .sig files belong on the update address (see docs/releasing.md)." \
+            release/*

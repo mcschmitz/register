@@ -19,6 +19,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::problem::Problem;
 use crate::progress::Throttled;
 use crate::registers::{Event, InviteMade, InvitePart, RegisterEntry, Registers};
+use crate::updates::Updates;
 
 type Answer<T> = Result<T, Problem>;
 
@@ -26,12 +27,20 @@ type Answer<T> = Result<T, Problem>;
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     trial: bool,
+    version: String,
+    checks_for_updates: bool,
 }
 
 #[tauri::command]
-pub fn app_info(registers: State<'_, Registers>) -> AppInfo {
+pub fn app_info(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    updates: State<'_, Updates>,
+) -> AppInfo {
     AppInfo {
         trial: registers.is_trial(),
+        version: app.package_info().version.to_string(),
+        checks_for_updates: updates.enabled(),
     }
 }
 

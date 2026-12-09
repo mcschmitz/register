@@ -1,0 +1,250 @@
+name: Desktop bundles
+
+# Builds the macOS disk image (Apple silicon and Intel in one app) and the Windows installer.
+# Each signing step runs only when its secrets exist (see docs/releasing.md); without them the
+# files are still built and carry "_unsigned" in their names. Callers that pass no secrets, like
+# the nightly build, always get unsigned files without an update check.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: universal-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup show
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - run: pnpm install --frozen-lockfile
+
+      # Only the presence of each secret is checked here; a partial set is a mistake and stops
+      # the build instead of quietly producing unsigned files.
+      - name: Choose what to sign
+        id: signing
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          UPDATE_URL: ${{ vars.UPDATE_URL }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: |
+          # all_or_none <what> <first name> <other names...>: true when the first is set, after
+          # checking that the others are too.
+          all_or_none() {
+            local what=$1 first=$2 name missing=()
+            shift 2
+            if [ -z "${!first}" ]; then
+              echo false
+              return
+            fi
+            for name in "$@"; do
+              [ -n "${!name}" ] || missing+=("$name")
+            done
+            if [ ${#missing[@]} -gt 0 ]; then
+              echo "::error::$what needs ${missing[*]} as well as $first. See docs/releasing.md." >&2
+              return 1
+            fi
+            echo true
+          }
+          macos=false windows=false
+          if [ "$RUNNER_OS" = macOS ]; then
+            macos=$(all_or_none "Signing for macOS" APPLE_CERTIFICATE \
+              APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8)
+          else
+            windows=$(all_or_none "Signing for Windows" AZURE_CLIENT_SECRET AZURE_CLIENT_ID \
+              AZURE_TENANT_ID ARTIFACT_SIGNING_ENDPOINT ARTIFACT_SIGNING_ACCOUNT \
+              ARTIFACT_SIGNING_PROFILE)
+          fi
+          updates=$(all_or_none "The update check" TAURI_SIGNING_PRIVATE_KEY UPDATE_URL \
+            UPDATE_PUBLIC_KEY)
+          if [ "$updates" = true ] && [[ "$UPDATE_URL" != https://* ]]; then
+            echo "::error::UPDATE_URL must start with https://." >&2
+            exit 1
+          fi
+          signed=false
+          if [ "$macos" = true ] || [ "$windows" = true ]; then signed=true; fi
+          {
+            echo "macos=$macos"
+            echo "windows=$windows"
+            echo "signed=$signed"
+            echo "updates=$updates"
+          } >> "$GITHUB_OUTPUT"
+          echo "Signed: $signed. Update check: $updates."
+
+      - if: steps.signing.outputs.windows == 'true'
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          # Microsoft's Artifact Signing library for signtool runs on .NET 10.
+          dotnet-version: 10.0.x
+
+      - name: Prepare signing for Windows
+        if: steps.signing.outputs.windows == 'true'
+        env:
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          CLIENT_VERSION: 1.0.151
+          CLIENT_SHA256: 35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a
+        run: |
+          dir="$RUNNER_TEMP/artifact-signing"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --output "$dir/client.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/$CLIENT_VERSION/microsoft.artifactsigning.client.$CLIENT_VERSION.nupkg"
+          echo "$CLIENT_SHA256  $dir/client.nupkg" | sha256sum --check --quiet
+          unzip -q "$dir/client.nupkg" -d "$dir/client"
+          # The client signs with the Azure credentials from the environment and nothing else.
+          jq -n --arg endpoint "$ARTIFACT_SIGNING_ENDPOINT" --arg account "$ARTIFACT_SIGNING_ACCOUNT" \
+            --arg profile "$ARTIFACT_SIGNING_PROFILE" '{
+              Endpoint: $endpoint, CodeSigningAccountName: $account, CertificateProfileName: $profile,
+              ExcludeCredentials: ["ManagedIdentityCredential", "WorkloadIdentityCredential",
+                "SharedTokenCacheCredential", "VisualStudioCredential", "VisualStudioCodeCredential",
+                "AzureCliCredential", "AzurePowerShellCredential", "AzureDeveloperCliCredential",
+                "InteractiveBrowserCredential"]
+            }' > "$dir/metadata.json"
+          signtools=("/c/Program Files (x86)/Windows Kits/10/bin/"10.*/x64/signtool.exe)
+          signtool=$(printf '%s\n' "${signtools[@]}" | sort -V | tail -n 1)
+          jq -n --arg cmd "$(cygpath -w "$signtool")" \
+            --arg dlib "$(cygpath -w "$dir/client/bin/x64/Azure.CodeSigning.Dlib.dll")" \
+            --arg metadata "$(cygpath -w "$dir/metadata.json")" '{
+              bundle: { windows: { signCommand: { cmd: $cmd, args: [
+                "sign", "/fd", "SHA256", "/tr", "http://timestamp.acs.microsoft.com", "/td", "SHA256",
+                "/dlib", $dlib, "/dmdf", $metadata, "%1"
+              ] } } }
+            }' > "$RUNNER_TEMP/signing.conf.json"
+
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          MACOS_SIGNED: ${{ steps.signing.outputs.macos }}
+          UPDATES: ${{ steps.signing.outputs.updates }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UPDATE_URL: ${{ vars.UPDATE_URL }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: |
+          native() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+          # Tauri treats a set but empty variable as a value, so unset what was not provided.
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY \
+            AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_TENANT_ID TAURI_SIGNING_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            [ -n "${!name}" ] || unset "$name"
+          done
+
+          configs=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ "$MACOS_SIGNED" = true ]; then
+              trap 'rm -f "$RUNNER_TEMP/notarization.p8"' EXIT
+              (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notarization.p8")
+              export APPLE_API_KEY_PATH="$RUNNER_TEMP/notarization.p8"
+            else
+              # Ad hoc signature: without any, Apple silicon Macs call the app damaged.
+              export APPLE_SIGNING_IDENTITY=-
+              unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_ISSUER APPLE_API_KEY
+            fi
+          fi
+          unset APPLE_API_KEY_P8
+          if [ -f "$RUNNER_TEMP/signing.conf.json" ]; then
+            configs+=(--config "$(native "$RUNNER_TEMP/signing.conf.json")")
+          fi
+          if [ "$UPDATES" = true ]; then
+            jq -n --arg url "$UPDATE_URL" --arg key "$UPDATE_PUBLIC_KEY" '{
+              bundle: { createUpdaterArtifacts: true },
+              plugins: { updater: { endpoints: [$url], pubkey: $key, requireSignedVersion: true } }
+            }' > "$RUNNER_TEMP/updates.conf.json"
+            configs+=(--config "$(native "$RUNNER_TEMP/updates.conf.json")")
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          fi
+          pnpm --filter @register/desktop tauri build --ci --target "$TARGET" "${configs[@]}"
+
+      - name: Notarize the disk image
+        if: steps.signing.outputs.macos == 'true'
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/notarization.p8"' EXIT
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notarization.p8")
+          dmg=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/notarization.p8" \
+            --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+
+      - name: Collect the files
+        env:
+          TARGET: ${{ matrix.target }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "register-desktop") | .version')
+          bundle="target/$TARGET/release/bundle"
+          suffix=""
+          [ "$SIGNED" = true ] || suffix="_unsigned"
+          mkdir -p out
+          # copy <file> <name>: the file and, when the updater signed it, its signature.
+          copy() {
+            cp "$1" "out/$2"
+            if [ -f "$1.sig" ]; then cp "$1.sig" "out/$2.sig"; fi
+          }
+          if [ "$RUNNER_OS" = macOS ]; then
+            codesign --display --verbose=2 "$bundle/macos/Register.app" 2>&1 |
+              grep -E '^(Authority|Signature|TeamIdentifier)=' || true
+            copy "$(ls "$bundle"/dmg/*.dmg)" "Register_${version}_universal$suffix.dmg"
+            if [ -f "$bundle/macos/Register.app.tar.gz" ]; then
+              copy "$bundle/macos/Register.app.tar.gz" "Register_${version}_universal$suffix.app.tar.gz"
+            fi
+          else
+            setup=$(ls "$bundle"/nsis/*-setup.exe)
+            powershell -NoProfile -Command \
+              "Get-AuthenticodeSignature '$(cygpath -w "$setup")' | Format-List Status, SignerCertificate"
+            copy "$setup" "Register_${version}_x64-setup$suffix.exe"
+          fi
+          ls -l out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: register-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14

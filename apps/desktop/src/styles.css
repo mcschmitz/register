@@ -1340,6 +1340,44 @@ fieldset {
   text-overflow: ellipsis;
 }
 
+.shell.has-update {
+  --banner: 41px;
+}
+
+.shell.has-trial.has-update {
+  --banner: 74px;
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 41px;
+  padding: 0 16px;
+  overflow: hidden;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.update-banner > svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.update-banner span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-notes {
+  white-space: pre-line;
+}
+
 .connection-note {
   display: flex;
   align-items: center;

@@ -31,6 +31,7 @@ import {
   type StorageSetup,
   type StorageUsage,
   type TrashRetention,
+  type UpdateCheck,
   type VersionInfo,
 } from "./types";
 
@@ -254,6 +255,14 @@ export class TauriEngine implements Engine {
 
   erase(register: RegisterId, project: string) {
     return this.change<ErasePreview>(register, "erase", { register, project });
+  }
+
+  checkForUpdate() {
+    return call<UpdateCheck>("check_for_update");
+  }
+
+  installUpdate() {
+    return call<undefined>("install_update");
   }
 
   subscribe(listener: (event: EngineEvent) => void) {

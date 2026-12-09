@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main, claude/hopeful-mccarthy-7mfv3s]
   workflow_dispatch:
@@ -18,8 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS and Windows minutes are billed at a multiple on private repositories.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        # macOS and Windows minutes are billed at a multiple on private repositories, so pull
+        # requests run them only when labelled "all-platforms".
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'all-platforms') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6

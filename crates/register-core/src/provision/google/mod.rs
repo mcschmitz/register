@@ -1,7 +1,7 @@
 //! Google Cloud Storage. The setup script in `setup/google/`, run in the
-//! owner's Cloud Shell, makes a project that holds only the register's bucket and its service accounts. Each member
-//! is a service account named `m-<member id>` holding `objectViewer` and
-//! `objectCreator` on the bucket.
+//! owner's Cloud Shell, makes a project that holds only the register's bucket
+//! and its service accounts. Each member is a service account named
+//! `m-<member id>` holding `objectViewer` and `objectCreator` on the bucket.
 
 mod api;
 mod http;

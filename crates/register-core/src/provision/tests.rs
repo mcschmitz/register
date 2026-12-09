@@ -134,6 +134,7 @@ async fn create_register_writes_record_config_and_admin_credential() {
     assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
     assert_eq!(config.location, setup().location);
     assert_eq!(config.member.name, "Kim");
+    assert_eq!(config.role, Role::Owner);
     let saved = keychain.get(config.register).unwrap().unwrap();
     assert_eq!(
         admin_key(&saved.credential().unwrap()),

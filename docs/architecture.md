@@ -54,7 +54,7 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 ```
 <register root>/
   .register/
-    config.json             register id and name, remote location, member id and name — no secrets
+    config.json             register id and name, remote location, member id and name, owner or member — no secrets
     projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
   <project folder>/…

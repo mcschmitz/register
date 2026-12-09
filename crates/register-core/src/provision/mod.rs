@@ -13,7 +13,9 @@ use ulid::Ulid;
 
 pub use setup::{OwnerSetup, SetupCodeError};
 
-use crate::access::{AccessError, Invite, Keychain, KeychainEntry, RegisterConfig, is_valid_name};
+use crate::access::{
+    AccessError, Invite, Keychain, KeychainEntry, RegisterConfig, Role, is_valid_name,
+};
 use crate::model::{Author, FORMAT_VERSION, MemberId, RegisterId, RegisterRecord};
 use crate::store::{
     Bucket, CreateOutcome, Credential, RemoteLocation, RemoteStore, StoreError, keys,
@@ -154,6 +156,7 @@ pub async fn create_register(
             id: MemberId(Ulid::new()),
             name: owner_name.trim().to_owned(),
         },
+        role: Role::Owner,
     };
     keychain.set(record.id, &KeychainEntry::of(&setup.credential))?;
     let written = match config.save(root) {

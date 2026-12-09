@@ -288,6 +288,7 @@ async fn join_writes_config_and_stores_credential() {
     assert_eq!(config.register, invite.register);
     assert_eq!(config.member, invite.member);
     assert_eq!(config.location, invite.location);
+    assert_eq!(config.role, Role::Member);
     let written = std::fs::read_to_string(RegisterConfig::path(root.path())).unwrap();
     assert!(!written.contains("PRIVATE KEY"));
     let stored = keychain.get(invite.register).unwrap().unwrap();
@@ -337,4 +338,23 @@ async fn join_does_not_replace_a_saved_credential() {
 
     assert!(matches!(error, AccessError::AlreadyJoined), "{error:?}");
     assert_eq!(keychain.get(invite.register).unwrap(), Some(saved));
+}
+
+#[test]
+fn config_written_before_roles_loads_as_a_member() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(LOCAL_DIR)).unwrap();
+    let json = r#"{
+        "format": 1,
+        "register": "01JEMQ5Z1V8QK3D2W6X9Y4T7BN",
+        "name": "Band",
+        "location": {"provider": "gcs", "bucket": "band-register"},
+        "member": {"id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BP", "name": "Alex"}
+    }"#;
+    std::fs::write(RegisterConfig::path(root.path()), json).unwrap();
+
+    assert_eq!(
+        RegisterConfig::load(root.path()).unwrap().role,
+        Role::Member
+    );
 }

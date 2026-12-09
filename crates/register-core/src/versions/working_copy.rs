@@ -110,6 +110,13 @@ impl WorkingCopy {
         self.save().await
     }
 
+    /// Forgets the project on this computer, as once it was erased from the register. Its folder
+    /// and backups stay as they are, and the folder becomes one like any other.
+    pub async fn forget(&mut self) -> Result<()> {
+        self.state = None;
+        self.save().await
+    }
+
     /// Hashes from the last scan of the folder and of the files operations placed since.
     pub(crate) fn cache(&self) -> ScanCache {
         (self.state.as_ref())
@@ -228,7 +235,7 @@ impl WorkingCopy {
         version.restored_from = restored_from;
         let folder = self.folder().ok_or(VersionsError::NotDownloaded)?;
         self.register
-            .upload(&folder, &version.files, progress)
+            .upload(self.project, &folder, &version.files, progress)
             .await?;
         Ok(Some(version))
     }
@@ -268,7 +275,7 @@ impl WorkingCopy {
             .register
             .new_version(self.project, 1, name, message, scan.files);
         self.register
-            .upload(&path, &version.files, progress)
+            .upload(self.project, &path, &version.files, progress)
             .await?;
         self.state = Some(StateFile {
             folder: folder.to_owned(),

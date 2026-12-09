@@ -8,6 +8,8 @@ use ulid::Ulid;
 use super::*;
 use crate::model::{ContentHash, ProjectId};
 
+const SONG: ProjectId = ProjectId(Ulid::nil());
+
 fn no_progress(_: Transferred) {}
 
 fn write_file(dir: &FsPath, name: &str, content: &[u8]) -> (std::path::PathBuf, ContentHash) {
@@ -151,11 +153,17 @@ async fn multipart_blob_round_trips_through_local_backend() {
         moved.files += n.files;
     };
     assert_eq!(
-        store.upload_blob(&source, hash, &count).await.unwrap(),
+        store
+            .upload_blob(SONG, &source, hash, &count)
+            .await
+            .unwrap(),
         Uploaded::Stored
     );
     let dest = work.path().join("copy").join("take.wav");
-    store.download_blob(hash, &dest, &count).await.unwrap();
+    store
+        .download_blob(SONG, hash, &dest, &count)
+        .await
+        .unwrap();
 
     assert_eq!(std::fs::read(&dest).unwrap(), content);
     assert_eq!(
@@ -175,13 +183,13 @@ async fn existing_blob_is_not_uploaded_again() {
 
     assert_eq!(
         store
-            .upload_blob(&source, hash, &no_progress)
+            .upload_blob(SONG, &source, hash, &no_progress)
             .await
             .unwrap(),
         Uploaded::Stored
     );
     let uploaded = store
-        .upload_blobs([(source.clone(), hash)], 4, &|_| {
+        .upload_blobs(SONG, [(source.clone(), hash)], 4, &|_| {
             panic!("transferred again")
         })
         .await
@@ -197,11 +205,11 @@ async fn upload_refuses_a_file_that_no_longer_matches_its_hash() {
     let scanned = ContentHash::of(b"as scanned");
 
     let error = store
-        .upload_blob(&source, scanned, &no_progress)
+        .upload_blob(SONG, &source, scanned, &no_progress)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::FileChanged(_)), "{error:?}");
-    assert!(!store.exists(&keys::blob(&scanned)).await.unwrap());
+    assert!(!store.exists(&keys::blob(SONG, &scanned)).await.unwrap());
 }
 
 #[tokio::test]
@@ -210,14 +218,14 @@ async fn corrupted_blob_is_rejected_and_leaves_no_file() {
     let hash = ContentHash::of(b"original");
     store
         .inner
-        .put(&keys::blob(&hash), b"tampered".as_slice().into())
+        .put(&keys::blob(SONG, &hash), b"tampered".as_slice().into())
         .await
         .unwrap();
     let work = tempfile::tempdir().unwrap();
     let dest = work.path().join("a.als");
 
     let error = store
-        .download_blobs([(hash, dest.clone())], 2, &no_progress)
+        .download_blobs(SONG, [(hash, dest.clone())], 2, &no_progress)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::Integrity(_)), "{error:?}");
@@ -291,13 +299,13 @@ async fn downloaded_file_gets_the_permissions_of_a_newly_created_file() {
     let work = tempfile::tempdir().unwrap();
     let (source, hash) = write_file(work.path(), "kick.wav", b"sample");
     store
-        .upload_blob(&source, hash, &no_progress)
+        .upload_blob(SONG, &source, hash, &no_progress)
         .await
         .unwrap();
 
     let dest = work.path().join("downloaded.wav");
     store
-        .download_blob(hash, &dest, &no_progress)
+        .download_blob(SONG, hash, &dest, &no_progress)
         .await
         .unwrap();
 

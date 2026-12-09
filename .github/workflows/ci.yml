@@ -93,7 +93,7 @@ jobs:
             "Statement": [
               {"Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"],
                "Resource": ["arn:aws:s3:::register-test", "arn:aws:s3:::register-test/*"]},
-              {"Effect": "Allow", "Action": ["s3:PutObject"],
+              {"Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject"],
                "Resource": ["arn:aws:s3:::register-test/*"]}
             ]
           }
@@ -109,7 +109,7 @@ jobs:
           connection="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$REGISTER_TEST_AZURE_OWNER_KEY;BlobEndpoint=$REGISTER_TEST_AZURE_URL;"
           az storage container create --connection-string "$connection" --name register-test
           sas=$(az storage container generate-sas --connection-string "$connection" --name register-test \
-            --permissions rcl --expiry "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)" --output tsv)
+            --permissions rcld --expiry "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)" --output tsv)
           echo "::add-mask::$sas"
           echo "REGISTER_TEST_AZURE_MEMBER_SAS=$sas" >> "$GITHUB_ENV"
       - run: cargo test -p register-core --test emulators -- --ignored

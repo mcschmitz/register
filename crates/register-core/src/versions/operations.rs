@@ -259,7 +259,7 @@ impl WorkingCopy {
             .filter(|file| !present.contains(file))
             .map(|file| (file.hash, file.path.to_native(dest)));
         (self.register.store)
-            .download_blobs(missing, PARALLEL_TRANSFERS, progress)
+            .download_blobs(self.project, missing, PARALLEL_TRANSFERS, progress)
             .await?;
         Ok(version)
     }
@@ -307,7 +307,7 @@ impl WorkingCopy {
                 .map(|s| s.cache.clone())
                 .unwrap_or_default();
             let known = hashes(&base.files).collect();
-            kept = backup.settle(&self.register, &known, &cache).await?;
+            kept = (backup.settle(&self.register, self.project, &known, &cache)).await?;
         }
         remove_staging(&self.register.root, self.project).await?;
         self.state = None;
@@ -322,7 +322,11 @@ impl WorkingCopy {
         if source.deleted {
             return Err(VersionsError::InTrash);
         }
-        if !self.register.all_stored(&source.files).await? {
+        if !self
+            .register
+            .all_stored(self.project, &source.files)
+            .await?
+        {
             return Err(VersionsError::MissingContent);
         }
         let current = match self.register.read_version(self.project, latest).await {

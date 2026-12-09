@@ -6,7 +6,7 @@ use tempfile::TempDir;
 use ulid::Ulid;
 
 use super::*;
-use crate::model::{ContentHash, MemberId};
+use crate::model::{ContentHash, MemberId, TrashRetention};
 use crate::scan::{Scan, ScanCache};
 use crate::store::{Transferred, keys};
 
@@ -123,7 +123,7 @@ async fn publishing_from_an_older_version_uploads_nothing() {
         .unwrap();
 
     assert_eq!(outcome, PublishOutcome::SomeonePublishedFirst);
-    let bos_content = keys::blob(&ContentHash::of(b"set 2 by Bo"));
+    let bos_content = keys::blob(v1.project, &ContentHash::of(b"set 2 by Bo"));
     assert!(!store.exists(&bos_content).await.unwrap());
 }
 
@@ -397,7 +397,11 @@ async fn trashed_project_can_be_brought_back_by_any_member() {
     let v1 = add_song(&alex).await;
     let project = v1.project;
 
-    let PublishOutcome::Published(trashed) = alex.trash(project, "done").await.unwrap() else {
+    let PublishOutcome::Published(trashed) = alex
+        .trash(project, "done", TrashRetention::DEFAULT)
+        .await
+        .unwrap()
+    else {
         panic!("not trashed");
     };
     assert!(trashed.deleted && trashed.files.is_empty());
@@ -409,7 +413,7 @@ async fn trashed_project_can_be_brought_back_by_any_member() {
     };
     assert_eq!(bo.projects().await.unwrap().projects, [listed(2, true)]);
     assert!(matches!(
-        alex.trash(project, "").await,
+        alex.trash(project, "", TrashRetention::DEFAULT).await,
         Err(VersionsError::AlreadyInTrash)
     ));
 
@@ -431,8 +435,11 @@ async fn bringing_back_a_project_whose_files_were_erased_is_refused() {
     let store = RemoteStore::new(bucket.clone(), "").unwrap();
     let (_dir, alex) = member("Alex", &store);
     let v1 = add_song(&alex).await;
-    alex.trash(v1.project, "").await.unwrap();
-    bucket.delete(&keys::blob(&v1.files[0].hash)).await.unwrap();
+    alex.trash(v1.project, "", TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    let blob = keys::blob(v1.project, &v1.files[0].hash);
+    bucket.delete(&blob).await.unwrap();
 
     let error = alex.bring_back(v1.project, "").await.unwrap_err();
 

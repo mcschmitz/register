@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::PoisonError;
 
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
@@ -53,17 +54,25 @@ pub enum HistoryEntry {
 }
 
 impl Register {
+    /// Erased projects are left out.
     pub async fn projects(&self) -> Result<ProjectList> {
         let listing = self.store.list(&keys::projects()).await?;
-        let ids: Vec<_> = (listing.common_prefixes.iter())
-            .filter_map(keys::project_id)
-            .collect();
+        let ids: Vec<_> = {
+            let erased = self.erased.lock().unwrap_or_else(PoisonError::into_inner);
+            (listing.common_prefixes.iter())
+                .filter_map(keys::project_id)
+                .filter(|id| !erased.contains(id))
+                .collect()
+        };
         let found: Vec<_> = stream::iter(ids)
             .map(|id| async move {
                 let Some(latest) = self.latest(id).await? else {
                     return Ok(None);
                 };
-                let version = readable(self.read_version(id, latest).await)?;
+                let version = match self.read_version(id, latest).await {
+                    Err(VersionsError::ProjectNotFound) => return Ok(None),
+                    read => readable(read)?,
+                };
                 Ok::<_, VersionsError>(Some((id, latest, version)))
             })
             .buffer_unordered(PARALLEL_TRANSFERS)
@@ -127,8 +136,21 @@ impl Register {
         Ok(self.version_numbers(project).await?.last().copied())
     }
 
-    /// Reads a version record and checks it, since another member's app wrote it.
+    /// Reads a version record and checks it, since another member's app wrote it. Fails with
+    /// [`VersionsError::ProjectNotFound`] for a record that erased the project: nothing may
+    /// follow it, and the project no longer exists.
     pub async fn read_version(&self, project: ProjectId, number: u64) -> Result<Version> {
+        let version = self.read_record(project, number).await?;
+        if version.erased {
+            let mut erased = self.erased.lock().unwrap_or_else(PoisonError::into_inner);
+            erased.insert(project);
+            return Err(VersionsError::ProjectNotFound);
+        }
+        Ok(version)
+    }
+
+    /// [`read_version`](Self::read_version), also for a record that erased the project.
+    pub async fn read_record(&self, project: ProjectId, number: u64) -> Result<Version> {
         let damaged = |reason: String| VersionsError::DamagedVersion {
             project,
             number,
@@ -175,6 +197,7 @@ impl Register {
     /// still there.
     pub(super) async fn upload(
         &self,
+        project: ProjectId,
         folder: &Path,
         files: &[FileEntry],
         progress: Progress<'_>,
@@ -186,15 +209,15 @@ impl Register {
             .map(|file| (file.path.to_native(folder), file.hash))
             .collect();
         self.store
-            .upload_blobs(blobs, PARALLEL_TRANSFERS, progress)
+            .upload_blobs(project, blobs, PARALLEL_TRANSFERS, progress)
             .await?;
         Ok(())
     }
 
-    pub(super) async fn all_stored(&self, files: &[FileEntry]) -> Result<bool> {
+    pub(super) async fn all_stored(&self, project: ProjectId, files: &[FileEntry]) -> Result<bool> {
         let hashes: HashSet<_> = files.iter().map(|file| file.hash).collect();
         let stored: Vec<bool> = stream::iter(hashes)
-            .map(|hash| async move { self.store.exists(&keys::blob(&hash)).await })
+            .map(|hash| async move { self.store.exists(&keys::blob(project, &hash)).await })
             .buffer_unordered(PARALLEL_TRANSFERS)
             .try_collect()
             .await?;
@@ -257,6 +280,9 @@ fn check(version: &Version, project: ProjectId, number: u64) -> Result<(), &'sta
     }
     if version.deleted && !version.files.is_empty() {
         return Err("it is marked as deleted but lists files");
+    }
+    if version.erased && !version.deleted {
+        return Err("it is marked as erased but not as deleted");
     }
     Ok(())
 }

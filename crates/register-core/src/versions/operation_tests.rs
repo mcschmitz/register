@@ -10,7 +10,7 @@ use ulid::Ulid;
 use super::apply::CRASH_AFTER;
 use super::tests::{add_song, check_out_song, entry, member, no_progress, publish, rel, write};
 use super::*;
-use crate::model::ContentHash;
+use crate::model::{ContentHash, TrashRetention};
 use crate::scan::Diff;
 use crate::store::keys;
 
@@ -74,7 +74,7 @@ async fn publish_files(
         .iter()
         .map(|e| (dir.path().join(e.hash.to_string()), e.hash));
     (register.store)
-        .upload_blobs(blobs, 4, &no_progress)
+        .upload_blobs(project, blobs, 4, &no_progress)
         .await
         .unwrap();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -310,7 +310,7 @@ async fn content_after_update(
     let mut copy = check_out(&bo, &v1, local).await;
     let mut only_local = Vec::new();
     for (_, content) in local {
-        let blob = keys::blob(&ContentHash::of(content.as_bytes()));
+        let blob = keys::blob(project, &ContentHash::of(content.as_bytes()));
         if !store.exists(&blob).await.unwrap() {
             only_local.push((*content).to_owned());
         }
@@ -601,7 +601,9 @@ async fn update_to_a_trashed_version_leaves_the_folder_alone() {
     let mut copy = check_out_song(&bo, &v1).await;
     write(&bo, "Song/Song.als", "set 1 by Bo");
     let before = project_files(&bo);
-    alex.trash(v1.project, "").await.unwrap();
+    alex.trash(v1.project, "", TrashRetention::DEFAULT)
+        .await
+        .unwrap();
 
     let preview = copy
         .preview_update(&Choices::new(), &IgnoreRules::default())

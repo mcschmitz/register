@@ -29,7 +29,7 @@ fn key_email(credential: &Credential) -> String {
 }
 
 #[tokio::test]
-async fn new_member_gets_read_and_create_on_the_bucket_and_is_listed() {
+async fn new_member_gets_the_member_role_on_the_bucket_and_is_listed() {
     let provisioner = provisioner(FakeGoogle::default());
     let alex = member(&"ü".repeat(60));
 
@@ -44,12 +44,12 @@ async fn new_member_gets_read_and_create_on_the_bucket_and_is_listed() {
         )
     );
     let principal = format!("serviceAccount:{email}");
-    for role in MEMBER_ROLES {
-        assert_eq!(
-            provisioner.api.members_of(role),
-            std::slice::from_ref(&principal)
-        );
-    }
+    assert_eq!(
+        provisioner
+            .api
+            .members_of(&format!("projects/{PROJECT}/roles/registerMemberFiles")),
+        [principal]
+    );
     assert_eq!(
         provisioner.members().await.unwrap(),
         [MemberAccess {
@@ -71,7 +71,10 @@ async fn policy_writes_wait_for_a_new_account_and_for_concurrent_changes() {
 
     provisioner.add_member(&member("Alex")).await.unwrap();
 
-    assert_eq!(provisioner.api.members_of(MEMBER_ROLES[1]).len(), 1);
+    assert_eq!(
+        provisioner.api.members_of(&provisioner.member_role()).len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -100,12 +103,10 @@ async fn revoke_removes_only_that_member_and_can_be_repeated() {
     provisioner.revoke(alex.id).await.unwrap();
 
     let principal = format!("serviceAccount:{}", key_email(&kept));
-    for role in MEMBER_ROLES {
-        assert_eq!(
-            provisioner.api.members_of(role),
-            std::slice::from_ref(&principal)
-        );
-    }
+    assert_eq!(
+        provisioner.api.members_of(&provisioner.member_role()),
+        [principal]
+    );
     assert_eq!(
         provisioner
             .api

@@ -152,6 +152,7 @@ impl BackupDir {
     pub async fn settle(
         self,
         register: &Register,
+        project: ProjectId,
         known: &HashSet<ContentHash>,
         cache: &ScanCache,
     ) -> Result<Option<Backup>> {
@@ -179,7 +180,7 @@ impl BackupDir {
         let hashes: HashSet<ContentHash> = candidates.iter().map(|file| file.hash).collect();
         let stored: HashSet<ContentHash> = stream::iter(hashes)
             .map(|hash| async move {
-                let exists = register.store.exists(&keys::blob(&hash)).await;
+                let exists = register.store.exists(&keys::blob(project, &hash)).await;
                 exists.unwrap_or(false).then_some(hash)
             })
             .buffer_unordered(PARALLEL_TRANSFERS)

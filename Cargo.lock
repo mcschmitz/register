@@ -4438,6 +4438,8 @@ dependencies = [
  "quick-xml 0.42.0",
  "rayon",
  "reqwest",
+ "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "tempfile",

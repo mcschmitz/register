@@ -15,6 +15,20 @@ const HFS_IGNORED: [char; 16] = [
     '\u{202e}', '\u{206a}', '\u{206b}', '\u{206c}', '\u{206d}', '\u{206e}', '\u{206f}', '\u{feff}',
 ];
 
+/// Whether `path` is the register's own folder in `root`, or lies inside it, as the file system
+/// resolves both: the net for names [`names_local_dir`] does not know. False when either is
+/// missing.
+pub(crate) fn resolves_into_local_dir(root: &Path, path: &Path) -> bool {
+    let local = root.join(LOCAL_DIR);
+    if same_file::is_same_file(&local, path).unwrap_or(false) {
+        return true;
+    }
+    match (std::fs::canonicalize(&local), std::fs::canonicalize(path)) {
+        (Ok(local), Ok(path)) => path.starts_with(local),
+        _ => false,
+    }
+}
+
 /// Whether a file system may take `name` for [`LOCAL_DIR`]: in any letter case, with code
 /// points HFS+ ignores, or as the short name Windows gives it (its first six letters, or its
 /// first two and a hash once those are taken, then `~` and a number).

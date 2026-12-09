@@ -15,7 +15,7 @@ use super::view::{
     SharePreview, StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
 };
 use super::{Error, Register, Result};
-use crate::access::{LOCAL_DIR, names_local_dir};
+use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile;
@@ -513,6 +513,9 @@ impl Register {
             return Err(invalid("Register uses this name itself"));
         }
         let native = self.root().join(folder);
+        if resolves_into_local_dir(self.root(), &native) {
+            return Err(invalid("Register uses this name itself"));
+        }
         if !fs::symlink_metadata(&native).is_ok_and(|metadata| metadata.is_dir()) {
             return Err(Error::FolderNotFound(folder.to_owned()));
         }

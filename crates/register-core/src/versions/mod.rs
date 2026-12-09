@@ -24,7 +24,7 @@ use chrono::Utc;
 use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::access::names_local_dir;
+use crate::access::{names_local_dir, resolves_into_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
@@ -155,9 +155,11 @@ impl Register {
         progress: Progress<'_>,
     ) -> Result<Version> {
         let name = project_name(folder)?;
-        let is_folder = tokio::fs::symlink_metadata(self.root.join(folder))
-            .await
-            .is_ok_and(|metadata| metadata.is_dir());
+        let path = self.root.join(folder);
+        if resolves_into_local_dir(&self.root, &path) {
+            return Err(local_dir_name(folder));
+        }
+        let is_folder = (tokio::fs::symlink_metadata(&path).await).is_ok_and(|m| m.is_dir());
         if !is_folder {
             return Err(VersionsError::FolderNotFound(folder.to_owned()));
         }
@@ -278,9 +280,16 @@ fn project_name(folder: &str) -> Result<String> {
         return Err(invalid("it is not directly inside the register".into()));
     }
     if names_local_dir(path.as_str()) {
-        return Err(invalid("Register uses this name itself".into()));
+        return Err(local_dir_name(folder));
     }
     Ok(path.into())
+}
+
+fn local_dir_name(folder: &str) -> VersionsError {
+    VersionsError::InvalidFolderName {
+        name: folder.to_owned(),
+        reason: "Register uses this name itself".into(),
+    }
 }
 
 /// Whether two folder names would be the same folder on macOS or Windows.

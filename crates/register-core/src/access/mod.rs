@@ -10,8 +10,8 @@ mod wire;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(crate) use config::names_local_dir;
 pub use config::{LOCAL_DIR, RegisterConfig, Role};
+pub(crate) use config::{names_local_dir, resolves_into_local_dir};
 pub use invite::{Invite, InviteCode, InviteError};
 pub(crate) use invite::{is_google_issued_key, is_valid_name};
 pub use keychain::{Keychain, KeychainEntry, MemoryKeychain, OsKeychain};

@@ -11,6 +11,7 @@ use super::working_copy::{scan_folder, unpublished_changes};
 use super::{
     PARALLEL_TRANSFERS, PublishOutcome, Result, VersionsError, WorkingCopy, same_name, state,
 };
+use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, RelPath, Version};
 use crate::scan::{Diff, IgnoreRules, Problem, ScanCache};
 use crate::store::Progress;
@@ -476,6 +477,9 @@ impl WorkingCopy {
             return Err(VersionsError::AlreadyAProject(name.clone()));
         }
         let path = self.register.root.join(name);
+        if resolves_into_local_dir(&self.register.root, &path) {
+            return Err(super::local_dir_name(name));
+        }
         match tokio::fs::symlink_metadata(&path).await {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => return Err(VersionsError::FolderInUse(name.clone())),

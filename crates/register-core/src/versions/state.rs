@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use ulid::Ulid;
 
 use super::{Result, VersionsError, project_name};
-use crate::access::LOCAL_DIR;
+use crate::access::{LOCAL_DIR, resolves_into_local_dir};
 use crate::model::{ProjectId, Version};
 use crate::scan::ScanCache;
 
@@ -56,9 +56,12 @@ pub(super) async fn load(root: &Path, project: ProjectId) -> Result<Option<State
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(VersionsError::DamagedState)
+    let state: StateFile = serde_json::from_slice(&bytes).map_err(VersionsError::DamagedState)?;
+    if resolves_into_local_dir(root, &root.join(&state.folder)) {
+        let error = serde_json::Error::custom("the project folder is Register's own folder");
+        return Err(VersionsError::DamagedState(error));
+    }
+    Ok(Some(state))
 }
 
 /// Replaces the file atomically, or removes it for `None`.

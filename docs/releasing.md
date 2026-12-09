@@ -1,5 +1,21 @@
 # Releasing
 
+## Is signing needed?
+
+No. Signing is optional, and everything below works without it.
+
+- A copy built on the computer that runs it (`pnpm --filter @register/desktop tauri build`)
+  opens without any warning: macOS and Windows only warn about apps downloaded from the
+  internet.
+- An unsigned `.dmg` attached to a GitHub release works. The first time it is opened, the person
+  confirms it once with *Open Anyway* (see "What people see without signing"); on Windows it is
+  *More info → Run anyway*.
+- The releases of a private repository can only be downloaded by people who have access to that
+  repository, signed in to GitHub. Members of a register who are not collaborators need the
+  files from somewhere else, for example one of the public places under "Where to publish them".
+
+Signing only takes those one-time warnings away for people who download the app.
+
 ## Version
 
 The app has one version number: `version` under `[workspace.package]` in the root `Cargo.toml`.

@@ -142,6 +142,8 @@ apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
+The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite;
+CI starts them, a plain `cargo test` skips it.
 
 ## Not in the first release
 

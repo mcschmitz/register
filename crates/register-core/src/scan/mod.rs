@@ -326,6 +326,7 @@ mod tests {
             "~$notes.docx",
             "render.tmp",
             ".register/projects/x.json",
+            "Samples/.register-download-01JEMQ5Z1V8Q",
             "Backup/Song [2026-12-01].als",
         ] {
             write(dir.path(), junk, "junk");

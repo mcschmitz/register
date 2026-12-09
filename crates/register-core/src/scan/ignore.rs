@@ -4,6 +4,8 @@ use unicode_normalization::UnicodeNormalization;
 /// Files the operating system or other apps leave behind, plus Register's own folder.
 const BUILT_IN: &[&str] = &[
     ".register",
+    // Partial downloads; to be replaced by `store::DOWNLOAD_TEMP_PREFIX` once both modules merge.
+    ".register-download-*",
     // macOS
     ".DS_Store",
     "._*",

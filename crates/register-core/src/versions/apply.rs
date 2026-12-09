@@ -221,15 +221,39 @@ async fn move_new(from: &Path, to: &Path) -> io::Result<bool> {
     if let Some(dir) = to.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    if !is_missing(to).await {
-        return Err(io::Error::new(
+    let (source, dest) = (from.to_path_buf(), to.to_path_buf());
+    let renamed = tokio::task::spawn_blocking(move || rename_new(&source, &dest))
+        .await
+        .map_err(io::Error::other)?;
+    match renamed {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if is_missing(from).await => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Renames `from` to `to` unless something is at `to`. On Linux and macOS the system refuses
+/// in the same step. On Windows, and on file systems that cannot refuse, `to` is checked first,
+/// so a file another program saves there in the moment before the rename is replaced.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!("{} already exists", to.display()),
-        ));
-    }
-    match tokio::fs::rename(from, to).await {
-        Ok(()) => Ok(true),
-        Err(_) if is_missing(from).await => Ok(false),
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
         Err(e) => Err(e),
     }
 }
@@ -337,4 +361,23 @@ pub(super) fn step() {
         Some(n) => left.set(Some(n - 1)),
         None => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renaming_never_replaces_what_is_at_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("placed"), dir.path().join("saved"));
+        fs::write(&from, "from the version").unwrap();
+        fs::write(&to, "saved meanwhile").unwrap();
+
+        let error = rename_new(&from, &to).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "saved meanwhile");
+        assert_eq!(fs::read_to_string(&from).unwrap(), "from the version");
+    }
 }

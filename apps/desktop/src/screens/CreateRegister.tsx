@@ -74,7 +74,7 @@ export function CreateRegister() {
                 <input
                   id={ids.name}
                   value={name}
-                  placeholder="For example: The Night Owls"
+                  placeholder="For example: Harbour Lane Studio"
                   onChange={(event) => {
                     setName(event.target.value);
                   }}

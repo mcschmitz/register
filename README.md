@@ -1,8 +1,9 @@
 # Register
 
-Version and share folders of files that belong together — an Ableton project, a video edit —
-without zipping them into a shared drive. The owner connects a cloud bucket (Google Cloud, AWS or
-Azure); everyone else joins with an invite code and needs no account anywhere.
+Version and share folders of files that belong together — an Ableton project, a video edit, a
+brand design package — without zipping them into a shared drive. The owner connects a cloud
+bucket (Google Cloud, AWS or Azure); everyone else joins with an invite code and needs no account
+anywhere.
 
 Status: early development. See [docs/architecture.md](docs/architecture.md).
 

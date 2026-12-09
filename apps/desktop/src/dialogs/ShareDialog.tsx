@@ -119,7 +119,7 @@ export function ShareDialog({
               required
               value={message}
               disabled={Boolean(operation.running)}
-              placeholder="For example: new bass line in the second chorus"
+              placeholder="For example: shorter intro, new photo on the cover"
               onChange={(event) => {
                 setMessage(event.target.value);
               }}

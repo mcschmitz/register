@@ -254,6 +254,27 @@ pub struct Version {
     pub files: Vec<FileEntry>,
 }
 
+/// A member's app announcing that the member has, or no longer has, unpublished changes in a
+/// project. Stored at `activity/<ulid>.json`. It says nothing about which files changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEvent {
+    pub format: u32,
+    pub project: ProjectId,
+    pub member: Author,
+    #[serde(flatten)]
+    pub state: ActivityState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ActivityState {
+    /// The member has had unpublished changes for `for_seconds` when the event was written.
+    /// A duration rather than a time, so the member's clock does not have to be set right.
+    Working { for_seconds: u64 },
+    /// The member published or reverted their changes.
+    Idle,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +335,30 @@ mod tests {
         let reparsed: Version =
             serde_json::from_str(&serde_json::to_string(&version).unwrap()).unwrap();
         assert_eq!(reparsed, version);
+    }
+
+    #[test]
+    fn activity_event_wire_format_is_stable() {
+        let json = r#"{
+            "format": 1,
+            "project": "01JEMQ5Z1V8QK3D2W6X9Y4T7BN",
+            "member": {"id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BP", "name": "Alex"},
+            "state": "working",
+            "for_seconds": 90
+        }"#;
+        let event: ActivityEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(event.state, ActivityState::Working { for_seconds: 90 });
+
+        let idle = ActivityEvent {
+            state: ActivityState::Idle,
+            ..event
+        };
+        let written = serde_json::to_value(&idle).unwrap();
+        assert_eq!(written["state"], "idle");
+        assert_eq!(
+            serde_json::from_value::<ActivityEvent>(written).unwrap(),
+            idle
+        );
     }
 
     #[test]

@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 register-core = { path = "crates/register-core" }
 age = { version = "0.13", default-features = false }
+async-trait = "0.1"
 blake3 = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive"] }
@@ -20,6 +21,7 @@ futures = "0.3"
 globset = "0.4"
 keyring = "4"
 miniz_oxide = "0.9"
+notify = "9"
 object_store = { version = "0.14", features = ["aws", "azure", "gcp"] }
 quick-xml = "0.42"
 rayon = "1"

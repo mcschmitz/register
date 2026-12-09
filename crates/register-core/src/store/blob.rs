@@ -118,9 +118,13 @@ impl RemoteStore {
             .await
             .map_err(remote(&key))?
             .into_stream();
-        let temp = tempfile::Builder::new()
-            .prefix(DOWNLOAD_TEMP_PREFIX)
-            .tempfile_in(dir)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(DOWNLOAD_TEMP_PREFIX);
+        // The default 0600 would make downloaded files owner-only; this lets
+        // the umask decide, as for any newly created file.
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+        let temp = builder.tempfile_in(dir)?;
         let mut writer = tokio::fs::File::from_std(temp.as_file().try_clone()?);
         let mut hasher = blake3::Hasher::new();
         while let Some(chunk) = body.try_next().await.map_err(remote(&key))? {

@@ -161,3 +161,58 @@ fn credentials_do_not_show_secrets_in_debug_output() {
 
     assert!(!format!("{credential:?}").contains("very-secret-key"));
 }
+
+#[tokio::test]
+async fn oversized_record_is_refused_before_reading_it() {
+    let store = RemoteStore::in_memory();
+    let key = keys::register();
+    let oversized = vec![b' '; MAX_JSON_SIZE as usize + 1];
+    store.inner.put(&key, oversized.into()).await.unwrap();
+
+    let error = store.read_json::<String>(&key).await.unwrap_err();
+    assert!(matches!(error, StoreError::TooLarge(_)), "{error:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn downloaded_file_gets_the_permissions_of_a_newly_created_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let store = RemoteStore::in_memory();
+    let work = tempfile::tempdir().unwrap();
+    let (source, hash) = write_file(work.path(), "kick.wav", b"sample");
+    store
+        .upload_blob(&source, hash, &no_progress)
+        .await
+        .unwrap();
+
+    let dest = work.path().join("downloaded.wav");
+    store
+        .download_blob(hash, &dest, &no_progress)
+        .await
+        .unwrap();
+
+    let mode = |path: &FsPath| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&dest), mode(&source));
+}
+
+#[test]
+fn only_connection_failures_are_reported_as_unreachable() {
+    let failure = |kind| object_store::Error::Generic {
+        store: "S3",
+        source: Box::new(object_store::client::HttpError::new(
+            kind,
+            std::io::Error::other("failed"),
+        )),
+    };
+    let key = keys::register();
+
+    assert!(matches!(
+        remote(&key)(failure(object_store::client::HttpErrorKind::Connect)),
+        StoreError::Unreachable(_)
+    ));
+    assert!(matches!(
+        remote(&key)(failure(object_store::client::HttpErrorKind::Decode)),
+        StoreError::Storage(_)
+    ));
+}

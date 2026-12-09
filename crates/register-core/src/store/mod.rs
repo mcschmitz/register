@@ -8,6 +8,8 @@ mod location;
 use std::sync::Arc;
 use std::{fmt, io};
 
+use futures::TryStreamExt;
+use object_store::client::{HttpError, HttpErrorKind};
 use object_store::local::LocalFileSystem;
 use object_store::memory::InMemory;
 use object_store::path::Path;
@@ -40,11 +42,15 @@ pub enum StoreError {
     #[error("access to {0} was refused")]
     PermissionDenied(Path),
     #[error("the storage could not be reached")]
-    Network(#[source] object_store::Error),
+    Unreachable(#[source] object_store::Error),
+    #[error("the storage request failed")]
+    Storage(#[source] object_store::Error),
     #[error("the downloaded content of {0} is damaged")]
     Integrity(Path),
     #[error("{} changed while it was being uploaded", .0.display())]
     FileChanged(std::path::PathBuf),
+    #[error("{0} is too large to be a register record")]
+    TooLarge(Path),
     #[error("{key} could not be read")]
     InvalidJson {
         key: Path,
@@ -56,6 +62,9 @@ pub enum StoreError {
     #[error(transparent)]
     Io(#[from] io::Error),
 }
+
+/// Records are written by other members, so their size is not trusted.
+const MAX_JSON_SIZE: u64 = 32 * 1024 * 1024;
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 
@@ -105,14 +114,18 @@ impl RemoteStore {
     }
 
     pub async fn read_json<T: DeserializeOwned>(&self, key: &Path) -> Result<T> {
-        let bytes = self
-            .inner
-            .get(key)
-            .await
-            .map_err(remote(key))?
-            .bytes()
-            .await
-            .map_err(remote(key))?;
+        let object = self.inner.get(key).await.map_err(remote(key))?;
+        if object.meta.size > MAX_JSON_SIZE {
+            return Err(StoreError::TooLarge(key.clone()));
+        }
+        let mut body = object.into_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = body.try_next().await.map_err(remote(key))? {
+            if (bytes.len() + chunk.len()) as u64 > MAX_JSON_SIZE {
+                return Err(StoreError::TooLarge(key.clone()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         serde_json::from_slice(&bytes).map_err(|source| StoreError::InvalidJson {
             key: key.clone(),
             source,
@@ -159,8 +172,23 @@ fn remote(key: &Path) -> impl FnOnce(object_store::Error) -> StoreError + '_ {
         }
         object_store::Error::PermissionDenied { .. }
         | object_store::Error::Unauthenticated { .. } => StoreError::PermissionDenied(key.clone()),
-        other => StoreError::Network(other),
+        other if is_connectivity(&other) => StoreError::Unreachable(other),
+        other => StoreError::Storage(other),
     }
+}
+
+fn is_connectivity(error: &object_store::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = source {
+        if let Some(http) = current.downcast_ref::<HttpError>() {
+            return matches!(
+                http.kind(),
+                HttpErrorKind::Connect | HttpErrorKind::Timeout | HttpErrorKind::Interrupted
+            );
+        }
+        source = current.source();
+    }
+    false
 }
 
 #[cfg(test)]

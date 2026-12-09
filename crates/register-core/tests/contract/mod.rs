@@ -10,6 +10,7 @@ use register_core::store::{CreateOutcome, RemoteStore, StoreError, Transferred, 
 use ulid::Ulid;
 
 const ABOVE_MULTIPART_THRESHOLD: usize = 40 * 1024 * 1024;
+pub const SONG: ProjectId = ProjectId(Ulid::nil());
 
 pub fn fresh_register(bucket: &Arc<dyn ObjectStore>) -> (RemoteStore, Path) {
     let prefix = Ulid::new().to_string();
@@ -92,15 +93,24 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
         moved.fetch_add(n.bytes, Ordering::Relaxed);
     };
     assert_eq!(
-        store.upload_blob(&source, hash, &count).await.unwrap(),
+        store
+            .upload_blob(SONG, &source, hash, &count)
+            .await
+            .unwrap(),
         Uploaded::Stored
     );
     assert_eq!(
-        store.upload_blob(&source, hash, &count).await.unwrap(),
+        store
+            .upload_blob(SONG, &source, hash, &count)
+            .await
+            .unwrap(),
         Uploaded::AlreadyPresent
     );
     let dest = work.path().join("copy").join("take.wav");
-    store.download_blob(hash, &dest, &count).await.unwrap();
+    store
+        .download_blob(SONG, hash, &dest, &count)
+        .await
+        .unwrap();
 
     assert_eq!(std::fs::read(&dest).unwrap(), content);
     assert_eq!(moved.into_inner(), 2 * content.len() as u64);
@@ -135,26 +145,4 @@ pub async fn member_can_delete(owner: Arc<dyn ObjectStore>, member: Arc<dyn Obje
     member_store.delete(&keys::register()).await.unwrap();
     member_store.delete(&keys::register()).await.unwrap();
     assert!(!owner_store.exists(&keys::register()).await.unwrap());
-}
-
-pub async fn copy_if_absent_keeps_the_first(bucket: Arc<dyn ObjectStore>) {
-    let (store, _) = fresh_register(&bucket);
-    let project = ProjectId(Ulid::new());
-    let key = |number| keys::version(project, number);
-    store.create_json(&key(1), &1).await.unwrap();
-    store.create_json(&key(2), &2).await.unwrap();
-
-    assert_eq!(
-        store.copy_new(&key(1), &key(3)).await.unwrap(),
-        CreateOutcome::Created
-    );
-    assert_eq!(
-        store.copy_new(&key(2), &key(3)).await.unwrap(),
-        CreateOutcome::AlreadyExists
-    );
-    assert_eq!(store.read_json::<u32>(&key(3)).await.unwrap(), 1);
-    assert!(matches!(
-        store.copy_new(&key(4), &key(5)).await,
-        Err(StoreError::NotFound(_))
-    ));
 }

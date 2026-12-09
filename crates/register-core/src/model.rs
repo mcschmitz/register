@@ -214,18 +214,6 @@ pub struct RegisterRecord {
     pub format: u32,
     pub id: RegisterId,
     pub name: String,
-    /// How long a project stays in the trash before every member's app erases it. Registers
-    /// made before this existed have none, and get the default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trash_days: Option<u32>,
-}
-
-impl RegisterRecord {
-    pub const DEFAULT_TRASH_DAYS: u32 = 30;
-
-    pub fn trash_days(&self) -> u32 {
-        self.trash_days.unwrap_or(Self::DEFAULT_TRASH_DAYS)
-    }
 }
 
 /// Self-declared by each member's app; not proof of identity.
@@ -262,8 +250,55 @@ pub struct Version {
     /// version without the flag brings the project back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// On a version that moves the project to the trash: how long it stays there, as the
+    /// register's setting was when it was moved. Absent means the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash_retention: Option<TrashRetention>,
+    /// The project is erased for good: no version may follow, and every app treats the project
+    /// as not existing. Also `deleted`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erased: bool,
     /// Sorted by path, no duplicates.
     pub files: Vec<FileEntry>,
+}
+
+/// How long a project stays in the trash before every member's app erases it for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrashRetention {
+    Days(u32),
+    /// Only the owner erases it, by hand.
+    Never,
+}
+
+impl TrashRetention {
+    pub const DEFAULT: Self = Self::Days(30);
+    pub const MIN_DAYS: u32 = 1;
+    pub const MAX_DAYS: u32 = 365;
+
+    /// Other members' apps write the records this is read from, so what is read is brought
+    /// into range rather than trusted.
+    pub fn clamped(self) -> Self {
+        match self {
+            Self::Days(days) => Self::Days(days.clamp(Self::MIN_DAYS, Self::MAX_DAYS)),
+            Self::Never => Self::Never,
+        }
+    }
+}
+
+impl Default for TrashRetention {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// `settings/<number>.json`, a numbered sequence the owner's app adds to; the latest readable
+/// one is in effect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingsRecord {
+    pub format: u32,
+    /// For projects moved to the trash from now on.
+    pub trash_retention: TrashRetention,
 }
 
 /// A member's app announcing that the member has, or no longer has, unpublished changes in a
@@ -342,11 +377,27 @@ mod tests {
         let version: Version = serde_json::from_str(json).unwrap();
         assert_eq!(version.files[0].hash, ContentHash::of(b"abc"));
         assert_eq!(version.restored_from, None);
-        assert!(!version.deleted);
+        assert!(!version.deleted && !version.erased);
+        assert_eq!(version.trash_retention, None);
 
         let reparsed: Version =
             serde_json::from_str(&serde_json::to_string(&version).unwrap()).unwrap();
         assert_eq!(reparsed, version);
+    }
+
+    #[test]
+    fn trash_retention_wire_format_is_stable() {
+        let days: TrashRetention = serde_json::from_str(r#"{"days": 400}"#).unwrap();
+        assert_eq!(
+            days.clamped(),
+            TrashRetention::Days(TrashRetention::MAX_DAYS)
+        );
+        let never: TrashRetention = serde_json::from_str(r#""never""#).unwrap();
+        assert_eq!(never, TrashRetention::Never);
+        assert_eq!(
+            serde_json::to_string(&TrashRetention::DEFAULT).unwrap(),
+            r#"{"days":30}"#
+        );
     }
 
     #[test]

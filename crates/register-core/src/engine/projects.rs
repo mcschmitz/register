@@ -16,10 +16,11 @@ use super::view::{
 };
 use super::{Error, Register, Result};
 use crate::access::LOCAL_DIR;
+use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile;
 use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
-use crate::store::StoreError;
+use crate::store::keys;
 use crate::versions::{
     Choices, HistoryEntry, ProjectState, PublishOutcome, RestoreOutcome, Status, UpdatePlan,
     VersionsError, WorkingCopy,
@@ -379,10 +380,11 @@ impl Register {
         Ok(backup.map(Into::into))
     }
 
-    /// Moves the project to the trash for every member. Local copies stay until each member
-    /// frees up the space.
+    /// Moves the project to the trash for every member, for as long as the register's setting
+    /// says now. Local copies stay until each member frees up the space.
     pub async fn trash(&self, project: ProjectId, message: &str) -> Result<VersionInfo> {
-        let outcome = self.versions.trash(project, message).await?;
+        let retention = self.maintenance.trash_retention().await?;
+        let outcome = self.versions.trash(project, message, retention).await?;
         self.published(outcome).await
     }
 
@@ -445,14 +447,24 @@ impl Register {
             local_version: status.checked_out,
             local_changes: has_local.then(|| (&status.changes).into()),
             trashed_at: latest.deleted.then_some(latest.created_at),
+            erased_on: self.erased_on(&latest).await?,
             folder,
             activity: Vec::new(),
         };
         Ok((summary, status))
     }
 
-    /// Compared with the version before it, or with nothing when that one cannot be read or
-    /// was erased.
+    /// From the storage's timestamp of the version that moved the project to the trash.
+    async fn erased_on(&self, latest: &Version) -> Result<Option<DateTime<Utc>>> {
+        if !latest.deleted {
+            return Ok(None);
+        }
+        let key = keys::version(latest.project, latest.number);
+        let stored = self.versions.store().head(&key).await?;
+        Ok(stored.and_then(|stored| maintenance::erased_on(latest, stored.last_modified)))
+    }
+
+    /// Compared with the version before it, or with nothing when that one cannot be read.
     async fn version_info(&self, version: &Version) -> Result<VersionInfo> {
         let previous = match version.number {
             0 | 1 => Vec::new(),
@@ -463,9 +475,7 @@ impl Register {
             {
                 Ok(previous) => previous.files,
                 Err(
-                    VersionsError::DamagedVersion { .. }
-                    | VersionsError::UnsupportedFormat { .. }
-                    | VersionsError::Store(StoreError::NotFound(_)),
+                    VersionsError::DamagedVersion { .. } | VersionsError::UnsupportedFormat { .. },
                 ) => Vec::new(),
                 Err(e) => return Err(e.into()),
             },

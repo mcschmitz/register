@@ -129,7 +129,6 @@ async fn create_register_writes_record_config_and_admin_credential() {
             format: FORMAT_VERSION,
             id: config.register,
             name: "Band".into(),
-            trash_days: None,
         }
     );
     assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);

@@ -220,32 +220,35 @@ async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
     assert!(!kims.join("Song/Samples/snare.wav").exists());
     assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
 
+    let kept = alex.set_trash_retention(TrashRetention::Never).await;
+    assert!(matches!(kept, Err(Error::NotOwner)));
+    kim.set_trash_retention(TrashRetention::Days(3))
+        .await
+        .unwrap();
     kim.trash(song, "").await.unwrap();
+    let erased_on = alex.project(song).await.unwrap().summary.erased_on.unwrap();
+    let in_three_days = chrono::Utc::now() + chrono::TimeDelta::days(3);
+    assert!((erased_on - in_three_days).abs() < chrono::TimeDelta::minutes(1));
     let preview = kim.preview_erase(song).await.unwrap();
-    assert!(preview.projects[0].whole_project && preview.frees_bytes > 0);
+    assert!(preview.versions == 7 && preview.frees_bytes > 0);
     assert!(matches!(alex.erase(song).await, Err(Error::NotOwner)));
-    // As if the owner had made the register keep nothing in the trash.
-    let register_json = bucket.path().join("register.json");
-    let mut record: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&register_json).unwrap()).unwrap();
-    record["trash_days"] = 0.into();
-    std::fs::write(&register_json, record.to_string()).unwrap();
+    kim.erase(song).await.unwrap();
+    assert!(kim.projects().await.unwrap().projects.is_empty());
+
+    // Alex's app forgets the project; the folder stays and can be shared as a new project.
     let (monitor, control) = alex.monitor(quick());
     let monitoring = tokio::spawn(monitor.run(|_| {}));
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while !kim
-        .projects()
-        .await
-        .is_ok_and(|list| list.projects.is_empty())
-    {
+    while alex.add("Song", "again", &no_progress).await.is_err() {
         assert!(
             std::time::Instant::now() < deadline,
-            "the trash was not erased"
+            "the project was not forgotten"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     drop(control);
     monitoring.await.unwrap();
+    assert_eq!(read(alexs, "Song/Song.als"), "kim 1");
     let usage = kim.storage_usage().await.unwrap();
-    assert!(usage.projects.is_empty() && usage.erasing_bytes > 0);
+    assert_eq!(usage.projects.len(), 1);
 }

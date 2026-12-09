@@ -30,13 +30,13 @@ All keys live under the register's prefix. **Apps only ever create objects and n
 one; they delete only when erasing.**
 
 ```
-register.json                         written once by the owner: {format, id, name, trash_days?}
-blobs/<first 2 hex>/<hash>            file content, named by its BLAKE3 hash
+register.json                         written once by the owner: {format, id, name}
+blobs/<project id>/<first 2 hex>/<hash>
+                                      a project's file content, named by its BLAKE3 hash
 projects/<project id>/v/<number>.json one Version record; number is zero-padded to 8 digits
 activity/<ulid>.json                  "member has (no longer) unpublished changes" events
-erasing/blobs/<hash>/<copy id>        erased content, kept until no app can still need it
-erasing/blobs/<hash>/<copy id>.gone   created once the copy's original is seen to be gone
-erasing/clock/<ulid>.json             written and deleted again to read the storage's time
+settings/<number>.json                the register's settings; the latest readable one applies
+clock/<ulid>.json                     written and deleted again to read the storage's time
 ```
 
 - A project's history is the listing of `projects/<id>/v/`; the highest number is the latest.
@@ -45,11 +45,14 @@ erasing/clock/<ulid>.json             written and deleted again to read the stor
   reported as existing still succeeded when the stored record is identical to the one sent (a
   retried request whose first attempt went through).
 - Apps check every version record they read, since another member wrote it: it must match its
-  key, use a supported `format`, name a single valid folder, list sorted unique paths, and list
-  no files when `deleted`. A record that fails is shown as unreadable in the history and the
-  project list; it does not hide the other versions or projects.
-- Identical files are stored once across all versions and projects. A new version uploads only
-  files whose hash is not in `blobs/` yet.
+  key, use a supported `format`, name a single valid folder, list sorted unique paths, list
+  no files when `deleted`, and be `deleted` when `erased`. A record that fails is shown as
+  unreadable in the history and the project list; it does not hide the other versions or
+  projects.
+- Identical files are stored once across the versions of a project; projects share nothing, so
+  erasing one cannot affect another. A new version uploads only files whose hash is not in the
+  project's `blobs/<project id>/` yet. Content lives outside `projects/`, so that listing every
+  version record stays one request per 1,000 versions.
 - Wire types are in `crates/register-core/src/model.rs`.
 
 ## Local layout
@@ -128,51 +131,34 @@ seconds before the scan.
   publishes the last version before the trash again, with `restored_from` set, once its blobs
   are confirmed to still exist. Local copies are not touched: each member's files stay until
   that member frees up the space.
-- **Erase**: remove version records for good, then the content no remaining version refers to.
-  Every member's app does it by itself, soon after opening a register and every six hours, for
-  projects whose time in
-  the trash has run out: `trash_days` in `register.json`, 30 when absent (registers made before it
-  existed), counted from the storage's timestamp of the version that moved the project to the
-  trash. The owner can also erase a project in the trash at once, and prune a project's versions
-  below a number; the latest two always stay, because apps read the one before the latest and,
-  in the trash, it is what bringing the project back restores. A preview reports what would be
-  erased and the space it frees, from the same plan as the run. Usage reports, per project, the
-  bytes its versions take and the part no other project uses, and for the register the total,
-  content no version refers to, and content in `erasing/`.
+- **Erase**: a project in the trash is erased for good when its time there has run out, by
+  every member's app by itself (soon after opening a register, then every six hours), or at
+  once on the owner's request. Erasing is a publish: the app creates the version after the trash
+  marker as a record marked `erased` (also `deleted`, no files), create-if-absent. Bringing the
+  project back targets the same number, so the existing conflict decides; when the put-back wins
+  the erase stops. Once the erased record exists, nothing may follow it (every app reads it as
+  "the project does not exist", and every way of publishing reads the latest version first or
+  needs it checked out), the project leaves every list, and any app deletes everything else
+  under `projects/<id>/` and `blobs/<id>/`, in any order and as often as needed. The erased record
+  stays for good: it holds the number, so an app that slept in the middle of bringing the
+  project back cannot recreate it. A pass deletes what such an app still uploads or publishes
+  below it. A project whose latest version this app cannot read, or that a newer app wrote, is
+  left alone. Each member's app forgets an erased project it had on the computer: its folder
+  and files stay, and the folder can be shared again as a new project.
 
-  Apps that publish, add, restore or bring back check that content exists, skip uploading what
-  is there, and create the version that refers to it later; released apps do nothing more. So
-  content is never deleted outright:
+  How long a project stays in the trash is a register setting: a number of days from 1 to 365,
+  or until erased by hand; 30 days when never set. The owner's app adds a record to `settings/`
+  at the next number, create-if-absent, and retries at the next number when another device took
+  it, so the later change applies. Apps read the latest record they can read, bring its value
+  into range, and skip damaged or newer ones. Moving a project to the trash writes the setting
+  then in effect into the trash marker (`trash_retention`; absent means 30 days), and the project
+  is erased that long after the storage's timestamp of the marker. A later change of the setting
+  therefore never shortens what a project in the trash was given, and every app shows the same
+  date. A pass writes an object under `clock/`, takes its storage timestamp as the time and
+  deletes it again, so no member's clock decides what has expired.
 
-  - A pass reads the whole register: one listing and every version record (kept in memory
-    between passes). While any record is damaged or from a newer app, what it refers to is
-    unknown and the pass deletes nothing; it still copies content back.
-  - A project's records are deleted oldest first and the trash marker last, after listing again:
-    a project brought back meanwhile keeps its marker and the brought-back version's content.
-    Until the last delete the project stays in the trash with its time run out, so the next pass
-    finishes an interrupted erase. Prune deletes only the numbers it planned.
-  - Content no remaining version refers to is copied inside the storage to
-    `erasing/blobs/<hash>/<copy id>`, if it is older than 7 days or an erased version referred
-    to it (younger content may belong to a publish still uploading). Only once that copy is in
-    place is the original deleted, then a `.gone` marker created; a pass that finds the original
-    gone and a copy without a marker creates it. Apps that check afterwards find the content
-    missing and upload it again.
-  - Every pass first copies back, from `erasing/`, content a version refers to whose original is
-    gone.
-  - A copy and its marker are deleted for good once the marker is older than 7 days: together
-    with every other copy of the content when the original is still gone, nothing refers to the
-    content and every copy has such a marker; on its own when the original is back.
-  - Copies are named uniquely and created only if absent, deleting what is gone counts as done,
-    and a pass deletes only copies it listed. Apps erasing at the same time, or publishing
-    meanwhile, therefore never lose content a version refers to, and an interruption at any
-    point leaves only extra copies or markers.
-  - Ages use the storage's clock: a pass writes an object and takes its timestamp as the time.
-    Deleting that object also tells whether the access may delete; member access made before
-    members could delete only copies content back.
-  - Not closed: an app that saw content before it was moved and creates its version more than 7
-    days later, as when it slept in the middle of publishing, refers to content that is gone; its
-    member still has the file. Closing it needs publishing to check again after creating the
-    version.
+  A preview reports what erasing a project removes and the space it frees. Usage lists what each
+  project stores (its versions and content) and the register's total.
 - **Activity**: the app watches the register folder; when a project gains local changes it creates
   an activity event so others see "Alex is working on this since 19:00", and a closing event when
   the changes are published or reverted. While they stay unpublished it repeats the event every
@@ -207,15 +193,14 @@ is bounded in size and a reference that makes no sense is skipped.
 
 ## Safety invariants
 
-1. Apps never overwrite remote objects and delete only when erasing: version records of
-   projects whose time in the trash has run out or that the owner erases or prunes, and content
-   no version refers to once it has waited in `erasing/` long enough that no app can still need
-   it (see Erase). Member credentials can delete, and so can also replace objects; the credential
-   no longer stops a leaked or misused member key. The bucket's soft delete is the safety net:
-   whatever is deleted can be brought back within its window (7 days on Google Cloud), and the
-   provider's audit log shows which key deleted it. An owner undoes a wrong erase by bringing
-   back the project's version records within that window; the apps then copy its content back
-   from `erasing/` by themselves.
+1. Apps never overwrite remote objects, and delete only what belongs to an erased project (see
+   Erase) and their own clock objects. Member credentials can delete, and so can also replace
+   objects; the credential no longer stops a leaked or misused member key, nor a member's app
+   from writing settings only the owner's app offers. The bucket's soft delete is the safety
+   net: whatever is deleted can be brought back within its window (7 days on Google Cloud), and
+   the provider's audit log shows which key deleted it. An owner undoes a wrong erase within
+   that window by restoring the deleted objects under `projects/<id>/` and `blobs/<id>/` and
+   deleting the erased record with the owner's key; the project is then back in the trash.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
    is moved there first; it is deleted only when its content, read after the move, belongs to a
@@ -241,7 +226,8 @@ credential per member:
 | Azure Blob Storage | SAS token | permissions read, list, create, delete (not write) |
 
 Members need delete because any member's app erases expired trash. With it a key can also
-replace an object by deleting and creating it, which apps never do (invariant 1).
+replace an object by deleting and creating it, which apps never do (invariant 1). Only the
+owner's app offers the trash setting; a member's key could write one too.
 
 An invite code is the register's location plus that member's credential, encoded as one string
 and optionally protected by a passphrase. Whoever holds it has that member's access until the
@@ -310,17 +296,14 @@ It cannot delete the bucket, change its settings or touch anything outside the p
 member is a service account `m-<member id>` with the setup script's custom role
 `registerMemberFiles` on the bucket: `storage.objects.get`, `.list`, `.create`, `.delete` and
 `storage.multipartUploads.create`, `.abort`, `.listParts`, which the XML API that `object_store`
-writes through needs for multipart uploads. Buckets set up before the role existed lack it:
-inviting there fails until the owner creates it with one command (`setup/google/README.md`), and
-members invited before keep `objectViewer` + `objectCreator`, so their apps only copy content
-back. The bucket has uniform bucket-level access, public access prevention, 7 days of soft delete
-and a lifecycle rule that aborts multipart uploads left unfinished for 7 days.
+writes through needs for multipart uploads. The bucket has uniform bucket-level access, public
+access prevention, 7 days of soft delete and a lifecycle rule that aborts multipart uploads left
+unfinished for 7 days.
 
 Soft delete is the net against a wrong erase or a misused member key. 7 days is the least Google
-allows. A longer window costs only for deleted bytes, at the storage price: erased content is
-billed about three weeks after erasing (a week in `erasing/`, and the original and the copy each
-kept by soft delete), about $0.014 per GB erased; a 30-day window makes that about $0.045 and
-gives the owner a month to notice. New service accounts and grants take up to a few
+allows. A longer window costs only for deleted bytes, at the storage price: an erased project's
+files are billed for the window after erasing, about $0.005 per GB erased at 7 days; 30 days
+would make that about $0.02 per GB and give the owner a month to notice. New service accounts and grants take up to a few
 minutes to apply; the app retries policy writes and key creation while a new account is not
 visible yet.
 
@@ -350,8 +333,8 @@ keychain folder, so each simulated computer has its own.
 
 ```
 crates/register-core   engine: model, remote store, scanning, versions, working copy, access,
-                       erasing (`maintenance`); its `engine` module is the facade every
-                       application uses
+                       erasing and settings (`maintenance`); its `engine` module is the
+                       facade every application uses
 crates/register-cli    `register` command line, a thin wrapper over the facade
 apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
 setup/google           Cloud Shell script that creates the owner's bucket and admin credential

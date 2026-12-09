@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::activity::Activity;
-use crate::maintenance::{self, Unreadable};
+use crate::maintenance;
 use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, Version};
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
@@ -183,6 +183,9 @@ pub struct ProjectSummary {
     pub local_changes: Option<ChangeCounts>,
     /// Present for projects in the trash.
     pub trashed_at: Option<DateTime<Utc>>,
+    /// When every member's app erases the project for good: present for projects in the trash,
+    /// unless the register kept them until erased by hand when they were moved there.
+    pub erased_on: Option<DateTime<Utc>>,
     /// The project folder, when the project is on this computer.
     pub folder: Option<PathBuf>,
     /// Other members with unshared changes in the project.
@@ -503,13 +506,10 @@ pub struct Member {
 pub struct StorageUsage {
     /// Sorted by name.
     pub projects: Vec<ProjectStorage>,
-    /// Files no version refers to, such as those of a share that was interrupted.
-    pub unfinished_bytes: u64,
-    /// Erased files, kept for a week in case a member's app still needs them.
-    pub erasing_bytes: u64,
     pub total_bytes: u64,
 }
 
+/// Everything a project has stored: all its versions and their files. Erasing it frees this.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectStorage {
@@ -517,10 +517,7 @@ pub struct ProjectStorage {
     pub name: String,
     pub in_trash: bool,
     pub versions: usize,
-    /// All its versions; files other projects also use are counted in each.
     pub size_bytes: u64,
-    /// What erasing the project frees: the part no other project uses.
-    pub own_bytes: u64,
 }
 
 impl From<maintenance::Usage> for StorageUsage {
@@ -533,69 +530,30 @@ impl From<maintenance::Usage> for StorageUsage {
                     in_trash: project.in_trash,
                     versions: project.versions,
                     size_bytes: project.bytes,
-                    own_bytes: project.own_bytes,
                 })
                 .collect(),
-            unfinished_bytes: usage.unreferenced_bytes,
-            erasing_bytes: usage.erasing_bytes,
             total_bytes: usage.total_bytes,
         }
     }
 }
 
-/// What erasing removes for good, or removed.
+/// What erasing a project in the trash removes for good.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErasePreview {
-    pub projects: Vec<ErasedVersions>,
-    pub frees_bytes: u64,
-    /// Versions this app cannot read. Nothing is erased while there are any.
-    pub unreadable: Vec<BlockingVersion>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ErasedVersions {
     pub project: ProjectId,
     pub name: String,
-    /// Oldest first.
-    pub versions: Vec<u64>,
-    /// All of them: the project leaves the register.
-    pub whole_project: bool,
+    pub versions: usize,
+    pub frees_bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockingVersion {
-    pub project: ProjectId,
-    pub number: u64,
-    pub reason: String,
-}
-
-impl From<maintenance::Plan> for ErasePreview {
-    fn from(plan: maintenance::Plan) -> Self {
+impl From<maintenance::Erasure> for ErasePreview {
+    fn from(erasure: maintenance::Erasure) -> Self {
         Self {
-            frees_bytes: plan.frees_bytes(),
-            projects: (plan.erasures.into_iter())
-                .map(|erasure| ErasedVersions {
-                    project: erasure.project,
-                    name: erasure.name,
-                    versions: erasure.numbers,
-                    whole_project: erasure.whole,
-                })
-                .collect(),
-            unreadable: (plan.blocked.into_iter())
-                .map(|blocked| BlockingVersion {
-                    project: blocked.project,
-                    number: blocked.number,
-                    reason: match blocked.reason {
-                        Unreadable::Damaged(reason) => reason,
-                        Unreadable::NewerFormat(_) => {
-                            "it was shared by a newer version of Register".into()
-                        }
-                    },
-                })
-                .collect(),
+            project: erasure.project,
+            name: erasure.name,
+            versions: erasure.versions,
+            frees_bytes: erasure.bytes,
         }
     }
 }

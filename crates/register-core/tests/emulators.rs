@@ -144,16 +144,20 @@ mod fake_gcs_server {
         let content = b"stored by someone else";
         let hash = ContentHash::of(content);
         seed_gcs(&prefix.clone().join(keys::register().as_ref()), "\"first\"").await;
-        seed_gcs(&prefix.join(keys::blob(&hash).as_ref()), content.as_slice()).await;
+        seed_gcs(
+            &prefix.join(keys::blob(SONG, &hash).as_ref()),
+            content.as_slice(),
+        )
+        .await;
 
         assert_eq!(
             store.read_json::<String>(&keys::register()).await.unwrap(),
             "first"
         );
-        assert!(store.exists(&keys::blob(&hash)).await.unwrap());
+        assert!(store.exists(&keys::blob(SONG, &hash)).await.unwrap());
         assert!(
             !store
-                .exists(&keys::blob(&ContentHash::of(b"absent")))
+                .exists(&keys::blob(SONG, &ContentHash::of(b"absent")))
                 .await
                 .unwrap()
         );
@@ -165,7 +169,10 @@ mod fake_gcs_server {
         ));
         let work = tempfile::tempdir().unwrap();
         let dest = work.path().join("copy");
-        store.download_blob(hash, &dest, &|_| {}).await.unwrap();
+        store
+            .download_blob(SONG, hash, &dest, &|_| {})
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(dest).unwrap(), content);
     }
 
@@ -216,11 +223,5 @@ mod azurite_members {
     #[ignore = "needs a running emulator"]
     async fn member_can_delete() {
         super::member_can_delete(super::azure_owner(), super::azure_member()).await;
-    }
-
-    #[tokio::test]
-    #[ignore = "needs a running emulator"]
-    async fn copy_if_absent_keeps_the_first() {
-        super::copy_if_absent_keeps_the_first(super::azure_member()).await;
     }
 }

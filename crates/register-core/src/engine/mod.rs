@@ -19,16 +19,16 @@ pub use activity::{
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
-    Applied, BackupInfo, BlockingVersion, ChangeCounts, ChangePreview, Conflict, ConflictChoice,
-    ErasePreview, ErasedVersions, FileChange, FileChangeKind, FileProblem, InviteDetails,
-    LiveSetInfo, Member, NewFolder, ProblemReason, ProjectDetail, ProjectList, ProjectStatus,
-    ProjectStorage, ProjectSummary, RegisterInfo, Restored, SharePreview, StagedContent, Storage,
-    StorageProvider, StorageSetup, StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
+    Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice, ErasePreview,
+    FileChange, FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member, NewFolder,
+    ProblemReason, ProjectDetail, ProjectList, ProjectStatus, ProjectStorage, ProjectSummary,
+    RegisterInfo, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
+    StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
 };
 
 pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};
 pub use crate::activity::{Control, Settings};
-pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath};
+pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath, TrashRetention};
 pub use crate::profile::{LiveVersion, Warning};
 pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner, SetupCodeError};
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};

@@ -146,7 +146,6 @@ pub async fn create_register(
         format: FORMAT_VERSION,
         id: RegisterId(Ulid::new()),
         name: name.trim().to_owned(),
-        trash_days: None,
     };
     let config = RegisterConfig {
         format: FORMAT_VERSION,

@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use super::{Register, Result};
 use crate::activity::{self, Control, Settings, Update, Working};
-use crate::maintenance::{Maintenance, Request};
+use crate::maintenance::Maintenance;
 use crate::model::{Author, MemberId, ProjectId};
 
 /// Another member with unshared changes in a project.
@@ -168,7 +168,7 @@ async fn erase_expired(maintenance: &Maintenance, first: Duration) {
     tokio::time::sleep(first).await;
     loop {
         if let Ok(time) = maintenance.storage_time().await {
-            let _ = maintenance.run(Request::Expired, time).await;
+            let _ = maintenance.erase_expired(time).await;
         }
         tokio::time::sleep(ERASE_EVERY).await;
     }

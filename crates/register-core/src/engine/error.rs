@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use super::view::FileProblem;
 use crate::access::{AccessError, InviteError};
-use crate::maintenance::{Blocked, MaintenanceError, Unreadable};
+use crate::maintenance::MaintenanceError;
 use crate::provision::{BucketProblem, ProvisionError, SetupCodeError};
 use crate::store::StoreError;
 use crate::versions::VersionsError;
@@ -211,23 +211,8 @@ impl From<MaintenanceError> for Error {
         match error {
             MaintenanceError::ProjectNotFound => Self::ProjectNotFound,
             MaintenanceError::NotInTrash => Self::NotInTrash,
-            // Nothing is erased while one exists; previews list them all.
-            MaintenanceError::Blocked(blocked) => match blocked.into_iter().next() {
-                Some(Blocked {
-                    number,
-                    reason: Unreadable::Damaged(reason),
-                    ..
-                }) => Self::DamagedVersion { number, reason },
-                Some(Blocked {
-                    number,
-                    reason: Unreadable::NewerFormat(_),
-                    ..
-                }) => Self::NewerVersionFormat { number },
-                None => Self::StorageFailed,
-            },
-            MaintenanceError::NewerRegister => Self::NewerApp,
             MaintenanceError::CannotDelete => Self::AccessDenied,
-            MaintenanceError::Versions(e) => e.into(),
+            MaintenanceError::Unreadable(e) | MaintenanceError::Local(e) => e.into(),
             MaintenanceError::Store(e) => e.into(),
         }
     }

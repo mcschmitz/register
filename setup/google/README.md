@@ -29,36 +29,19 @@ Cloud Shell itself is free.
 
 ## Erased files
 
-Every member's app erases a project for good once it has been in the trash for 30 days, and the
-owner can erase one sooner or prune old versions. Erased files first move to `erasing/` in the
-bucket for a week, in case a member's app still needs them, and are then deleted; Google keeps
-deleted files for the bucket's soft-delete window (7 days, the least Google allows) before they are
-gone. So erased files are billed for about three weeks after erasing: about $0.014 per GB erased.
-A longer window gives the owner longer to notice and undo a mistaken erase or a misused member key,
-and costs only for deleted files: 30 days would make it about $0.045 per GB erased. To change it:
+Every member's app erases a project for good once its time in the trash has run out (30 days
+unless the owner changes it in the app), and the owner can erase one sooner. Google keeps deleted
+files for the bucket's soft-delete window (7 days, the least Google allows) before they are gone,
+so an erased project's files are billed for one more week: about $0.005 per GB erased. A longer
+window gives the owner longer to notice and undo a mistaken erase or a misused member key, and
+costs only for deleted files: 30 days would make it about $0.02 per GB erased. To change it:
 `gcloud storage buckets update gs://BUCKET --soft-delete-duration=30d`.
 
 Deleted files can be brought back within the window: the bucket's page in the console shows them
 under "Show deleted data", and in Cloud Shell `gcloud storage ls --soft-deleted` lists them and
-`gcloud storage restore` brings them back. To undo an erase within a week, bring back the
-project's version records (`projects/<project id>/v/`): the apps then put its files back from
-`erasing/` by themselves.
-
-## Buckets set up before members could erase
-
-The setup script now creates a role `registerMemberFiles` that the app grants to each member.
-Buckets set up before have no such role, and inviting a member there fails until the owner runs
-this once in Cloud Shell (with the project the setup printed):
-
-```bash
-project=register-...
-gcloud iam roles create registerMemberFiles --project="$project" --stage=GA \
-  --title="Register: a member's access to files" \
-  --permissions=storage.objects.get,storage.objects.list,storage.objects.create,storage.objects.delete,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts
-```
-
-Members invited before keep their read-and-add access: their apps only put back erased files a
-version still needs, and the other apps erase.
+`gcloud storage restore` brings them back. To undo an erase, bring back everything deleted under
+`projects/<project id>/` and `blobs/<project id>/`, then delete the newest version record there
+(the one that erased the project) with the owner's key; the project is back in the trash.
 
 ## Testing against a real bucket
 
@@ -104,7 +87,7 @@ Run once with a fresh personal Google account, then with an account that has no 
 - [ ] The member can publish a version and upload a file above 32 MB.
 - [ ] Publishing on top of a version that already exists reports a conflict, not an access error.
 - [ ] A project in the trash disappears from every member's list once its time there has run out,
-      with only the member's app running, and its files show up under `erasing/` for a week.
+      with only a member's app running, and nothing is left under its `blobs/<project id>/`.
 - [ ] Revoking the member stops their access within about ten minutes and removes them from the
       member list.
 - [ ] In the console, the admin service account cannot delete the bucket, and holds no role

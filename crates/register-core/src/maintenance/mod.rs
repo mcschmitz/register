@@ -1,15 +1,14 @@
-//! Erasing for good: trashed projects whose time in the trash has run out, run by every member's
-//! app, and on the owner's request a trashed project now or old versions of a project.
+//! Erasing projects for good, and the register's setting for how long they stay in the trash.
 //!
-//! Apps that publish do not cooperate with erasing: they check that content exists, skip
-//! uploading it, and create a version that refers to it later. So content is never deleted
-//! outright. It moves to `erasing/`, comes back while any version refers to it, and is deleted
-//! for good only once it has been gone from `blobs/` for [`QUARANTINE`] by the storage's clock.
-//! See "Erase" in `docs/architecture.md` for the interleavings this answers.
+//! Erasing is a publish: an app creates the version after the trash marker as a record marked
+//! erased, with create-if-absent. Bringing the project back targets the same number, so the
+//! existing conflict decides which happens. Once the erased record exists nothing may follow
+//! it, and any app may delete everything else the project has, in any order and as often as
+//! needed. Projects share no content, so nothing else depends on what is deleted. See "Erase"
+//! in `docs/architecture.md`.
 
-mod plan;
-mod run;
-mod survey;
+mod erase;
+mod settings;
 
 #[cfg(test)]
 mod tests;
@@ -18,33 +17,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use object_store::path::Path;
+use ulid::Ulid;
 
-pub use plan::{Blocked, Content, Erasure, Plan, Unreadable};
-pub use survey::{ProjectUsage, Usage};
+pub use erase::{Erased, Erasure, ProjectUsage, Usage};
 
-use crate::model::ProjectId;
-use crate::store::StoreError;
+use crate::model::{ProjectId, TrashRetention, Version};
+use crate::store::{StoreError, keys};
 use crate::versions::{self, VersionsError};
-
-/// Content no version refers to that is younger than this may belong to a publish that is
-/// still uploading, so it is left alone.
-pub const YOUNG: TimeDelta = TimeDelta::days(7);
-
-/// How long content stays in `erasing/` after its original is gone, for an app that saw the
-/// original before and creates a version referring to it later.
-pub const QUARANTINE: TimeDelta = TimeDelta::days(7);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Request {
-    /// Projects whose time in the trash has run out.
-    Expired,
-    /// A project in the trash, now.
-    Erase(ProjectId),
-    /// The project's versions numbered below `below`, except the latest two: apps read the one
-    /// before the latest, and for a project in the trash it is what bringing it back restores.
-    Prune { project: ProjectId, below: u64 },
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum MaintenanceError {
@@ -52,26 +31,15 @@ pub enum MaintenanceError {
     ProjectNotFound,
     #[error("the project is not in the trash")]
     NotInTrash,
-    /// What they refer to is unknown, so nothing is erased while they exist.
-    #[error("some versions in the register cannot be read")]
-    Blocked(Vec<Blocked>),
-    #[error("this register was made by a newer version of Register")]
-    NewerRegister,
     #[error("this access to the storage cannot delete")]
     CannotDelete,
+    /// The project's latest version is damaged or from a newer app, so it is not erased.
     #[error(transparent)]
-    Versions(VersionsError),
+    Unreadable(VersionsError),
     #[error(transparent)]
     Store(#[from] StoreError),
-}
-
-impl From<VersionsError> for MaintenanceError {
-    fn from(error: VersionsError) -> Self {
-        match error {
-            VersionsError::Store(e) => Self::Store(e),
-            other => Self::Versions(other),
-        }
-    }
+    #[error("the record of this project on this computer could not be changed")]
+    Local(#[source] VersionsError),
 }
 
 pub type Result<T, E = MaintenanceError> = std::result::Result<T, E>;
@@ -81,23 +49,55 @@ pub type Result<T, E = MaintenanceError> = std::result::Result<T, E>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StorageTime {
     pub now: DateTime<Utc>,
-    /// Access made before members could delete only puts content back.
     pub can_delete: bool,
 }
 
-/// Erasing in one register. Keeps the version records it has read, which never change under
-/// the same key and timestamp, so that repeated passes read only new ones.
+/// Erasing and settings in one register, as one member's app.
 #[derive(Debug)]
 pub struct Maintenance {
     register: versions::Register,
-    records: Mutex<HashMap<Path, survey::Cached>>,
+    /// Erased projects and the number of their erased record; erased stays erased, so a pass
+    /// reads each once.
+    erased: Mutex<HashMap<ProjectId, u64>>,
 }
 
 impl Maintenance {
     pub fn new(register: versions::Register) -> Self {
         Self {
             register,
-            records: Mutex::default(),
+            erased: Mutex::default(),
         }
+    }
+
+    /// Writes an object, takes its storage timestamp, and deletes it again. A leftover, as
+    /// from an app that stopped in between, is removed by a later pass.
+    pub async fn storage_time(&self) -> Result<StorageTime> {
+        let store = self.register.store();
+        let key = keys::clock(Ulid::new());
+        store.create_json(&key, &()).await?;
+        let written = (store.head(&key).await?).ok_or_else(|| StoreError::NotFound(key.clone()))?;
+        let can_delete = match store.delete(&key).await {
+            Ok(()) => true,
+            Err(StoreError::PermissionDenied(_)) => false,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(StorageTime {
+            now: written.last_modified,
+            can_delete,
+        })
+    }
+}
+
+/// When every member's app erases a project whose latest version is `marker`, which the
+/// storage received `at`. `None` when it is not in the trash or stays there until erased by
+/// hand. The marker carries the retention in effect when the project was moved to the trash,
+/// so a later change of the setting never makes it go sooner.
+pub fn erased_on(marker: &Version, at: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    if !marker.deleted || marker.erased {
+        return None;
+    }
+    match marker.trash_retention.unwrap_or_default().clamped() {
+        TrashRetention::Days(days) => at.checked_add_signed(TimeDelta::days(days.into())),
+        TrashRetention::Never => None,
     }
 }

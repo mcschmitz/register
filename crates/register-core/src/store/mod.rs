@@ -171,22 +171,6 @@ impl RemoteStore {
         }
     }
 
-    /// Copies inside the storage, only if `to` does not exist yet. Fails with
-    /// [`StoreError::NotFound`] when `from` is gone.
-    pub async fn copy_new(&self, from: &Path, to: &Path) -> Result<CreateOutcome> {
-        match self.inner.copy_if_not_exists(from, to).await {
-            Ok(()) => Ok(CreateOutcome::Created),
-            Err(object_store::Error::NotFound { .. }) => Err(StoreError::NotFound(from.clone())),
-            Err(e) => match remote(to)(e) {
-                StoreError::AlreadyExists(_) => Ok(CreateOutcome::AlreadyExists),
-                StoreError::PermissionDenied(_) if self.exists(to).await? => {
-                    Ok(CreateOutcome::AlreadyExists)
-                }
-                other => Err(other),
-            },
-        }
-    }
-
     /// A member may not overwrite, so a provider can refuse a create on an
     /// existing key as denied rather than as existing; both mean it exists.
     async fn create(&self, key: &Path, payload: PutPayload) -> Result<()> {

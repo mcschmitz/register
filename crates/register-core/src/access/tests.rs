@@ -270,7 +270,6 @@ async fn bucket_with_register(id: RegisterId) -> (tempfile::TempDir, RemoteStore
         format: crate::model::FORMAT_VERSION,
         id,
         name: "Band".into(),
-        trash_days: None,
     };
     store.create_json(&keys::register(), &record).await.unwrap();
     (bucket, store)

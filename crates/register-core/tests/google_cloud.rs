@@ -73,12 +73,6 @@ macro_rules! contract {
             async fn blob_above_the_multipart_threshold_round_trips() {
                 contract::blob_above_the_multipart_threshold_round_trips($credential()).await;
             }
-
-            #[tokio::test]
-            #[ignore = "needs a Google Cloud bucket"]
-            async fn copy_if_absent_keeps_the_first() {
-                contract::copy_if_absent_keeps_the_first($credential()).await;
-            }
         }
     };
 }

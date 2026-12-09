@@ -1,28 +1,24 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use object_store::memory::InMemory;
 use object_store::path::Path;
-use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
+use object_store::{ObjectMeta, ObjectStore, PutPayload};
 use tempfile::TempDir;
 use ulid::Ulid;
 
 use super::*;
-use crate::model::{
-    Author, ContentHash, FORMAT_VERSION, FileEntry, MemberId, RegisterId, RegisterRecord, RelPath,
-    Version,
-};
-use crate::store::{RemoteStore, keys};
-
-type Hook = Box<dyn FnOnce(&InMemory) + Send>;
+use crate::model::{Author, ContentHash, FORMAT_VERSION, MemberId, SettingsRecord};
+use crate::scan::IgnoreRules;
+use crate::store::RemoteStore;
+use crate::versions::PublishOutcome;
 
 /// An in-memory bucket with a clock tests move forward, which stamps what is written. It can
-/// stop accepting changes part-way, refuse deletes as a key made before members could delete
-/// does, and run a hook at the first delete.
+/// stop accepting changes part-way and refuse deletes.
 #[derive(Default)]
 struct State {
     inner: InMemory,
@@ -31,24 +27,14 @@ struct State {
     changes: AtomicUsize,
     changes_allowed: Mutex<Option<usize>>,
     refuse_delete: bool,
-    on_first_delete: Mutex<Option<Hook>>,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl State {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now() + *locked(&self.ahead)
-    }
-
-    fn stamp(&self, location: &Path) {
-        let now = self.now();
-        locked(&self.written).insert(location.clone(), now);
-    }
-
-    fn stamped(&self, mut meta: object_store::ObjectMeta) -> object_store::ObjectMeta {
+    fn stamped(&self, mut meta: ObjectMeta) -> ObjectMeta {
         if let Some(at) = locked(&self.written).get(&meta.location) {
             meta.last_modified = *at;
         }
@@ -57,8 +43,7 @@ impl State {
 
     fn change(&self, location: &Path) -> object_store::Result<()> {
         let done = self.changes.fetch_add(1, Ordering::SeqCst);
-        let allowed = *locked(&self.changes_allowed);
-        if allowed.is_some_and(|allowed| done >= allowed) {
+        if locked(&self.changes_allowed).is_some_and(|allowed| done >= allowed) {
             return Err(object_store::Error::Generic {
                 store: "test",
                 source: format!("interrupted before changing {location}").into(),
@@ -98,7 +83,8 @@ impl ObjectStore for Bucket {
     ) -> object_store::Result<object_store::PutResult> {
         self.0.change(location)?;
         let put = self.0.inner.put_opts(location, payload, opts).await?;
-        self.0.stamp(location);
+        let now = Utc::now() + *locked(&self.0.ahead);
+        locked(&self.0.written).insert(location.clone(), now);
         Ok(put)
     }
 
@@ -138,21 +124,14 @@ impl ObjectStore for Bucket {
                         });
                     }
                     state.change(&location)?;
-                    let hook = locked(&state.on_first_delete).take();
-                    if let Some(hook) = hook {
-                        hook(&state.inner);
-                    }
-                    state.inner.delete(&location).await?;
+                    object_store::ObjectStoreExt::delete(&state.inner, &location).await?;
                     Ok(location)
                 }
             })
             .boxed()
     }
 
-    fn list(
-        &self,
-        prefix: Option<&Path>,
-    ) -> BoxStream<'static, object_store::Result<object_store::ObjectMeta>> {
+    fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
         let state = self.0.clone();
         let listed = self.0.inner.list(prefix);
         listed.map(move |meta| Ok(state.stamped(meta?))).boxed()
@@ -176,458 +155,392 @@ impl ObjectStore for Bucket {
         options: object_store::CopyOptions,
     ) -> object_store::Result<()> {
         self.0.change(to)?;
-        self.0.inner.copy_opts(from, to, options).await?;
-        self.0.stamp(to);
-        Ok(())
+        self.0.inner.copy_opts(from, to, options).await
+    }
+}
+
+/// One member's app on a shared bucket.
+struct App {
+    _root: TempDir,
+    register: versions::Register,
+    maintenance: Maintenance,
+}
+
+impl App {
+    fn new(store: &RemoteStore, name: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let author = Author {
+            id: MemberId(Ulid::new()),
+            name: name.into(),
+        };
+        let register = versions::Register::new(root.path(), store.clone(), author);
+        Self {
+            maintenance: Maintenance::new(register.clone()),
+            register,
+            _root: root,
+        }
+    }
+
+    fn root(&self) -> &std::path::Path {
+        self.register.root()
+    }
+
+    async fn add(&self, folder: &str, files: &[(&str, &str)]) -> Version {
+        std::fs::create_dir_all(self.root().join(folder)).unwrap();
+        for (path, content) in files {
+            let path = self.root().join(folder).join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        let rules = IgnoreRules::default();
+        (self.register.add_project(folder, "", &rules, &|_| {}))
+            .await
+            .unwrap()
+    }
+
+    async fn trash(&self, project: ProjectId, retention: TrashRetention) -> Version {
+        match self.register.trash(project, "", retention).await.unwrap() {
+            PublishOutcome::Published(marker) => marker,
+            PublishOutcome::SomeonePublishedFirst => panic!("not trashed"),
+        }
+    }
+
+    async fn pass(&self) -> Erased {
+        let time = self.maintenance.storage_time().await.unwrap();
+        self.maintenance.erase_expired(time).await.unwrap()
+    }
+
+    async fn erase_now(&self, project: ProjectId) {
+        let time = self.maintenance.storage_time().await.unwrap();
+        self.maintenance.erase_now(project, time).await.unwrap();
     }
 }
 
 struct Fixture {
     bucket: Arc<State>,
     store: RemoteStore,
-    maintenance: Maintenance,
-    _root: TempDir,
+    app: App,
 }
 
 impl Fixture {
-    async fn new(state: State, trash_days: Option<u32>) -> Self {
+    fn new() -> Self {
+        Self::with(State::default())
+    }
+
+    fn with(state: State) -> Self {
         let bucket = Arc::new(state);
         let store = RemoteStore::new(Arc::new(Bucket(bucket.clone())), "").unwrap();
-        let record = RegisterRecord {
-            format: FORMAT_VERSION,
-            id: RegisterId(Ulid::new()),
-            name: "Band".into(),
-            trash_days,
-        };
-        store.create_json(&keys::register(), &record).await.unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let author = Author {
-            id: MemberId(Ulid::new()),
-            name: "Alex".into(),
-        };
-        let register = crate::versions::Register::new(root.path(), store.clone(), author);
-        Self {
-            bucket,
-            store,
-            maintenance: Maintenance::new(register),
-            _root: root,
-        }
-    }
-
-    async fn plain() -> Self {
-        Self::new(State::default(), None).await
-    }
-
-    async fn blob(&self, content: &str) -> FileEntry {
-        let hash = ContentHash::of(content.as_bytes());
-        self.bucket
-            .inner
-            .put(&keys::blob(&hash), content.to_owned().into())
-            .await
-            .unwrap();
-        self.bucket.stamp(&keys::blob(&hash));
-        FileEntry {
-            path: RelPath::new(&format!("{content}.wav")).unwrap(),
-            size: content.len() as u64,
-            hash,
-        }
-    }
-
-    /// Creates the versions of a project, each listing some of `files`; `None` is a trash
-    /// marker.
-    async fn project(&self, versions: &[Option<&[&FileEntry]>]) -> ProjectId {
-        let project = ProjectId(Ulid::new());
-        for (index, files) in versions.iter().enumerate() {
-            self.version(project, index as u64 + 1, *files).await;
-        }
-        project
-    }
-
-    async fn version(&self, project: ProjectId, number: u64, files: Option<&[&FileEntry]>) {
-        let mut files: Vec<FileEntry> =
-            files.unwrap_or_default().iter().copied().cloned().collect();
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        let version = Version {
-            format: FORMAT_VERSION,
-            project,
-            number,
-            name: format!("Song {}", &project.to_string()[20..]),
-            author: Author {
-                id: MemberId(Ulid::new()),
-                name: "Sam".into(),
-            },
-            created_at: Utc::now(),
-            message: String::new(),
-            restored_from: None,
-            deleted: files.is_empty(),
-            files,
-        };
-        let key = keys::version(project, number);
-        self.store.create_json(&key, &version).await.unwrap();
+        let app = App::new(&store, "Kim");
+        Self { bucket, store, app }
     }
 
     fn wait(&self, days: i64) {
         *locked(&self.bucket.ahead) += TimeDelta::days(days);
     }
 
-    async fn run(&self, request: Request) -> Result<Plan> {
-        let time = self.maintenance.storage_time().await?;
-        self.maintenance.run(request, time).await
+    /// Every key under the project's version records and content.
+    async fn keys_of(&self, project: ProjectId) -> Vec<Path> {
+        let mut found = (self.store.list_all(&keys::project(project), None).await).unwrap();
+        let blobs = keys::project_blobs(project);
+        found.extend(self.store.list_all(&blobs, None).await.unwrap());
+        found.into_iter().map(|object| object.location).collect()
     }
 
-    async fn preview(&self, request: Request) -> Plan {
-        let time = self.maintenance.storage_time().await.unwrap();
-        self.maintenance.preview(request, time.now).await.unwrap()
-    }
-
-    async fn numbers(&self, project: ProjectId) -> Vec<u64> {
-        let listed = self.store.list(&keys::versions(project)).await.unwrap();
-        let mut numbers: Vec<u64> = (listed.objects.iter())
-            .filter_map(|object| keys::version_key(&object.location))
-            .map(|(_, number)| number)
-            .collect();
-        numbers.sort_unstable();
-        numbers
-    }
-
-    async fn stored(&self, file: &FileEntry) -> bool {
-        self.store.exists(&keys::blob(&file.hash)).await.unwrap()
-    }
-
-    /// Objects under `erasing/blobs/` for the file: copies and markers.
-    async fn erasing(&self, file: &FileEntry) -> Vec<keys::Erasing> {
-        let all = (self.store.list_all(&keys::erasing(), None).await).unwrap();
-        (all.iter())
-            .filter_map(|object| keys::erasing_kind(&object.location))
-            .filter(|kind| match kind {
-                keys::Erasing::Copy(hash, _) | keys::Erasing::Gone(hash, _) => *hash == file.hash,
-                keys::Erasing::Clock => false,
-            })
-            .collect()
-    }
-
-    /// Every version that can be read has all its content in `blobs/`.
-    async fn no_version_lacks_content(&self) {
-        for object in self.store.list_all(&keys::projects(), None).await.unwrap() {
-            let Ok(version) = self.store.read_json::<Version>(&object.location).await else {
-                continue;
-            };
-            for file in &version.files {
-                assert!(
-                    self.stored(file).await,
-                    "{} lost {}",
-                    object.location,
-                    file.path
-                );
-            }
-        }
+    /// Only the erased record is left, and the project reads as gone.
+    async fn assert_erased(&self, project: ProjectId) {
+        let keys = self.keys_of(project).await;
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        let (_, number) = keys::version_key(&keys[0]).unwrap();
+        let register = &self.app.register;
+        assert!(register.read_record(project, number).await.unwrap().erased);
+        let read = register.read_version(project, number).await;
+        assert!(matches!(read, Err(VersionsError::ProjectNotFound)));
+        let listed = register.projects().await.unwrap();
+        assert!(listed.projects.iter().all(|p| p.id != project));
     }
 }
 
-fn copies(erasing: &[keys::Erasing]) -> usize {
-    (erasing.iter())
-        .filter(|kind| matches!(kind, keys::Erasing::Copy(..)))
-        .count()
-}
+/// Two files: two blobs and, once added, one version record.
+const SONG: &[(&str, &str)] = &[("Song.als", "set"), ("Samples/kick.wav", "kick")];
 
 #[tokio::test]
-async fn trash_whose_time_ran_out_is_erased_and_its_own_content_moved_aside() {
-    let f = Fixture::new(State::default(), Some(10)).await;
-    let (own, shared) = (f.blob("bass").await, f.blob("kick").await);
-    let trashed = f.project(&[Some(&[&own, &shared]), None]).await;
-    let live = f.project(&[Some(&[&shared])]).await;
+async fn trash_whose_time_ran_out_is_erased_with_everything_it_stored() {
+    let f = Fixture::new();
+    let trashed = f.app.add("Song", SONG).await.project;
+    let same_files = f.app.add("Copy", SONG).await.project;
+    f.app.trash(trashed, TrashRetention::Days(10)).await;
 
     f.wait(9);
-    let early = f.run(Request::Expired).await.unwrap();
-    assert!(early.erasures.is_empty());
-    assert_eq!(f.numbers(trashed).await, [1, 2]);
-
+    assert_eq!(f.app.pass().await, Erased::default());
     f.wait(2);
-    let preview = f.preview(Request::Expired).await;
-    let erased = f.run(Request::Expired).await.unwrap();
+    let erased = f.app.pass().await;
 
-    assert_eq!(erased.erasures, preview.erasures);
-    assert_eq!(erased.quarantine, preview.quarantine);
-    assert_eq!(erased.erasures[0].numbers, [1, 2]);
-    assert!(erased.erasures[0].whole);
-    assert_eq!(erased.frees_bytes(), preview.frees_bytes());
-    assert!(f.numbers(trashed).await.is_empty());
-    assert_eq!(f.numbers(live).await, [1]);
-    assert!(!f.stored(&own).await);
-    assert_eq!(copies(&f.erasing(&own).await), 1);
-    assert!(f.stored(&shared).await);
-    assert!(f.erasing(&shared).await.is_empty());
+    assert_eq!(erased.erased, [trashed]);
+    f.assert_erased(trashed).await;
+    assert_eq!(f.keys_of(same_files).await.len(), 3);
 }
 
-#[tokio::test]
-async fn content_a_version_refers_to_again_comes_back_from_erasing() {
-    let f = Fixture::plain().await;
-    let sample = f.blob("snare").await;
-    let trashed = f.project(&[Some(&[&sample]), None]).await;
-    f.run(Request::Erase(trashed)).await.unwrap();
-    assert!(!f.stored(&sample).await);
-
-    // Published by an app that saw the sample stored before it was moved.
-    f.project(&[Some(&[&sample])]).await;
-    f.wait(6);
-    f.run(Request::Expired).await.unwrap();
-
-    assert!(f.stored(&sample).await);
-    f.no_version_lacks_content().await;
-}
-
-#[tokio::test]
-async fn erased_content_is_deleted_for_good_only_once_gone_for_the_quarantine() {
-    let f = Fixture::plain().await;
-    let sample = f.blob("hat").await;
-    let trashed = f.project(&[Some(&[&sample]), None]).await;
-    f.run(Request::Erase(trashed)).await.unwrap();
-    let copy = f.erasing(&sample).await;
-
-    f.wait(6);
-    f.run(Request::Expired).await.unwrap();
-    assert_eq!(f.erasing(&sample).await, copy);
-
-    f.wait(2);
-    f.run(Request::Expired).await.unwrap();
-    assert!(f.erasing(&sample).await.is_empty());
-    assert!(!f.stored(&sample).await);
-}
-
-#[tokio::test]
-async fn quarantine_starts_when_a_pass_sees_the_original_gone() {
-    let f = Fixture::plain().await;
-    let sample = f.blob("tom").await;
-    let copy = keys::erasing_copy(&sample.hash, Ulid::new());
-    (f.store.copy_new(&keys::blob(&sample.hash), &copy).await).unwrap();
-    // Left by an app that stopped right after deleting the original.
-    f.store.delete(&keys::blob(&sample.hash)).await.unwrap();
-
-    f.wait(100);
-    f.run(Request::Expired).await.unwrap();
-    assert_eq!(f.erasing(&sample).await.len(), 2);
-
-    f.wait(6);
-    f.run(Request::Expired).await.unwrap();
-    assert_eq!(f.erasing(&sample).await.len(), 2);
-    f.wait(2);
-    f.run(Request::Expired).await.unwrap();
-    assert!(f.erasing(&sample).await.is_empty());
-}
-
-#[tokio::test]
-async fn unreferenced_content_is_moved_aside_only_once_old() {
-    let f = Fixture::plain().await;
-    let upload = f.blob("left by an interrupted publish").await;
-
-    f.wait(6);
-    f.run(Request::Expired).await.unwrap();
-    assert!(f.stored(&upload).await);
-
-    f.wait(2);
-    f.run(Request::Expired).await.unwrap();
-    assert!(!f.stored(&upload).await);
-    assert_eq!(copies(&f.erasing(&upload).await), 1);
-}
-
-#[tokio::test]
-async fn nothing_is_deleted_while_a_version_cannot_be_read() {
-    let f = Fixture::plain().await;
-    let (sample, orphan) = (f.blob("clap").await, f.blob("orphan").await);
-    let trashed = f.project(&[Some(&[&sample]), None]).await;
-    let newer = ProjectId(Ulid::new());
-    let mut record = serde_json::to_value(Version {
+#[test]
+fn erase_date_comes_from_the_trash_record_itself() {
+    let at = Utc::now();
+    let marker = |retention| Version {
         format: FORMAT_VERSION,
-        project: newer,
-        number: 1,
-        name: "Newer".into(),
+        project: ProjectId(Ulid::new()),
+        number: 2,
+        name: "Song".into(),
         author: Author {
             id: MemberId(Ulid::new()),
-            name: "Sam".into(),
+            name: "Kim".into(),
         },
-        created_at: Utc::now(),
+        created_at: at,
         message: String::new(),
         restored_from: None,
-        deleted: false,
+        deleted: true,
+        trash_retention: retention,
+        erased: false,
         files: Vec::new(),
-    })
-    .unwrap();
-    record["format"] = (FORMAT_VERSION + 1).into();
-    (f.store.create_json(&keys::version(newer, 1), &record).await).unwrap();
+    };
 
-    f.wait(100);
-    let refused = f.run(Request::Erase(trashed)).await;
-    assert!(matches!(refused, Err(MaintenanceError::Blocked(ref b)) if b.len() == 1));
-    f.run(Request::Expired).await.unwrap();
-
-    assert_eq!(f.numbers(trashed).await, [1, 2]);
-    assert!(f.stored(&sample).await && f.stored(&orphan).await);
+    assert_eq!(erased_on(&marker(None), at), Some(at + TimeDelta::days(30)));
+    let long = marker(Some(TrashRetention::Days(9000)));
+    assert_eq!(erased_on(&long, at), Some(at + TimeDelta::days(365)));
+    assert_eq!(erased_on(&marker(Some(TrashRetention::Never)), at), None);
 }
 
 #[tokio::test]
-async fn an_interrupted_erase_never_leaves_a_version_without_its_content() {
-    let setup = async || {
-        let f = Fixture::plain().await;
-        let (a, b, shared) = (f.blob("a").await, f.blob("b").await, f.blob("s").await);
-        let trashed = (f.project(&[Some(&[&a, &shared]), Some(&[&b, &shared]), None])).await;
-        f.project(&[Some(&[&shared])]).await;
-        (f, trashed, [a, b, shared])
-    };
-    let (f, _, _) = setup().await;
+async fn trash_kept_until_erased_by_hand_is_erased_only_on_request() {
+    let f = Fixture::new();
+    let project = f.app.add("Song", SONG).await.project;
+    f.app.trash(project, TrashRetention::Never).await;
+
+    f.wait(1000);
+    assert_eq!(f.app.pass().await, Erased::default());
+    let preview = f.app.maintenance.preview_erase(project).await.unwrap();
+    f.app.erase_now(project).await;
+
+    assert_eq!((preview.versions, preview.name.as_str()), (2, "Song"));
+    f.assert_erased(project).await;
+}
+
+#[tokio::test]
+async fn bringing_back_first_stops_the_erase_and_erasing_first_stops_bringing_back() {
+    let f = Fixture::new();
+    let back = f.app.add("Back", SONG).await.project;
+    let gone = f.app.add("Gone", SONG).await.project;
+    let marker = f.app.trash(back, TrashRetention::DEFAULT).await;
+    f.app.trash(gone, TrashRetention::DEFAULT).await;
+
+    // An app read the marker, then someone brought the project back.
+    f.app.register.bring_back(back, "").await.unwrap();
+    assert!(!f.app.maintenance.erase(&marker).await.unwrap());
     f.wait(31);
-    let time = f.maintenance.storage_time().await.unwrap();
+    f.app.pass().await;
+
+    assert_eq!(f.keys_of(back).await.len(), 5);
+    let brought_back = f.app.register.bring_back(gone, "").await;
+    assert!(matches!(brought_back, Err(VersionsError::ProjectNotFound)));
+}
+
+#[tokio::test]
+async fn apps_erasing_at_once_leave_one_erased_record() {
+    let f = Fixture::new();
+    let other = App::new(&f.store, "Sam");
+    let project = f.app.add("Song", SONG).await.project;
+    f.app.trash(project, TrashRetention::DEFAULT).await;
+    f.wait(31);
+
+    let (first, second) = tokio::join!(f.app.pass(), other.pass());
+
+    assert!(first.erased == [project] || second.erased == [project]);
+    f.assert_erased(project).await;
+}
+
+#[tokio::test]
+async fn an_interrupted_erase_never_leaves_a_project_in_the_trash_without_its_files() {
+    let setup = async || {
+        let f = Fixture::new();
+        let project = f.app.add("Song", SONG).await.project;
+        f.app.trash(project, TrashRetention::DEFAULT).await;
+        f.wait(31);
+        let time = f.app.maintenance.storage_time().await.unwrap();
+        (f, project, time)
+    };
+    let (f, _, time) = setup().await;
     f.bucket.stop_after(None);
-    f.maintenance.run(Request::Expired, time).await.unwrap();
+    f.app.maintenance.erase_expired(time).await.unwrap();
     let changes = f.bucket.changes.load(Ordering::SeqCst);
 
     for allowed in 0..changes {
-        let (f, trashed, [a, b, shared]) = setup().await;
-        f.wait(31);
-        let time = f.maintenance.storage_time().await.unwrap();
+        let (f, project, time) = setup().await;
         f.bucket.stop_after(Some(allowed));
-        let interrupted = f.maintenance.run(Request::Expired, time).await;
+        let interrupted = f.app.maintenance.erase_expired(time).await;
         assert!(interrupted.is_err(), "{allowed} of {changes}");
-        f.no_version_lacks_content().await;
-        let left = f.numbers(trashed).await;
-        assert!(left.is_empty() || left.last() == Some(&3), "{left:?}");
-
         f.bucket.stop_after(None);
-        f.run(Request::Expired).await.unwrap();
-        assert!(f.numbers(trashed).await.is_empty());
-        assert!(!f.stored(&a).await && copies(&f.erasing(&a).await) > 0);
-        assert!(!f.stored(&b).await && copies(&f.erasing(&b).await) > 0);
-        assert!(f.stored(&shared).await);
+        let latest = f.app.register.latest(project).await.unwrap().unwrap();
+        if f.app.register.read_version(project, latest).await.is_ok() {
+            assert_eq!(f.keys_of(project).await.len(), 4, "{allowed} of {changes}");
+        }
+
+        f.app.pass().await;
+        f.assert_erased(project).await;
     }
 }
 
 #[tokio::test]
-async fn apps_erasing_the_same_project_at_once_lose_nothing_needed() {
-    let f = Fixture::plain().await;
-    let (own, shared) = (f.blob("pad").await, f.blob("vox").await);
-    let trashed = f.project(&[Some(&[&own, &shared]), None]).await;
-    f.project(&[Some(&[&shared])]).await;
-    let other = Maintenance::new(f.maintenance.register.clone());
-
+async fn what_arrives_after_the_erase_is_deleted_by_the_next_pass() {
+    let f = Fixture::new();
+    let project = f.app.add("Song", SONG).await.project;
+    f.app.trash(project, TrashRetention::DEFAULT).await;
     f.wait(31);
-    let time = f.maintenance.storage_time().await.unwrap();
+    f.app.pass().await;
+
+    // An app that slept through the erase finishes uploading and publishing below it.
+    let late = keys::blob(project, &ContentHash::of(b"late"));
+    f.store.create_json(&late, &1).await.unwrap();
+    f.store
+        .create_json(&keys::version(project, 2), &1)
+        .await
+        .unwrap();
+    let swept = f.app.pass().await;
+
+    assert_eq!(swept.swept, [project]);
+    f.assert_erased(project).await;
+}
+
+#[tokio::test]
+async fn a_project_whose_latest_version_cannot_be_read_is_left_alone() {
+    let f = Fixture::new();
+    let project = f.app.add("Song", SONG).await.project;
+    let marker = f.app.trash(project, TrashRetention::DEFAULT).await;
+    let mut newer = serde_json::to_value(&marker).unwrap();
+    newer["number"] = 3.into();
+    newer["format"] = (FORMAT_VERSION + 1).into();
+    (f.store
+        .create_json(&keys::version(project, 3), &newer)
+        .await)
+        .unwrap();
+    f.wait(31);
+
+    assert_eq!(f.app.pass().await, Erased::default());
+    assert_eq!(f.keys_of(project).await.len(), 5);
+}
+
+#[tokio::test]
+async fn a_member_who_has_the_project_keeps_its_folder_as_a_plain_one() {
+    let f = Fixture::new();
+    let member = App::new(&f.store, "Sam");
+    let project = f.app.add("Song", SONG).await.project;
+    let mut copy = member.register.working_copy(project).await.unwrap();
+    copy.download(&IgnoreRules::default(), &|_| {})
+        .await
+        .unwrap();
+    drop(copy);
+    f.app.trash(project, TrashRetention::DEFAULT).await;
+    f.app.erase_now(project).await;
+
+    member.pass().await;
+
+    let kick = member.root().join("Song").join("Samples").join("kick.wav");
+    assert_eq!(std::fs::read_to_string(kick).unwrap(), "kick");
+    let copy = member.register.working_copy(project).await.unwrap();
+    assert_eq!(copy.folder(), None);
+    drop(copy);
+    let added_again = member.add("Song", &[]).await;
+    assert_ne!(added_again.project, project);
+}
+
+#[tokio::test]
+async fn the_latest_readable_setting_applies_brought_into_range() {
+    let f = Fixture::new();
+    let maintenance = &f.app.maintenance;
+    let current = async || maintenance.trash_retention().await.unwrap();
+    assert_eq!(current().await, TrashRetention::DEFAULT);
+
+    let set = maintenance
+        .set_trash_retention(TrashRetention::Days(9000))
+        .await;
+    assert_eq!(set.unwrap(), TrashRetention::Days(TrashRetention::MAX_DAYS));
+    let short = SettingsRecord {
+        format: FORMAT_VERSION,
+        trash_retention: TrashRetention::Days(0),
+    };
+    (f.store.create_json(&keys::setting(2), &short).await).unwrap();
+    let shortest = TrashRetention::Days(TrashRetention::MIN_DAYS);
+    assert_eq!(current().await, shortest);
+    (f.store.create_json(&keys::setting(3), &"damaged").await).unwrap();
+    let newer = SettingsRecord {
+        format: FORMAT_VERSION + 1,
+        trash_retention: TrashRetention::Never,
+    };
+    (f.store.create_json(&keys::setting(4), &newer).await).unwrap();
+
+    assert_eq!(current().await, shortest);
+}
+
+#[tokio::test]
+async fn owner_devices_changing_the_setting_at_once_both_succeed() {
+    let f = Fixture::new();
+    let laptop = App::new(&f.store, "Kim");
+
     let (first, second) = tokio::join!(
-        f.maintenance.run(Request::Expired, time),
-        other.run(Request::Expired, time),
+        f.app
+            .maintenance
+            .set_trash_retention(TrashRetention::Days(7)),
+        laptop
+            .maintenance
+            .set_trash_retention(TrashRetention::Never),
     );
 
     first.unwrap();
     second.unwrap();
-    assert!(f.numbers(trashed).await.is_empty());
-    assert!(f.stored(&shared).await);
-    assert!(!f.stored(&own).await && copies(&f.erasing(&own).await) > 0);
-    f.wait(8);
-    f.run(Request::Expired).await.unwrap();
-    assert!(f.erasing(&own).await.is_empty());
+    let records = f.store.list(&keys::settings()).await.unwrap().objects;
+    assert_eq!(records.len(), 2);
+    let now = f.app.maintenance.trash_retention().await.unwrap();
+    assert!([TrashRetention::Days(7), TrashRetention::Never].contains(&now));
 }
 
 #[tokio::test]
-async fn a_project_brought_back_during_the_erase_keeps_its_trash_marker_and_content() {
-    let f = Fixture::plain().await;
-    let sample = f.blob("choir").await;
-    let trashed = f.project(&[Some(&[&sample]), None]).await;
-    let brought_back = serde_json::to_vec(&Version {
-        format: FORMAT_VERSION,
-        project: trashed,
-        number: 3,
-        name: "Choir".into(),
-        author: Author {
-            id: MemberId(Ulid::new()),
-            name: "Sam".into(),
-        },
-        created_at: Utc::now(),
-        message: String::new(),
-        restored_from: Some(1),
-        deleted: false,
-        files: vec![sample.clone()],
-    })
-    .unwrap();
-    let hook: Hook = Box::new(move |inner| {
-        let key = keys::version(trashed, 3);
-        futures::executor::block_on(inner.put(&key, brought_back.into())).unwrap();
-    });
-    f.wait(31);
-    let time = f.maintenance.storage_time().await.unwrap();
-    *locked(&f.bucket.on_first_delete) = Some(hook);
-
-    f.maintenance.run(Request::Expired, time).await.unwrap();
-
-    assert_eq!(f.numbers(trashed).await, [2, 3]);
-    assert!(f.stored(&sample).await);
-}
-
-#[tokio::test]
-async fn pruning_keeps_the_two_latest_versions() {
-    let f = Fixture::plain().await;
-    let (old, kept) = (f.blob("demo").await, f.blob("final").await);
-    let project = (f.project(&[Some(&[&old]), Some(&[&old]), Some(&[&kept]), None])).await;
-
-    let prune = Request::Prune { project, below: 4 };
-    let pruned = f.run(prune).await.unwrap();
-
-    assert_eq!(pruned.erasures[0].numbers, [1, 2]);
-    assert!(!pruned.erasures[0].whole);
-    assert_eq!(f.numbers(project).await, [3, 4]);
-    assert!(!f.stored(&old).await);
-    assert!(f.stored(&kept).await);
-}
-
-#[tokio::test]
-async fn usage_counts_shared_content_in_each_project_and_as_own_in_none() {
-    let f = Fixture::plain().await;
-    let (own, shared) = (f.blob("own").await, f.blob("shared").await);
-    let orphan = f.blob("orphan").await;
-    let first = f.project(&[Some(&[&own, &shared])]).await;
-    f.project(&[Some(&[&shared]), None]).await;
-
-    let usage = f.maintenance.usage().await.unwrap();
-
-    let first = (usage.projects.iter())
-        .find(|p| p.project == first)
-        .unwrap();
-    let record_bytes = first.bytes - own.size - shared.size;
-    assert_eq!(first.own_bytes, record_bytes + own.size);
-    let second = (usage.projects.iter()).find(|p| p.in_trash).unwrap();
-    assert_eq!(
-        (second.versions, second.own_bytes),
-        (2, second.bytes - shared.size)
-    );
-    assert_eq!(usage.unreferenced_bytes, orphan.size);
-    assert_eq!(usage.erasing_bytes, 0);
-    let listed = f.store.list_all(&Path::default(), None).await.unwrap();
-    assert_eq!(
-        usage.total_bytes,
-        listed.iter().map(|o| o.size).sum::<u64>()
-    );
-}
-
-#[tokio::test]
-async fn access_that_cannot_delete_only_puts_content_back() {
-    let state = State {
+async fn access_that_cannot_delete_erases_nothing() {
+    let f = Fixture::with(State {
         refuse_delete: true,
         ..State::default()
-    };
-    let f = Fixture::new(state, None).await;
-    let (sample, other) = (f.blob("rim").await, f.blob("ride").await);
-    let trashed = f.project(&[Some(&[&other]), None]).await;
-    f.project(&[Some(&[&sample])]).await;
-    let copy = keys::erasing_copy(&sample.hash, Ulid::new());
-    (f.store.copy_new(&keys::blob(&sample.hash), &copy).await).unwrap();
-    f.bucket
-        .inner
-        .delete(&keys::blob(&sample.hash))
+    });
+    let project = f.app.add("Song", SONG).await.project;
+    f.app.trash(project, TrashRetention::DEFAULT).await;
+    f.wait(31);
+
+    let time = f.app.maintenance.storage_time().await.unwrap();
+
+    assert!(!time.can_delete);
+    let pass = f.app.maintenance.erase_expired(time).await.unwrap();
+    assert_eq!(pass, Erased::default());
+    assert_eq!(f.keys_of(project).await.len(), 4);
+}
+
+#[tokio::test]
+async fn usage_is_what_each_project_stores_and_leaves_erased_ones_out() {
+    let f = Fixture::new();
+    let song = f.app.add("Song", SONG).await.project;
+    let gone = f.app.add("Gone", SONG).await.project;
+    f.app.trash(gone, TrashRetention::DEFAULT).await;
+    f.app.erase_now(gone).await;
+
+    let usage = f.app.maintenance.usage().await.unwrap();
+
+    let listed = f.store.list_all(&keys::project(song), None).await.unwrap();
+    let blobs = f
+        .store
+        .list_all(&keys::project_blobs(song), None)
         .await
         .unwrap();
-
-    f.wait(31);
-    let time = f.maintenance.storage_time().await.unwrap();
-    assert!(!time.can_delete);
-    f.maintenance.run(Request::Expired, time).await.unwrap();
-
-    assert_eq!(f.numbers(trashed).await, [1, 2]);
-    assert!(f.stored(&sample).await && f.stored(&other).await);
+    let bytes: u64 = listed.iter().chain(&blobs).map(|o| o.size).sum();
+    let only = &usage.projects[..];
+    assert_eq!(only.len(), 1);
+    assert_eq!(
+        (only[0].project, only[0].versions, only[0].bytes),
+        (song, 1, bytes)
+    );
+    let everything = f.store.list_all(&Path::default(), None).await.unwrap();
+    let total: u64 = everything.iter().map(|o| o.size).sum();
+    assert_eq!(usage.total_bytes, total);
 }

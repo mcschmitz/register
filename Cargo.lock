@@ -1422,6 +1422,7 @@ dependencies = [
  "globset",
  "object_store",
  "rayon",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

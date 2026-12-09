@@ -39,6 +39,16 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: pnpm install --frozen-lockfile
+      # TEMPORARY, for the trial run on the pull request: a throwaway update key.
+      - if: github.event_name == 'pull_request'
+        run: |
+          pnpm --filter @register/desktop tauri signer generate --ci -p trial -w "$RUNNER_TEMP/trial.key"
+          {
+            echo "TRIAL_KEY<<END"; cat "$RUNNER_TEMP/trial.key"; echo; echo END
+            echo "TRIAL_PUBLIC_KEY<<END"; cat "$RUNNER_TEMP/trial.key.pub"; echo; echo END
+            echo "TRIAL_PASSWORD=trial"
+            echo "TRIAL_URL=https://example.invalid/register/latest.json"
+          } >> "$GITHUB_ENV"
 
       # Only the presence of each secret is checked here; a partial set is a mistake and stops
       # the build instead of quietly producing unsigned files.
@@ -56,9 +66,9 @@ jobs:
           ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
           ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
           ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          UPDATE_URL: ${{ vars.UPDATE_URL }}
-          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY || env.TRIAL_KEY }}
+          UPDATE_URL: ${{ vars.UPDATE_URL || env.TRIAL_URL }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY || env.TRIAL_PUBLIC_KEY }}
         run: |
           # all_or_none <what> <first name> <other names...>: true when the first is set, after
           # checking that the others are too.
@@ -157,10 +167,10 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          UPDATE_URL: ${{ vars.UPDATE_URL }}
-          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY || env.TRIAL_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || env.TRIAL_PASSWORD }}
+          UPDATE_URL: ${{ vars.UPDATE_URL || env.TRIAL_URL }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY || env.TRIAL_PUBLIC_KEY }}
         run: |
           native() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
           # Tauri treats a set but empty variable as a value, so unset what was not provided.

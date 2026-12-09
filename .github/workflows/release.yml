@@ -7,6 +7,8 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  # TEMPORARY: a trial run on the pull request.
+  pull_request:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -53,7 +55,7 @@ jobs:
       - name: Write the update manifest
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          UPDATE_URL: ${{ vars.UPDATE_URL }}
+          UPDATE_URL: ${{ vars.UPDATE_URL || 'https://example.invalid/register/latest.json' }}
         working-directory: release
         run: |
           shopt -s nullglob

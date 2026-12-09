@@ -1,13 +1,10 @@
 name: Desktop app
 
 # Release bundles on macOS and Windows are costly on a private repository, so they are built
-# only when the app changes on the integration branch, or on request.
+# nightly when main has changed since the last nightly build, or on request.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "apps/desktop/**"
-      - ".github/workflows/desktop-app.yml"
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -18,7 +15,26 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+      - id: changes
+        run: .github/scripts/changed-since-last-nightly.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   bundle:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.changed == 'true') }}
     strategy:
       fail-fast: false
       matrix:

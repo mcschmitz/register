@@ -5,23 +5,45 @@ on:
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+      - id: changes
+        run: .github/scripts/changed-since-last-nightly.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.changed == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        # macOS and Windows minutes are billed at a multiple on private repositories, so pull
-        # requests run them only when labelled "all-platforms".
-        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'all-platforms') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        # macOS and Windows cost several times Linux on a private repository. They run nightly
+        # when main has changed (Linux already checked every merge), on pull requests labelled
+        # "all-platforms", and on request.
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest", "windows-latest"]' || (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'all-platforms')) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -44,6 +66,7 @@ jobs:
       - run: pnpm moon run :format :lint :test --force
 
   emulators:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

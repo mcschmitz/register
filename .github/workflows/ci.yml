@@ -42,8 +42,9 @@ jobs:
       matrix:
         # macOS and Windows cost several times Linux on a private repository. They run nightly
         # when main has changed (Linux already checked every merge), on pull requests labelled
-        # "all-platforms", and on request.
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest", "windows-latest"]' || (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'all-platforms')) && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+        # "all-platforms", and on request. Those use an Intel Mac, because Apple silicon runners
+        # are often unavailable for hours; the nightly run covers Apple silicon.
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest", "windows-latest"]' || (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'all-platforms')) && '["ubuntu-latest", "macos-15-intel", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

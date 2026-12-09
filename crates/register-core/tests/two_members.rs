@@ -177,6 +177,16 @@ async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
     drop(control);
     monitoring.await.unwrap();
     kim.share(song, "louder", &no_progress).await.unwrap();
+    let shared = alex.shared_version(song, 2).await.unwrap().unwrap();
+    assert_eq!(
+        (shared.name.as_str(), shared.author.name.as_str()),
+        ("Song", "Kim")
+    );
+    assert_eq!(shared.message, "louder");
+    assert_eq!(
+        alex.local_name(song).await.unwrap().as_deref(),
+        Some("Song")
+    );
     let late = alex.share(song, "mine", &no_progress).await;
     assert!(matches!(late, Err(Error::NewerVersionExists)));
 

@@ -73,7 +73,7 @@ jobs:
           MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin \
             nohup ~/minio-bin/minio server "$RUNNER_TEMP/minio" --address 127.0.0.1:9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
           for url in http://127.0.0.1:4443/storage/v1/b http://127.0.0.1:9000/minio/health/live http://127.0.0.1:10000/; do
-            curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused "$url"
+            curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors "$url"
           done
       - name: Create buckets and member credentials
         run: |

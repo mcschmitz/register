@@ -33,7 +33,7 @@ overwritten.**
 register.json                         written once by the owner: {format, id, name}
 blobs/<first 2 hex>/<hash>            file content, named by its BLAKE3 hash
 projects/<project id>/v/<number>.json one Version record; number is zero-padded to 8 digits
-activity/<project id>/<ulid>.json     "member has unpublished changes" events
+activity/<ulid>.json                  "member has (no longer) unpublished changes" events
 ```
 
 - A project's history is the listing of `projects/<id>/v/`; the highest number is the latest.
@@ -128,9 +128,20 @@ seconds before the scan.
 - **Erase** (owner's app only): remove a trashed project's versions and every blob no remaining
   version references. Runs for projects that have been in the trash longer than the retention
   period, or immediately on the owner's request. The same pass can prune old versions.
-- **Activity**: the app watches project folders; when one gains unpublished changes it creates an
-  activity event so others see "Alex is working on this since 19:00". Apps poll the bucket; there
-  are no push notifications.
+- **Activity**: the app watches the register folder; when a project gains local changes it creates
+  an activity event so others see "Alex is working on this since 19:00", and a closing event when
+  the changes are published or reverted. While they stay unpublished it repeats the event every
+  4 hours. Each member's latest event in a project decides, and events the storage received more
+  than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
+  how long its author has been working instead of since when, and "since" is computed from the
+  storage's timestamp, so members' clocks need not be right. Events name only the project and the
+  member. Checking a project after a change reads file metadata only; files whose metadata
+  changed are hashed once nobody has modified them for 30 seconds, so files being recorded are
+  never read, and until then the project counts as changed. Apps poll the bucket every minute,
+  less often when the app asks: one poll lists all version keys (one request per 1,000 versions
+  in the register) and the activity events whose names (ULIDs) are at most a day and a half old
+  (one request), plus one read per activity event it has not seen before. There are no push
+  notifications.
 
 ## Profiles
 
@@ -262,8 +273,8 @@ setup/google           Cloud Shell script that creates the owner's bucket and ad
 ```
 
 Applications open, create and join register folders through `engine::Engine` and work with
-projects through `engine::Register`; they never choose ignore rules, take locks or combine the
-other modules. The keychain and the storage provider are passed in as trait objects, so tests and
+projects through `engine::Register`, which also starts the activity monitor; they never choose
+ignore rules, take locks or combine the other modules. The keychain and the storage provider are passed in as trait objects, so tests and
 the command line's `--local-storage` mode, which stands a local folder in for the bucket, swap
 them out. The `two_members` test runs two members through the facade against a local folder.
 

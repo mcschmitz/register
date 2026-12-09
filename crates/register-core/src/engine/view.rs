@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::activity::Activity;
 use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, Version};
 use crate::profile::Warning;
 use crate::scan::{Diff, Problem, diff};
@@ -183,6 +184,8 @@ pub struct ProjectSummary {
     pub trashed_at: Option<DateTime<Utc>>,
     /// The project folder, when the project is on this computer.
     pub folder: Option<PathBuf>,
+    /// Other members with unshared changes in the project.
+    pub activity: Vec<Activity>,
 }
 
 /// A project whose latest version this app cannot read; the other projects are unaffected.

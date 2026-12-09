@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use register_core::engine::*;
@@ -83,7 +84,39 @@ async fn status(register: &Register, project: ProjectId) -> ProjectStatus {
         .status
 }
 
-#[tokio::test]
+/// Who `register` sees working on `project`, once the others' monitors had time to tell.
+/// Alex's monitor runs while this waits.
+async fn working_on(register: &Register, project: ProjectId) -> Vec<String> {
+    let names = || async {
+        let list = register.projects().await.unwrap();
+        let summary = list.projects.iter().find(|p| p.id == project).unwrap();
+        let names = summary.activity.iter().map(|a| a.member.name.clone());
+        names.collect::<Vec<_>>()
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let names = names().await;
+        if !names.is_empty() || tokio::time::Instant::now() > deadline {
+            return names;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn quick() -> Settings {
+    let short = Duration::from_millis(20);
+    Settings {
+        poll_every: short,
+        quiet: short,
+        max_delay: short,
+        settle: Duration::ZERO,
+        rescan_watched: short,
+        rescan_unwatched: short,
+        ..Settings::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
     let bucket = tempfile::tempdir().unwrap();
     let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
@@ -136,8 +169,13 @@ async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
     let last = reported.last().unwrap();
     assert_eq!((last.done_files, last.done_bytes), (2, 9));
 
+    let (monitor, control) = alex.monitor(quick());
+    let monitoring = tokio::spawn(monitor.run(|_| {}));
     write(kims, "Song/Song.als", "kim 2");
     write(alexs, "Song/Song.als", "alex 2");
+    assert_eq!(working_on(&kim, song).await, ["Alex"]);
+    drop(control);
+    monitoring.await.unwrap();
     kim.share(song, "louder", &no_progress).await.unwrap();
     let late = alex.share(song, "mine", &no_progress).await;
     assert!(matches!(late, Err(Error::NewerVersionExists)));

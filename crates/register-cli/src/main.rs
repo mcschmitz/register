@@ -68,6 +68,9 @@ enum Command {
     Info,
     /// List the projects.
     List,
+    /// Watch the register: tell others while you have unshared changes, and report newer
+    /// versions and who is working on what. Runs until stopped.
+    Watch,
     /// Show a project's state and the changes in its folder.
     Status { project: String },
     /// List a project's versions.
@@ -277,11 +280,12 @@ async fn on_register(
                     .map(|p| {
                         let local = p.local_version.map(|v| format!(", here v{v}"));
                         format!(
-                            "{}  v{}  {}{}",
+                            "{}  v{}  {}{}{}",
                             p.name,
                             p.latest.number,
                             to_text(&p.status),
-                            local.unwrap_or_default()
+                            local.unwrap_or_default(),
+                            activity_text(&p.activity)
                         )
                     })
                     .collect();
@@ -293,6 +297,16 @@ async fn on_register(
                 lines.join("\n")
             });
         }
+        Command::Watch => {
+            let (monitor, _control) = register.monitor(engine::Settings::default());
+            let json = out.json;
+            monitor
+                .run(move |update| match json {
+                    true => println!("{}", json!(update)),
+                    false => println!("{}", update_text(&update)),
+                })
+                .await;
+        }
         Command::Status { project } => {
             let detail = register.project(find(register, project).await?).await?;
             out.print(&detail, |d| {
@@ -300,6 +314,7 @@ async fn on_register(
                     format!("{}  {}", d.summary.name, to_text(&d.summary.status)),
                     format!("latest: {}", version_text(&d.summary.latest)),
                 ];
+                lines[0] += &activity_text(&d.summary.activity);
                 if let Some(local) = d.summary.local_version {
                     lines.push(format!("here: v{local}"));
                 }
@@ -626,6 +641,70 @@ fn version_text(v: &VersionInfo) -> String {
         text += &format!("  {}", v.message);
     }
     text
+}
+
+fn activity_text(activity: &[engine::Activity]) -> String {
+    let working: Vec<String> = (activity.iter())
+        .map(|a| {
+            format!(
+                "{} working since {}",
+                a.member.name,
+                a.since.format("%Y-%m-%d %H:%M")
+            )
+        })
+        .collect();
+    working.iter().map(|w| format!("  {w}")).collect()
+}
+
+fn update_text(update: &engine::ActivityUpdate) -> String {
+    use engine::ActivityUpdate as U;
+    match update {
+        U::Watching { watching: true } => "watching the register folder".into(),
+        U::Watching { watching: false } => {
+            "cannot watch the register folder; checking it regularly".into()
+        }
+        U::LocalChanges {
+            project,
+            has_changes,
+            others,
+        } => format!(
+            "{project}: {}{}",
+            if *has_changes {
+                "unshared changes"
+            } else {
+                "no unshared changes"
+            },
+            activity_text(others)
+        ),
+        U::Polled {
+            latest_changed,
+            newer_versions,
+            activity_changed,
+        } => {
+            let mut lines: Vec<String> = (latest_changed.iter())
+                .map(|l| format!("{}: latest is v{}", l.project, l.latest))
+                .collect();
+            lines.extend(newer_versions.iter().map(|n| {
+                format!(
+                    "{}: v{} is newer than v{} here",
+                    n.project, n.latest, n.local_version
+                )
+            }));
+            lines.extend(activity_changed.iter().map(|a| match a.others.is_empty() {
+                true => format!("{}: nobody else is working on it", a.project),
+                false => format!("{}:{}", a.project, activity_text(&a.others)),
+            }));
+            lines.join("\n")
+        }
+        U::Failed {
+            project: Some(project),
+            reason,
+        } => format!("{project}: {reason}"),
+        U::Failed {
+            project: None,
+            reason,
+        } => reason.clone(),
+    }
 }
 
 fn change_text(change: &FileChange) -> String {

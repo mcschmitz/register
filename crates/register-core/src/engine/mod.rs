@@ -2,6 +2,7 @@
 //! work with its projects through [`Register`]. Applications never pick ignore rules, take
 //! locks or combine the other modules themselves.
 
+mod activity;
 mod error;
 mod progress;
 mod projects;
@@ -10,6 +11,9 @@ mod view;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub use activity::{
+    Activity, ActivityUpdate, LatestVersion, Monitor, NewerVersion, ProjectActivity,
+};
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
@@ -21,6 +25,7 @@ pub use view::{
 };
 
 pub use crate::access::{InviteCode, Keychain, MemoryKeychain, OsKeychain};
+pub use crate::activity::{Control, Settings};
 pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath};
 pub use crate::profile::Warning;
 pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner};

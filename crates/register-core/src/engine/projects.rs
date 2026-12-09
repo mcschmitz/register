@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 use unicode_normalization::UnicodeNormalization;
 
+use super::activity::{Activity, ProjectActivity};
 use super::progress::{OnProgress, Phase, Reporter};
 use super::view::{
     Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange, FileProblem,
@@ -29,10 +30,13 @@ impl Register {
     /// Every project, including those in the trash, with its state on this computer.
     pub async fn projects(&self) -> Result<ProjectList> {
         let list = self.versions.projects().await?;
+        let working = &self.others_working().await?;
         let projects = stream::iter(&list.projects)
             .map(|project| async move {
                 let mut copy = self.versions.working_copy(project.id).await?;
-                Ok::<_, Error>(self.summary(&mut copy).await?.0)
+                let mut summary = self.summary(&mut copy).await?.0;
+                summary.activity = activity_of(working, project.id);
+                Ok::<_, Error>(summary)
             })
             .buffered(PARALLEL_PROJECTS)
             .try_collect()
@@ -79,6 +83,7 @@ impl Register {
                 }),
             }
         }
+        summary.activity = activity_of(&self.others_working().await?, project);
         if let Some(latest) = versions.first()
             && latest.number == summary.latest.number
         {
@@ -414,7 +419,6 @@ impl Register {
             ProjectState::NewerVersion => ProjectStatus::UpdateAvailable,
             ProjectState::LocalChangesAndNewerVersion => ProjectStatus::LocalChangesAndUpdate,
         };
-        // Who else is working on the project (#11) belongs here.
         let summary = ProjectSummary {
             id: copy.project(),
             name: latest.name.clone(),
@@ -424,6 +428,7 @@ impl Register {
             local_changes: has_local.then(|| (&status.changes).into()),
             trashed_at: latest.deleted.then_some(latest.created_at),
             folder,
+            activity: Vec::new(),
         };
         Ok((summary, status))
     }
@@ -482,6 +487,13 @@ impl Register {
         }
         Ok(native)
     }
+}
+
+fn activity_of(working: &[ProjectActivity], project: ProjectId) -> Vec<Activity> {
+    (working.iter())
+        .find(|working| working.project == project)
+        .map(|working| working.others.clone())
+        .unwrap_or_default()
 }
 
 /// Ignore rules come from the profile detected in the folder, on every scan.

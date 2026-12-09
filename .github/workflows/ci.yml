@@ -31,4 +31,4 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
-      - run: pnpm moon run :format :lint :test
+      - run: pnpm moon run :format :lint :test --force

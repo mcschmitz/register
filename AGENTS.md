@@ -26,9 +26,9 @@ moon toolchain plugins.
   level.
 - Comments and doc comments only where a name cannot say it. No header comments restating the
   file or function name.
-- Pull request descriptions: a few lines on what changed and what was not verified.
+- Before opening a pull request, read `.agents/rules/pull-requests.md`.
 - User-facing text avoids Git vocabulary and cloud jargon.
 - Never log, print or serialize credentials or invite codes.
-- CI runs Linux on pull requests (all three systems when labelled `all-platforms`) and Linux,
-  macOS and Windows on the default branch. Code touching paths,
-  file metadata or the keychain must be written for all three.
+- CI runs Linux on pull requests and on `main`. macOS and Windows run on pull requests labelled
+  `all-platforms`, and nightly (checks and desktop bundles) when `main` changed outside docs.
+  Code touching paths, file metadata or the keychain must be written for all three.

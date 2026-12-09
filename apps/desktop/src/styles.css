@@ -435,7 +435,7 @@ a {
 .split {
   display: grid;
   grid-template-columns: minmax(300px, 400px) 1fr;
-  height: calc(100vh - 56px);
+  height: calc(100vh - 56px - var(--banner, 0px));
 }
 
 .list-pane,
@@ -1311,4 +1311,174 @@ fieldset {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+}
+
+/* Trial, connection and register states */
+
+.shell.has-trial {
+  --banner: 33px;
+}
+
+.trial-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 33px;
+  padding: 0 16px;
+  overflow: hidden;
+  background: var(--changes-soft);
+  color: var(--changes);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border);
+}
+
+.trial-banner span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.connection-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 24px;
+  background: var(--idle-soft);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.register-card.is-unavailable {
+  align-items: flex-start;
+  box-shadow: none;
+  background: var(--surface-2);
+}
+
+.register-card.is-unavailable .register-icon {
+  background: var(--idle-soft);
+  color: var(--idle);
+}
+
+.register-card.is-unavailable .register-text {
+  gap: 2px;
+}
+
+.button-row.compact {
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.problem-text {
+  color: var(--danger);
+}
+
+.pane-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.project-row.is-unreadable .project-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.version.is-unreadable .version-number {
+  color: var(--muted);
+}
+
+.avatar-blank {
+  width: 28px;
+  height: 28px;
+  background: var(--idle-soft);
+  color: var(--idle);
+}
+
+/* Backups */
+
+.left-over-list {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.left-over {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 12px;
+  padding: 14px 16px;
+  box-shadow: none;
+}
+
+.left-over > .button-row {
+  grid-column: 2;
+  margin-top: 4px;
+}
+
+.left-over-text {
+  display: grid;
+  min-width: 0;
+}
+
+/* Joining and creating */
+
+.invite-details {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 12px;
+  margin: 8px 0 24px;
+  padding: 16px 18px;
+  box-shadow: none;
+}
+
+.invite-details > svg {
+  color: var(--accent);
+}
+
+.invite-details p + p {
+  margin-top: 4px;
+}
+
+.setup-command {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.setup-command code {
+  display: block;
+  max-width: 100%;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.step.plain {
+  padding-left: 22px;
+}
+
+.step.plain::before {
+  content: none;
+}
+
+form.steps > .button-row,
+form.steps > .notice {
+  margin-top: 16px;
+}
+
+form.steps > .field + .field {
+  margin-top: 12px;
 }

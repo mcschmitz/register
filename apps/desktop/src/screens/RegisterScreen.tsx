@@ -1,45 +1,51 @@
-import { FolderPlus } from "lucide-react";
+import { CloudOff, FolderPlus } from "lucide-react";
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
-import { href, navigate, type Route } from "../app/route";
+import { href, type Route } from "../app/route";
 import { useTasks } from "../app/tasks";
-import { useEngine, useLive } from "../engine/context";
-import type { ProjectSummary, RegisterSummary } from "../engine/types";
+import { useEngine, useLive, useUnreachable } from "../engine/context";
+import type { ProjectSummary, RegisterInfo } from "../engine/types";
 import { AddProjectDialog } from "../dialogs/AddProjectDialog";
-import { ConfirmFreeUpSpace, ConfirmMoveToTrash } from "../dialogs/ConfirmDialogs";
+import { ConfirmFreeUpSpace, ConfirmMoveToTrash, ConfirmPutBack } from "../dialogs/ConfirmDialogs";
 import { RestoreDialog } from "../dialogs/RestoreDialog";
 import { ShareDialog } from "../dialogs/ShareDialog";
 import { UpdateDialog } from "../dialogs/UpdateDialog";
 import { Skeleton, errorMessage } from "../ui/ui";
+import { Backups } from "./Backups";
 import { ProjectDetail } from "./ProjectDetail";
 import { ProjectList } from "./ProjectList";
 
 export type DialogRequest =
   | { kind: "add" }
-  | { kind: "share" | "update" | "free" | "trash"; project: ProjectSummary }
+  | { kind: "share" | "update" | "free" | "trash" | "put-back"; project: ProjectSummary }
   | { kind: "restore"; project: ProjectSummary; version: number };
 
 export interface Actions {
   open(request: DialogRequest): void;
   download(project: ProjectSummary): void;
-  putBack(project: ProjectSummary): void;
-  showInFileManager(project: ProjectSummary): void;
+  showInFileManager(path: string): void;
 }
 
 export function RegisterScreen({
   register,
-  registers,
+  showAllRegisters,
   route,
 }: {
-  register: RegisterSummary;
-  registers: RegisterSummary[];
-  route: Extract<Route, { screen: "register" | "trash" }>;
+  register: RegisterInfo;
+  showAllRegisters: boolean;
+  route: Extract<Route, { screen: "register" | "trash" | "backups" }>;
 }) {
   const engine = useEngine();
   const tasks = useTasks();
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
-  const projects = useLive((e) => e.listProjects(register.id), `projects:${register.id}`);
+  const projects = useLive(
+    (e) => e.listProjects(register.id),
+    `projects:${register.id}`,
+    register.id,
+  );
+  const unreachable = useUnreachable(register.id);
   const inTrash = route.screen === "trash";
+  const projectId = route.screen === "backups" ? undefined : route.projectId;
 
   const actions: Actions = {
     open: setDialog,
@@ -57,21 +63,10 @@ export function RegisterScreen({
           },
         );
     },
-    putBack(project) {
-      tasks
-        .run(project.id, "other", () => engine.putBack(register.id, project.id))
-        .then(
-          () => {
-            tasks.notify(`${project.name} is back in the list.`);
-            navigate({ screen: "register", registerId: register.id, projectId: project.id });
-          },
-          (error: unknown) => {
-            tasks.notify(errorMessage(error), "problem");
-          },
-        );
-    },
-    showInFileManager(project) {
-      void engine.showInFileManager(register.id, project.id);
+    showInFileManager(path) {
+      engine.showInFileManager(path).catch((error: unknown) => {
+        tasks.notify(errorMessage(error), "problem");
+      });
     },
   };
 
@@ -79,20 +74,22 @@ export function RegisterScreen({
     setDialog(null);
   };
 
+  const back =
+    route.screen === "register"
+      ? showAllRegisters
+        ? { href: href({ screen: "registers" }), label: "Registers" }
+        : undefined
+      : { href: href({ screen: "register", registerId: register.id }), label: "Projects" };
+  const title = inTrash ? "Trash" : route.screen === "backups" ? "Backups" : register.name;
+
   return (
     <>
       <TopBar
-        className={route.projectId ? "has-detail" : undefined}
-        back={
-          registers.length > 1 || inTrash
-            ? inTrash
-              ? { href: href({ screen: "register", registerId: register.id }), label: "Projects" }
-              : { href: href({ screen: "registers" }), label: "Registers" }
-            : undefined
-        }
-        title={<h1 className="topbar-title">{inTrash ? "Trash" : register.name}</h1>}
+        className={projectId ? "has-detail" : undefined}
+        back={back}
+        title={<h1 className="topbar-title">{title}</h1>}
         actions={
-          !inTrash && (
+          route.screen === "register" && (
             <button
               type="button"
               className="button button-primary"
@@ -106,20 +103,29 @@ export function RegisterScreen({
           )
         }
       />
-      {projects.state === "ready" ? (
-        <div className={route.projectId ? "split has-detail" : "split"}>
+      {unreachable && (
+        <p className="connection-note" role="status">
+          <CloudOff aria-hidden size={16} />
+          Register can’t reach the online storage right now. It keeps trying; check the internet
+          connection.
+        </p>
+      )}
+      {route.screen === "backups" ? (
+        <Backups register={register} actions={actions} />
+      ) : projects.state === "ready" ? (
+        <div className={projectId ? "split has-detail" : "split"}>
           <ProjectList
             register={register}
-            projects={projects.data}
-            selected={route.projectId}
+            list={projects.data}
+            selected={projectId}
             inTrash={inTrash}
             actions={actions}
           />
-          {route.projectId ? (
+          {projectId ? (
             <ProjectDetail
-              key={route.projectId}
+              key={projectId}
               register={register}
-              projectId={route.projectId}
+              projectId={projectId}
               inTrash={inTrash}
               actions={actions}
             />
@@ -172,6 +178,9 @@ export function RegisterScreen({
       )}
       {dialog?.kind === "trash" && (
         <ConfirmMoveToTrash register={register} project={dialog.project} onClose={close} />
+      )}
+      {dialog?.kind === "put-back" && (
+        <ConfirmPutBack register={register} project={dialog.project} onClose={close} />
       )}
     </>
   );

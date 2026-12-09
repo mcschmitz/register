@@ -5,7 +5,8 @@ export type Route =
   | { screen: "create" }
   | { screen: "join" }
   | { screen: "register"; registerId: string; projectId?: string }
-  | { screen: "trash"; registerId: string; projectId?: string };
+  | { screen: "trash"; registerId: string; projectId?: string }
+  | { screen: "backups"; registerId: string };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -16,6 +17,7 @@ export function parseRoute(hash: string): Route {
     if (third === "trash") {
       return { screen: "trash", registerId, projectId: parts[3] };
     }
+    if (third === "backups") return { screen: "backups", registerId };
     return { screen: "register", registerId, projectId: third === "p" ? projectId : undefined };
   }
   return { screen: "registers" };
@@ -33,6 +35,8 @@ export function href(route: Route): string {
       return route.projectId
         ? `#/r/${e(route.registerId)}/p/${e(route.projectId)}`
         : `#/r/${e(route.registerId)}`;
+    case "backups":
+      return `#/r/${e(route.registerId)}/backups`;
     case "trash":
       return route.projectId
         ? `#/r/${e(route.registerId)}/trash/${e(route.projectId)}`

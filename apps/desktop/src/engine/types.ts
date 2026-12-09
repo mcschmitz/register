@@ -1,8 +1,9 @@
-// The only way the UI reaches the engine. The browser build uses `MockEngine`; the
-// desktop build will implement this over Tauri commands (#9).
+// The only way the UI reaches the engine. The desktop build implements this over the Tauri
+// commands in `src-tauri/src/commands.rs`, which return `register_core::engine`'s types as
+// JSON; the browser build and the tests use `MockEngine`.
 //
-// Times are ISO 8601 strings, sizes are bytes, paths are `/`-separated and relative
-// to the project folder.
+// Times are ISO 8601 strings, sizes are bytes, paths inside a project are `/`-separated and
+// relative to the project folder. Absent values are `null`.
 
 export type RegisterId = string;
 export type ProjectId = string;
@@ -13,19 +14,41 @@ export interface Member {
   name: string;
 }
 
-export interface RegisterSummary {
+export interface AppInfo {
+  /** Started with a local folder standing in for the online storage. */
+  trial: boolean;
+}
+
+export type StorageProvider = "google" | "amazon" | "azure";
+
+/** Where a register is stored. */
+export interface Storage {
+  provider: StorageProvider;
+  name: string;
+  /** Set for services other than the provider's own. */
+  host: string | null;
+}
+
+export interface RegisterInfo {
   id: RegisterId;
   name: string;
   /** Local folder that holds the register's projects. */
   folder: string;
   me: Member;
   isOwner: boolean;
-  projectCount: number;
-  /** Projects that have a newer version or unshared changes. */
-  needsAttention: number;
-  /** Days a project stays in the trash before the owner's app erases it. */
-  trashRetentionDays: number;
+  storage: Storage;
 }
+
+/** A register in this computer's list. One that cannot be opened stays listed so it can be
+ * found again or removed. */
+export type RegisterEntry =
+  | { state: "open"; register: RegisterInfo }
+  | {
+      state: "unavailable";
+      folder: string;
+      reason: "folder-missing" | "no-access" | "damaged";
+      message: string;
+    };
 
 /** The local states from `docs/architecture.md`, plus the trash. */
 export type ProjectStatus =
@@ -36,23 +59,26 @@ export type ProjectStatus =
   | "local-changes-and-update"
   | "in-trash";
 
+export interface ChangeCounts {
+  added: number;
+  changed: number;
+  removed: number;
+}
+
 export interface VersionInfo {
   number: number;
   author: Member;
+  /** The author's clock. */
   createdAt: string;
+  /** When the online storage received it, where known. */
+  publishedAt: string | null;
   message: string;
-  restoredFrom?: number;
+  restoredFrom: number | null;
   /** This version moved the project to the trash. */
   deleted: boolean;
   /** Compared with the version before it. */
   changes: ChangeCounts;
   sizeBytes: number;
-}
-
-export interface ChangeCounts {
-  added: number;
-  changed: number;
-  removed: number;
 }
 
 /** Another member has unshared changes in this project. */
@@ -66,20 +92,45 @@ export interface ProjectSummary {
   name: string;
   status: ProjectStatus;
   latest: VersionInfo;
-  /** Version the local folder is based on; absent when not downloaded. */
-  localVersion?: number;
+  /** Version the local folder is based on; null when not downloaded. */
+  localVersion: number | null;
   /** Present for "local-changes" and "local-changes-and-update". */
-  localChanges?: ChangeCounts;
-  activity: Activity[];
+  localChanges: ChangeCounts | null;
   /** Present for "in-trash". */
-  trashedAt?: string;
+  trashedAt: string | null;
+  /** The project folder, when the project is on this computer. */
+  folder: string | null;
+  /** Other members with unshared changes. */
+  activity: Activity[];
+}
+
+/** A project whose latest version this app cannot read. */
+export interface UnreadableProject {
+  id: ProjectId;
+  latest: number;
+  reason: string;
+}
+
+export interface ProjectList {
+  /** Including those in the trash. */
+  projects: ProjectSummary[];
+  unreadable: UnreadableProject[];
+}
+
+export interface UnreadableVersion {
+  number: number;
+  publishedAt: string;
+  reason: string;
 }
 
 export interface ProjectDetail extends ProjectSummary {
   /** Newest first. */
   versions: VersionInfo[];
+  unreadableVersions: UnreadableVersion[];
   /** Unshared changes in the local folder compared with `localVersion`. */
   localFileChanges: FileChange[];
+  /** Files in the local folder that block sharing. */
+  problems: FileProblem[];
 }
 
 export type FileChangeKind = "added" | "changed" | "removed";
@@ -102,7 +153,19 @@ export interface FileProblem {
     | "unreadable"
     /** Changed while being read, usually because an app is still saving it. */
     | "still-being-saved";
-  otherPath?: string;
+  otherPath: string | null;
+}
+
+/** From the project's profile; never blocks sharing. `set` is a Live Set in the project. */
+export type Warning =
+  | { kind: "sample_outside_project"; set: string; sample: string; pack: string | null }
+  | { kind: "sample_missing"; set: string; sample: string }
+  | { kind: "set_unreadable"; set: string; reason: string };
+
+export interface LiveSetInfo {
+  path: string;
+  /** Null when the set could not be read. Members with an older Live cannot open it. */
+  savedWith: { major: number; minor: number; patch: number } | null;
 }
 
 export interface SharePreview {
@@ -111,31 +174,39 @@ export interface SharePreview {
   changes: FileChange[];
   uploadBytes: number;
   problems: FileProblem[];
-}
-
-export interface Conflict {
-  path: string;
-  /** Who made the other change. */
-  theirs: Member;
-  mineModifiedAt: string;
+  warnings: Warning[];
+  liveSets: LiveSetInfo[];
 }
 
 export type ConflictChoice = "keep-both" | "keep-mine" | "take-theirs";
+
+export interface Conflict {
+  path: string;
+  /** Who shared the newer version. */
+  theirs: Member;
+  /** Null when you removed the file. */
+  mineModifiedAt: string | null;
+  /** Null when they removed the file. */
+  theirsSizeBytes: number | null;
+  choice: ConflictChoice;
+  /** Where your file is kept with "keep-both". */
+  copy: string | null;
+}
 
 /** What "get latest" or "restore" would do to the local folder. */
 export interface ChangePreview {
   /** Version the folder will match afterwards. */
   targetVersion: number;
-  /** Changes to the local folder. */
   changes: FileChange[];
-  /** Local files with unshared content that will be replaced or removed; the engine
-   * moves them to the register's backup folder first. */
+  /** Local files with unshared content that will be replaced or removed; they go to a
+   * backup first. */
   backedUp: string[];
-  /** Local changes that stay as they are (update only). */
+  /** Local changes that stay as they are. */
   keptLocal: string[];
-  /** Files both sides changed (update only). Default resolution is "keep-both". */
   conflicts: Conflict[];
   downloadBytes: number;
+  /** Whether a restore shares a new version; false when the latest already matches. */
+  publishes: boolean;
 }
 
 /** A folder inside the register that is not a project yet. */
@@ -143,6 +214,58 @@ export interface NewFolder {
   name: string;
   fileCount: number;
   sizeBytes: number;
+}
+
+/** Files the app moved aside because nobody else had their content. */
+export interface BackupInfo {
+  id: string;
+  createdAt: string;
+  folder: string;
+  /** Relative to `folder`; the first part is the project folder. */
+  files: string[];
+  sizeBytes: number;
+}
+
+/** Content an interrupted download or update left behind. */
+export interface StagedContent {
+  project: ProjectId;
+  sizeBytes: number;
+  folder: string;
+}
+
+export interface LeftOver {
+  backupsFolder: string;
+  /** Oldest first. */
+  backups: BackupInfo[];
+  staged: StagedContent[];
+}
+
+/** After a download or an update. */
+export interface Applied {
+  version: number;
+  /** Where files with unshared content went, if any had to make way. */
+  backup: BackupInfo | null;
+}
+
+export interface Restored {
+  /** The new version, or the latest when it already had this content. */
+  version: VersionInfo;
+  published: boolean;
+  backup: BackupInfo | null;
+}
+
+export interface InviteDetails {
+  register: RegisterId;
+  registerName: string;
+  /** Who the owner invited; joining makes this computer act as them. */
+  member: Member;
+  storage: Storage;
+}
+
+export interface StorageSetup {
+  url: string;
+  /** To run on the page at `url`. */
+  command: string;
 }
 
 export interface Progress {
@@ -155,38 +278,48 @@ export interface Progress {
 
 export type OnProgress = (progress: Progress) => void;
 
-export type StorageProvider = "google" | "amazon" | "azure";
-
 export interface CreateRegisterInput {
   name: string;
-  folder: string;
   myName: string;
-  provider: StorageProvider;
-  /** Code the provider's setup page shows at the end. */
+  folder: string;
+  /** Empty in a trial. */
   setupCode: string;
 }
 
-export interface JoinRegisterInput {
-  inviteCode: string;
-  passphrase?: string;
-  folder: string;
-  myName: string;
-}
+/** What a register's background monitor reports. */
+export type ActivityUpdate =
+  | { type: "watching"; watching: boolean }
+  | { type: "local-changes"; project: ProjectId; hasChanges: boolean; others: Activity[] }
+  | {
+      type: "polled";
+      latestChanged: { project: ProjectId; latest: number }[];
+      newerVersions: { project: ProjectId; localVersion: number; latest: number }[];
+      activityChanged: { project: ProjectId; others: Activity[] }[];
+    }
+  | { type: "failed"; project: ProjectId | null; reason: string };
 
 export type EngineEvent =
-  { type: "registers-changed" } | { type: "projects-changed"; registerId: RegisterId };
+  | { type: "registers-changed" }
+  /** The app changed a register's projects itself. */
+  | { type: "projects-changed"; register: RegisterId }
+  | { type: "activity"; register: RegisterId; update: ActivityUpdate };
 
 export type EngineErrorKind =
-  /** Someone shared a version first; get it, then share again. */
   | "newer-version-exists"
-  /** Some files block sharing; see `SharePreview.problems`. */
   | "blocked-by-files"
   | "offline"
   | "invite-code-invalid"
+  | "passphrase-needed"
   | "passphrase-wrong"
   | "setup-code-invalid"
+  | "already-joined"
+  | "not-joined"
+  | "folder-in-use"
   | "folder-not-empty"
-  | "unknown";
+  | "unshared-changes"
+  | "choose-folder"
+  | "trial-mode"
+  | (string & {});
 
 export class EngineError extends Error {
   constructor(
@@ -199,20 +332,29 @@ export class EngineError extends Error {
 }
 
 export interface Engine {
-  listRegisters(): Promise<RegisterSummary[]>;
-  /** Opens the provider's page that sets up storage and shows a setup code. */
-  openStorageSetup(provider: StorageProvider): Promise<void>;
-  createRegister(input: CreateRegisterInput): Promise<RegisterSummary>;
-  joinRegister(input: JoinRegisterInput): Promise<RegisterSummary>;
-  /** Native folder picker; `null` when cancelled. */
+  appInfo(): Promise<AppInfo>;
+  listRegisters(): Promise<RegisterEntry[]>;
+  /** Opens the provider's setup page and returns the command to run there. */
+  openStorageSetup(provider: StorageProvider): Promise<StorageSetup>;
+  /** Native folder picker; `null` when cancelled. Only folders chosen here can become
+   * registers. */
   chooseFolder(): Promise<string | null>;
+  createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
+  /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
+   * let go of it. */
+  checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;
+  forgetInvite(): Promise<void>;
+  /** Joins with the invite code last checked. */
+  joinRegister(folder: string): Promise<RegisterInfo>;
+  /** Points a register that could not be opened at the folder it is in now. */
+  locateRegister(oldFolder: string, folder: string): Promise<RegisterInfo>;
+  /** Takes a register that cannot be opened off the list; its files stay. */
+  forgetRegister(folder: string): Promise<void>;
+  /** Opens a folder inside an open register in the file manager. */
+  showInFileManager(path: string): Promise<void>;
 
-  /** All projects, including those in the trash. */
-  listProjects(register: RegisterId): Promise<ProjectSummary[]>;
+  listProjects(register: RegisterId): Promise<ProjectList>;
   getProject(register: RegisterId, project: ProjectId): Promise<ProjectDetail>;
-  showInFileManager(register: RegisterId, project: ProjectId): Promise<void>;
-  /** Opens the register's backup folder in the file manager. */
-  showBackups(register: RegisterId): Promise<void>;
 
   listNewFolders(register: RegisterId): Promise<NewFolder[]>;
   previewAddProject(register: RegisterId, folderName: string): Promise<SharePreview>;
@@ -223,7 +365,7 @@ export interface Engine {
     onProgress: OnProgress,
   ): Promise<ProjectSummary>;
 
-  download(register: RegisterId, project: ProjectId, onProgress: OnProgress): Promise<void>;
+  download(register: RegisterId, project: ProjectId, onProgress: OnProgress): Promise<Applied>;
 
   previewShare(register: RegisterId, project: ProjectId): Promise<SharePreview>;
   /** Rejects with "newer-version-exists" if someone shared first. */
@@ -234,14 +376,20 @@ export interface Engine {
     onProgress: OnProgress,
   ): Promise<VersionInfo>;
 
-  previewUpdate(register: RegisterId, project: ProjectId): Promise<ChangePreview>;
-  /** Conflicts without an entry in `choices` are resolved with "keep-both". */
-  update(
+  /** Conflicts without an entry in `choices` keep both files. */
+  previewUpdate(
     register: RegisterId,
     project: ProjectId,
     choices: Record<string, ConflictChoice>,
+  ): Promise<ChangePreview>;
+  /** Brings the folder to `targetVersion`, the version the preview showed. */
+  update(
+    register: RegisterId,
+    project: ProjectId,
+    targetVersion: number,
+    choices: Record<string, ConflictChoice>,
     onProgress: OnProgress,
-  ): Promise<void>;
+  ): Promise<Applied>;
 
   previewRestore(register: RegisterId, project: ProjectId, version: number): Promise<ChangePreview>;
   /** Makes the folder match `version` and shares that as a new version. */
@@ -249,14 +397,24 @@ export interface Engine {
     register: RegisterId,
     project: ProjectId,
     version: number,
+    message: string,
     onProgress: OnProgress,
-  ): Promise<VersionInfo>;
+  ): Promise<Restored>;
 
-  /** Removes the local files; unshared changes go to the backup folder first. */
-  freeUpSpace(register: RegisterId, project: ProjectId): Promise<void>;
+  /** Removes the local files. Refused with "unshared-changes" unless `discardUnshared`; those
+   * changes then stay in the returned backup. */
+  freeUpSpace(
+    register: RegisterId,
+    project: ProjectId,
+    discardUnshared: boolean,
+  ): Promise<BackupInfo | null>;
   /** Leaves every member's local copy in place until they free up the space. */
-  moveToTrash(register: RegisterId, project: ProjectId): Promise<void>;
-  putBack(register: RegisterId, project: ProjectId): Promise<void>;
+  moveToTrash(register: RegisterId, project: ProjectId, message: string): Promise<VersionInfo>;
+  putBack(register: RegisterId, project: ProjectId, message: string): Promise<VersionInfo>;
+
+  listLeftOver(register: RegisterId): Promise<LeftOver>;
+  removeBackup(register: RegisterId, id: string): Promise<void>;
+  removeStaged(register: RegisterId, project: ProjectId): Promise<void>;
 
   subscribe(listener: (event: EngineEvent) => void): () => void;
 }

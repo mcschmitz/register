@@ -1,4 +1,4 @@
-import type { ChangeCounts } from "./engine/types";
+import type { ChangeCounts, Storage } from "./engine/types";
 
 const units = ["bytes", "KB", "MB", "GB", "TB"];
 
@@ -79,3 +79,16 @@ export const fileManagerName = /Mac/i.test(navigator.userAgent)
   : /Win/i.test(navigator.userAgent)
     ? "File Explorer"
     : "your files";
+
+const providerNames: Record<Storage["provider"], string> = {
+  google: "Google Cloud",
+  amazon: "Amazon Web Services",
+  azure: "Microsoft Azure",
+};
+
+/** Where a register's files are kept, to finish “Its files are kept …”. */
+export function describeStorage(storage: Storage, trial: boolean): string {
+  if (trial) return "in the trial folder on this computer";
+  const company = storage.host ? `at ${storage.host}` : `with ${providerNames[storage.provider]}`;
+  return `${company}, in the storage space “${storage.name}”`;
+}

@@ -262,6 +262,28 @@ multipart uploads left unfinished for 7 days. New service accounts and grants ta
 minutes to apply; the app retries policy writes and key creation while a new account is not
 visible yet.
 
+## Desktop app
+
+The app keeps its own list of register folders in its data folder (only folders, never
+credentials) and opens each at start. A folder that has moved or lost its access stays in the list
+as unavailable, so it can be found again or removed. Only one copy of the app runs at a time.
+
+The window reaches the engine only through the Tauri commands in
+`apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
+those commands and nothing else. Paths from the window are checked in Rust before use: a new
+register's folder must have been picked in the native folder dialog, and folders to show in the
+file manager must lie inside an open register. An invite or setup code passes through the window
+once: the engine keeps a checked invite code until joining, so the window can drop it.
+
+Each open register runs one activity monitor; its updates and the progress of transfers reach the
+window through Tauri channels. Polling slows to every five minutes while the window is in the
+background and runs at once when it returns. Engine errors become a kind and a plain message that
+says what to do next.
+
+`--local-storage` and `--local-keychain` start a trial: a folder stands in for the bucket, real
+setup and invite codes are refused, the window says so, and the list of registers is kept in the
+keychain folder, so each simulated computer has its own.
+
 ## Code layout
 
 ```
@@ -275,8 +297,8 @@ setup/google           Cloud Shell script that creates the owner's bucket and ad
 Applications open, create and join register folders through `engine::Engine` and work with
 projects through `engine::Register`, which also starts the activity monitor; they never choose
 ignore rules, take locks or combine the other modules. The keychain and the storage provider are passed in as trait objects, so tests and
-the command line's `--local-storage` mode, which stands a local folder in for the bucket, swap
-them out. The `two_members` test runs two members through the facade against a local folder.
+the `--local-storage` mode of the command line and the app, which stands a local folder in for
+the bucket (`engine::local`), swap them out. The `two_members` test runs two members through the facade against a local folder.
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.

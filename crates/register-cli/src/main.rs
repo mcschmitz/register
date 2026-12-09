@@ -1,5 +1,3 @@
-mod local;
-
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
@@ -10,7 +8,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
     self, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange, FileProblem,
     OwnerSetup, Phase, ProjectId, Register, RelPath, Secret, SharePreview, StorageProvider,
-    VersionInfo, Warning,
+    VersionInfo, Warning, local,
 };
 use serde::Serialize;
 use serde_json::json;

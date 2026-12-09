@@ -1,8 +1,14 @@
-import { Trash2 } from "lucide-react";
+import { Archive, FileWarning, Trash2 } from "lucide-react";
 import { href } from "../app/route";
 import { useTasks } from "../app/tasks";
-import type { ProjectStatus, ProjectSummary, RegisterSummary } from "../engine/types";
-import { daysSince, formatClock, formatWhen } from "../format";
+import type {
+  ProjectList as List,
+  ProjectStatus,
+  ProjectSummary,
+  RegisterInfo,
+  UnreadableProject,
+} from "../engine/types";
+import { formatClock, formatWhen } from "../format";
 import { ProgressBar, StatusBadge } from "../ui/ui";
 import { primaryAction } from "./primaryAction";
 import type { Actions } from "./RegisterScreen";
@@ -18,25 +24,25 @@ const groups: { title: string; statuses: ProjectStatus[] }[] = [
 
 export function ProjectList({
   register,
-  projects,
+  list,
   selected,
   inTrash,
   actions,
 }: {
-  register: RegisterSummary;
-  projects: ProjectSummary[];
+  register: RegisterInfo;
+  list: List;
   selected?: string;
   inTrash: boolean;
   actions: Actions;
 }) {
-  const trashed = projects.filter((p) => p.status === "in-trash");
+  const trashed = list.projects.filter((p) => p.status === "in-trash");
 
   if (inTrash) {
     return (
       <main className="list-pane" aria-label="Trash">
         <p className="muted pane-intro">
-          Projects stay here for {register.trashRetentionDays} days. Anyone in the register can put
-          them back.
+          Anyone in the register can put these projects back. Files on each computer stay until that
+          person frees up the space.
         </p>
         {trashed.length === 0 ? (
           <p className="empty-note">The trash is empty.</p>
@@ -57,10 +63,10 @@ export function ProjectList({
     );
   }
 
-  const live = projects.filter((p) => p.status !== "in-trash");
+  const live = list.projects.filter((p) => p.status !== "in-trash");
   return (
     <main className="list-pane" aria-label="Projects">
-      {live.length === 0 && (
+      {live.length === 0 && list.unreadable.length === 0 && (
         <div className="empty-note">
           <p>
             <strong>No projects yet.</strong>
@@ -97,13 +103,45 @@ export function ProjectList({
           </section>
         );
       })}
-      {trashed.length > 0 && (
-        <a className="trash-link" href={href({ screen: "trash", registerId: register.id })}>
-          <Trash2 aria-hidden size={16} />
-          Trash · {trashed.length}
-        </a>
+      {list.unreadable.length > 0 && (
+        <section className="project-group">
+          <h2 className="group-title">Can’t be read</h2>
+          <ul className="project-list">
+            {list.unreadable.map((project) => (
+              <UnreadableRow key={project.id} project={project} />
+            ))}
+          </ul>
+        </section>
       )}
+      <div className="pane-links">
+        {trashed.length > 0 && (
+          <a className="trash-link" href={href({ screen: "trash", registerId: register.id })}>
+            <Trash2 aria-hidden size={16} />
+            Trash · {trashed.length}
+          </a>
+        )}
+        <a className="trash-link" href={href({ screen: "backups", registerId: register.id })}>
+          <Archive aria-hidden size={16} />
+          Backups
+        </a>
+      </div>
     </main>
+  );
+}
+
+function UnreadableRow({ project }: { project: UnreadableProject }) {
+  return (
+    <li className="project-row is-unreadable">
+      <div className="project-row-main">
+        <span className="project-name">
+          <FileWarning aria-hidden size={16} /> A project this app can’t read
+        </span>
+        <p className="project-meta muted">
+          Its version {project.latest} can’t be read here: {project.reason}. Updating Register
+          usually helps. The other projects aren’t affected.
+        </p>
+      </div>
+    </li>
   );
 }
 
@@ -113,7 +151,7 @@ function ProjectRow({
   selected,
   actions,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   project: ProjectSummary;
   selected: boolean;
   actions: Actions;
@@ -125,7 +163,6 @@ function ProjectRow({
     project.status === "in-trash"
       ? ({ screen: "trash", registerId: register.id, projectId: project.id } as const)
       : ({ screen: "register", registerId: register.id, projectId: project.id } as const);
-  const others = project.activity.filter((a) => a.member.id !== register.me.id);
   const latestByOther = project.latest.author.id !== register.me.id;
 
   return (
@@ -141,10 +178,10 @@ function ProjectRow({
         <StatusBadge status={project.status} />
         <p className="project-meta muted">
           {project.status === "in-trash" && project.trashedAt
-            ? `Moved to the trash ${formatWhen(project.trashedAt)} · removed for good in ${Math.max(0, register.trashRetentionDays - daysSince(project.trashedAt))} days`
-            : `Version ${project.latest.number} · ${latestByOther ? project.latest.author.name : "You"} · ${formatWhen(project.latest.createdAt)}`}
+            ? `Moved to the trash ${formatWhen(project.trashedAt)} by ${latestByOther ? project.latest.author.name : "you"}`
+            : `Version ${project.latest.number} · ${latestByOther ? project.latest.author.name : "You"} · ${formatWhen(project.latest.publishedAt ?? project.latest.createdAt)}`}
         </p>
-        {others.map((activity) => (
+        {project.activity.map((activity) => (
           <p key={activity.member.id} className="activity">
             <span className="activity-dot" aria-hidden />
             {activity.member.name} has been working on this since {formatClock(activity.since)}

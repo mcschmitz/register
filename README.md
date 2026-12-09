@@ -16,3 +16,30 @@ On Linux, building the desktop app also needs the WebKitGTK packages
 pnpm install
 pnpm moon run :format :lint :test
 ```
+
+`pnpm --filter @register/desktop dev` serves the app's screens in a browser with made-up projects
+(add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start).
+
+## Trying the app without a cloud account
+
+Started with `--local-storage` and `--local-keychain`, the app keeps registers in a folder on this
+computer instead of a bucket, and marks its window as a trial. It refuses real setup and invite
+codes in this mode. Each `--local-keychain` folder stands for one computer and holds its list of
+registers, so two members can run side by side:
+
+```bash
+cd apps/desktop
+pnpm tauri build --debug --no-bundle
+../../target/debug/register-desktop --local-storage /tmp/trial/storage --local-keychain /tmp/trial/alex
+```
+
+Create a register in the app (no setup code is needed in a trial). The members screen is not built
+yet, so invite with the command line, which uses the same placeholders:
+
+```bash
+cargo run -p register-cli -- --local-storage /tmp/trial/storage --local-keychain /tmp/trial/alex \
+  -C <register folder> invite Mia
+../../target/debug/register-desktop --local-storage /tmp/trial/storage --local-keychain /tmp/trial/mia
+```
+
+and paste the code into "Join with an invite code" in the second window.

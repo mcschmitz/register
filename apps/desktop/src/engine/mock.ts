@@ -1,5 +1,8 @@
 import {
   EngineError,
+  type Applied,
+  type AppInfo,
+  type BackupInfo,
   type ChangeCounts,
   type ChangePreview,
   type ConflictChoice,
@@ -8,16 +11,25 @@ import {
   type EngineEvent,
   type FileChange,
   type FileProblem,
-  type JoinRegisterInput,
+  type InviteDetails,
+  type LeftOver,
+  type LiveSetInfo,
   type Member,
   type NewFolder,
   type OnProgress,
   type ProjectDetail,
+  type ProjectList,
   type ProjectStatus,
   type ProjectSummary,
-  type RegisterSummary,
+  type RegisterEntry,
+  type RegisterInfo,
+  type Restored,
   type SharePreview,
+  type StagedContent,
+  type StorageSetup,
+  type UnreadableProject,
   type VersionInfo,
+  type Warning,
 } from "./types";
 
 // In-memory stand-in for the engine. It keeps real file lists per version and per local
@@ -50,115 +62,219 @@ interface MockProject {
   activity: { member: Member; since: string }[];
   /** The next share loses the race against another member. */
   loseNextShareTo?: Member;
+  /** Versions this app cannot read. */
+  unreadable?: number[];
+  /** What the project's profile says before sharing. */
+  warnings?: Warning[];
 }
 
 interface MockRegister {
-  summary: Omit<RegisterSummary, "projectCount" | "needsAttention">;
+  info: RegisterInfo;
   projects: MockProject[];
-  newFolders: (NewFolder & { files: Files })[];
+  unreadable: UnreadableProject[];
+  newFolders: (NewFolder & { files: Files; warnings?: Warning[] })[];
+  backups: BackupInfo[];
+  staged: StagedContent[];
 }
 
 export interface MockOptions {
   scenario?: "demo" | "empty";
   /** Multiplies simulated transfer time; 0 finishes at once. */
   delayScale?: number;
+  trial?: boolean;
 }
+
+const INVITED_REGISTER = "Tour Rehearsals";
 
 export class MockEngine implements Engine {
   private registers: MockRegister[];
+  private unavailable: Extract<RegisterEntry, { state: "unavailable" }>[];
   private listeners = new Set<(event: EngineEvent) => void>();
   private readonly delayScale: number;
+  private readonly trial: boolean;
+  private invite: { code: string } | null = null;
   private nextId = 1;
 
   constructor(options: MockOptions = {}) {
     this.delayScale = options.delayScale ?? 1;
-    this.registers = options.scenario === "empty" ? [] : demoRegisters();
+    this.trial = options.trial ?? false;
+    const demo = options.scenario !== "empty";
+    this.registers = demo ? demoRegisters() : [];
+    this.unavailable = demo
+      ? [
+          {
+            state: "unavailable",
+            folder: "/Volumes/Backup Drive/Studio Archive",
+            reason: "folder-missing",
+            message:
+              "This folder isn’t a register folder. If you moved the register, choose where it is now.",
+          },
+        ]
+      : [];
   }
 
-  listRegisters(): Promise<RegisterSummary[]> {
-    return this.settle(this.registers.map(registerSummary));
+  appInfo(): Promise<AppInfo> {
+    return this.settle({ trial: this.trial });
   }
 
-  openStorageSetup(): Promise<void> {
-    return this.settle(undefined);
+  listRegisters(): Promise<RegisterEntry[]> {
+    return this.settle([
+      ...this.registers.map((r): RegisterEntry => ({ state: "open", register: r.info })),
+      ...this.unavailable,
+    ]);
   }
 
-  async createRegister(input: CreateRegisterInput): Promise<RegisterSummary> {
-    await this.wait(600);
-    if (input.setupCode.trim().length < 12) {
-      throw new EngineError("setup-code-invalid", "That setup code is not complete.");
-    }
-    const register: MockRegister = {
-      summary: {
-        id: this.id("reg"),
-        name: input.name,
-        folder: input.folder,
-        me: { id: this.id("mem"), name: input.myName },
-        isOwner: true,
-        trashRetentionDays: 30,
-      },
-      projects: [],
-      newFolders: [],
-    };
-    this.registers.push(register);
-    this.emit({ type: "registers-changed" });
-    return registerSummary(register);
-  }
-
-  async joinRegister(input: JoinRegisterInput): Promise<RegisterSummary> {
-    await this.wait(600);
-    const code = input.inviteCode.trim();
-    if (code.length < 20) {
-      throw new EngineError("invite-code-invalid", "That invite code is not complete.");
-    }
-    if (code.startsWith("P") && !input.passphrase) {
-      throw new EngineError("passphrase-wrong", "This invite code needs its passphrase.");
-    }
-    const register: MockRegister = {
-      summary: {
-        id: this.id("reg"),
-        name: "Tour Rehearsals",
-        folder: input.folder,
-        me: { id: this.id("mem"), name: input.myName },
-        isOwner: false,
-        trashRetentionDays: 30,
-      },
-      projects: [
-        project("Opening Set", [
-          version(1, ALEX, hoursAgo(50), "Running order for the first half", {
-            "Opening Set.als": file(4_800_000, "a"),
-            "Samples/Imported/Crowd intro.wav": file(31_000_000, "a"),
-          }),
-        ]),
-      ],
-      newFolders: [],
-    };
-    this.registers.push(register);
-    this.emit({ type: "registers-changed" });
-    return registerSummary(register);
+  openStorageSetup(): Promise<StorageSetup> {
+    return this.settle({
+      url: "https://shell.cloud.google.com/?show=terminal",
+      command: "echo IyEvYmluL2Jhc2gK… | base64 -d | bash",
+    });
   }
 
   chooseFolder(): Promise<string | null> {
     return this.settle("/Users/mia/Music/Register");
   }
 
-  listProjects(registerId: string): Promise<ProjectSummary[]> {
-    return this.settle(this.register(registerId).projects.map(projectSummary));
+  async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
+    await this.wait(600);
+    if (this.trial ? input.setupCode !== "" : input.setupCode.trim().length < 12) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "The setup code is incomplete or was changed. Copy the whole code again.",
+      );
+    }
+    const register = emptyRegister({
+      id: this.id("reg"),
+      name: input.name,
+      folder: input.folder,
+      me: { id: this.id("mem"), name: input.myName },
+      isOwner: true,
+      storage: { provider: "google", name: "register-mia-7f3k", host: null },
+    });
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return register.info;
   }
 
-  getProject(registerId: string, projectId: string): Promise<ProjectDetail> {
-    const p = this.project(registerId, projectId);
-    const versions = [...p.versions].reverse().map((v) => versionInfo(p, v));
-    const localFileChanges = p.local ? diff(versionFiles(p, p.local.base), p.local.files) : [];
-    return this.settle({ ...projectSummary(p), versions, localFileChanges });
+  async checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails> {
+    await this.wait(300);
+    const code = inviteCode.trim();
+    this.invite = null;
+    if (code.length < 20) {
+      throw new EngineError(
+        "invite-code-invalid",
+        "The invite code is incomplete or was changed. Copy the whole code again.",
+      );
+    }
+    if (code.startsWith("P") && !passphrase) {
+      throw new EngineError(
+        "passphrase-needed",
+        "This invite code is protected by a passphrase. Enter the passphrase you were given.",
+      );
+    }
+    this.invite = { code };
+    return {
+      register: "reg-tour",
+      registerName: INVITED_REGISTER,
+      member: { id: "mem-mia-tour", name: "Mia" },
+      storage: { provider: "google", name: "register-alex-q2v8", host: null },
+    };
+  }
+
+  forgetInvite(): Promise<void> {
+    this.invite = null;
+    return this.settle(undefined);
+  }
+
+  async joinRegister(folder: string): Promise<RegisterInfo> {
+    await this.wait(600);
+    if (!this.invite) {
+      throw new EngineError(
+        "invite-code-invalid",
+        "Paste the invite code again, then check where it leads.",
+      );
+    }
+    this.invite = null;
+    const register = emptyRegister({
+      id: "reg-tour",
+      name: INVITED_REGISTER,
+      folder,
+      me: { id: "mem-mia-tour", name: "Mia" },
+      isOwner: false,
+      storage: { provider: "google", name: "register-alex-q2v8", host: null },
+    });
+    register.projects.push(
+      project(
+        "Opening Set",
+        [
+          version(1, ALEX, hoursAgo(50), "Running order for the first half", {
+            "Opening Set.als": file(4_800_000, "a"),
+            "Samples/Imported/Crowd intro.wav": file(31_000_000, "a"),
+          }),
+        ],
+        "none",
+      ),
+    );
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return register.info;
+  }
+
+  async locateRegister(oldFolder: string, folder: string): Promise<RegisterInfo> {
+    await this.wait(200);
+    this.unavailable = this.unavailable.filter((entry) => entry.folder !== oldFolder);
+    const register = emptyRegister({
+      id: this.id("reg"),
+      name: "Studio Archive",
+      folder,
+      me: ME,
+      isOwner: true,
+      storage: { provider: "google", name: "register-mia-archive", host: null },
+    });
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return register.info;
+  }
+
+  forgetRegister(folder: string): Promise<void> {
+    this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
+    this.emit({ type: "registers-changed" });
+    return this.settle(undefined);
   }
 
   showInFileManager(): Promise<void> {
     return this.settle(undefined);
   }
 
-  showBackups(): Promise<void> {
-    return this.settle(undefined);
+  listProjects(registerId: string): Promise<ProjectList> {
+    const register = this.register(registerId);
+    return this.settle({
+      projects: register.projects.map((p) => projectSummary(register, p)),
+      unreadable: register.unreadable,
+    });
+  }
+
+  getProject(registerId: string, projectId: string): Promise<ProjectDetail> {
+    const register = this.register(registerId);
+    const p = this.project(registerId, projectId);
+    const unreadable = new Set(p.unreadable);
+    const versions = [...p.versions]
+      .reverse()
+      .filter((v) => !unreadable.has(v.number))
+      .map((v) => versionInfo(p, v));
+    const unreadableVersions = [...unreadable].map((number) => ({
+      number,
+      publishedAt: p.versions[number - 1]?.createdAt ?? now(),
+      reason: "it was shared by a newer version of Register",
+    }));
+    const localFileChanges = p.local ? diff(versionFiles(p, p.local.base), p.local.files) : [];
+    return this.settle({
+      ...projectSummary(register, p),
+      versions,
+      unreadableVersions,
+      localFileChanges,
+      problems: p.local ? problems(p.local.files) : [],
+    });
   }
 
   listNewFolders(registerId: string): Promise<NewFolder[]> {
@@ -179,6 +295,8 @@ export class MockEngine implements Engine {
       changes,
       uploadBytes: sum(changes),
       problems: problems(folder.files),
+      warnings: folder.warnings ?? [],
+      liveSets: liveSets(folder.files),
     });
   }
 
@@ -201,7 +319,7 @@ export class MockEngine implements Engine {
       versions: [
         {
           number: 1,
-          author: register.summary.me,
+          author: register.info.me,
           createdAt: now(),
           message,
           deleted: false,
@@ -214,15 +332,16 @@ export class MockEngine implements Engine {
     register.projects.push(p);
     register.newFolders = register.newFolders.filter((f) => f.name !== folderName);
     this.changed(registerId);
-    return projectSummary(p);
+    return projectSummary(register, p);
   }
 
-  async download(registerId: string, projectId: string, onProgress: OnProgress): Promise<void> {
+  async download(registerId: string, projectId: string, onProgress: OnProgress): Promise<Applied> {
     const p = this.project(registerId, projectId);
     const latest = latestVersion(p);
     await this.transfer("downloading", diff(new Map(), latest.files), onProgress);
     p.local = { base: latest.number, files: new Map(latest.files) };
     this.changed(registerId);
+    return { version: latest.number, backup: null };
   }
 
   previewShare(registerId: string, projectId: string): Promise<SharePreview> {
@@ -234,6 +353,8 @@ export class MockEngine implements Engine {
       changes,
       uploadBytes: sum(changes.filter((c) => c.kind !== "removed")),
       problems: problems(local.files),
+      warnings: p.warnings ?? [],
+      liveSets: liveSets(local.files),
     });
   }
 
@@ -247,7 +368,10 @@ export class MockEngine implements Engine {
     const p = this.project(registerId, projectId);
     const local = requireLocal(p);
     if (local.base !== latestVersion(p).number) {
-      throw new EngineError("newer-version-exists", "There is a newer version. Get it first.");
+      throw new EngineError(
+        "newer-version-exists",
+        "Someone shared a newer version first. Get it, then try again.",
+      );
     }
     if (problems(local.files).length > 0) {
       throw new EngineError("blocked-by-files", "Some files need your attention first.");
@@ -265,12 +389,12 @@ export class MockEngine implements Engine {
       this.changed(registerId);
       throw new EngineError(
         "newer-version-exists",
-        `${winner.name} shared a version a moment ago.`,
+        "Someone shared a newer version first. Get it, then try again.",
       );
     }
     const record: VersionRecord = {
       number: p.versions.length + 1,
-      author: register.summary.me,
+      author: register.info.me,
       createdAt: now(),
       message,
       deleted: false,
@@ -282,26 +406,34 @@ export class MockEngine implements Engine {
     return versionInfo(p, record);
   }
 
-  previewUpdate(registerId: string, projectId: string): Promise<ChangePreview> {
+  previewUpdate(
+    registerId: string,
+    projectId: string,
+    choices: Record<string, ConflictChoice>,
+  ): Promise<ChangePreview> {
     const p = this.project(registerId, projectId);
-    return this.settle(updatePlan(p, {}).preview);
+    return this.settle(updatePlan(p, latestVersion(p).number, choices).preview);
   }
 
   async update(
     registerId: string,
     projectId: string,
+    targetVersion: number,
     choices: Record<string, ConflictChoice>,
     onProgress: OnProgress,
-  ): Promise<void> {
+  ): Promise<Applied> {
+    const register = this.register(registerId);
     const p = this.project(registerId, projectId);
-    const plan = updatePlan(p, choices);
+    const plan = updatePlan(p, targetVersion, choices);
     await this.transfer(
       "downloading",
       plan.preview.changes.filter((c) => c.kind !== "removed"),
       onProgress,
     );
-    p.local = { base: latestVersion(p).number, files: plan.result };
+    p.local = { base: targetVersion, files: plan.result };
+    const backup = this.backup(register, p, plan.preview.backedUp);
     this.changed(registerId);
+    return { version: targetVersion, backup };
   }
 
   previewRestore(registerId: string, projectId: string, number: number): Promise<ChangePreview> {
@@ -313,8 +445,9 @@ export class MockEngine implements Engine {
     registerId: string,
     projectId: string,
     number: number,
+    message: string,
     onProgress: OnProgress,
-  ): Promise<VersionInfo> {
+  ): Promise<Restored> {
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
     const preview = restorePreview(p, number);
@@ -323,12 +456,19 @@ export class MockEngine implements Engine {
       preview.changes.filter((c) => c.kind !== "removed"),
       onProgress,
     );
+    const backup = this.backup(register, p, preview.backedUp);
     const files = new Map(versionFiles(p, number));
+    if (!preview.publishes) {
+      const latest = latestVersion(p);
+      p.local = { base: latest.number, files };
+      this.changed(registerId);
+      return { version: versionInfo(p, latest), published: false, backup };
+    }
     const record: VersionRecord = {
       number: p.versions.length + 1,
-      author: register.summary.me,
+      author: register.info.me,
       createdAt: now(),
-      message: `Back to version ${number}`,
+      message,
       restoredFrom: number,
       deleted: false,
       files,
@@ -336,46 +476,94 @@ export class MockEngine implements Engine {
     p.versions.push(record);
     p.local = { base: record.number, files: new Map(files) };
     this.changed(registerId);
-    return versionInfo(p, record);
+    return { version: versionInfo(p, record), published: true, backup };
   }
 
-  async freeUpSpace(registerId: string, projectId: string): Promise<void> {
-    await this.wait(400);
-    this.project(registerId, projectId).local = null;
-    this.changed(registerId);
-  }
-
-  async moveToTrash(registerId: string, projectId: string): Promise<void> {
+  async freeUpSpace(
+    registerId: string,
+    projectId: string,
+    discardUnshared: boolean,
+  ): Promise<BackupInfo | null> {
     await this.wait(400);
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
-    p.versions.push({
-      number: p.versions.length + 1,
-      author: register.summary.me,
-      createdAt: now(),
-      message: "Moved to the trash",
-      deleted: true,
-      files: new Map(),
-    });
+    const local = requireLocal(p);
+    const unshared = diff(versionFiles(p, local.base), local.files).filter(
+      (c) => c.kind !== "removed",
+    );
+    if (unshared.length > 0 && !discardUnshared) {
+      throw new EngineError(
+        "unshared-changes",
+        "This project has changes nobody else has yet. Share them first, or choose to set them aside.",
+      );
+    }
+    const backup = this.backup(
+      register,
+      p,
+      unshared.map((c) => c.path),
+    );
+    p.local = null;
     this.changed(registerId);
+    return backup;
   }
 
-  async putBack(registerId: string, projectId: string): Promise<void> {
+  async moveToTrash(registerId: string, projectId: string, message: string): Promise<VersionInfo> {
+    await this.wait(400);
+    const register = this.register(registerId);
+    const p = this.project(registerId, projectId);
+    const record: VersionRecord = {
+      number: p.versions.length + 1,
+      author: register.info.me,
+      createdAt: now(),
+      message,
+      deleted: true,
+      files: new Map(),
+    };
+    p.versions.push(record);
+    this.changed(registerId);
+    return versionInfo(p, record);
+  }
+
+  async putBack(registerId: string, projectId: string, message: string): Promise<VersionInfo> {
     await this.wait(400);
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
     const lastKept = [...p.versions].reverse().find((v) => !v.deleted);
-    p.versions.push({
+    const record: VersionRecord = {
       number: p.versions.length + 1,
-      author: register.summary.me,
+      author: register.info.me,
       createdAt: now(),
-      message: "Put back from the trash",
+      message,
       restoredFrom: lastKept?.number,
       deleted: false,
       files: new Map(lastKept?.files),
+    };
+    p.versions.push(record);
+    if (p.local && diff(p.local.files, record.files).length === 0) p.local.base = record.number;
+    this.changed(registerId);
+    return versionInfo(p, record);
+  }
+
+  listLeftOver(registerId: string): Promise<LeftOver> {
+    const register = this.register(registerId);
+    return this.settle({
+      backupsFolder: `${register.info.folder}/.register/backups`,
+      backups: register.backups,
+      staged: register.staged,
     });
-    const restored = latestVersion(p);
-    if (p.local && diff(p.local.files, restored.files).length === 0) p.local.base = restored.number;
+  }
+
+  async removeBackup(registerId: string, id: string): Promise<void> {
+    await this.wait(200);
+    const register = this.register(registerId);
+    register.backups = register.backups.filter((b) => b.id !== id);
+    this.changed(registerId);
+  }
+
+  async removeStaged(registerId: string, projectId: string): Promise<void> {
+    await this.wait(200);
+    const register = this.register(registerId);
+    register.staged = register.staged.filter((s) => s.project !== projectId);
     this.changed(registerId);
   }
 
@@ -384,27 +572,47 @@ export class MockEngine implements Engine {
     return () => this.listeners.delete(listener);
   }
 
+  /** Sends what a register's background monitor would, for tests. */
+  report(event: EngineEvent) {
+    this.emit(event);
+  }
+
+  private backup(register: MockRegister, p: MockProject, paths: string[]): BackupInfo | null {
+    if (paths.length === 0 || !p.local) return null;
+    const createdAt = now();
+    const id = createdAt.replaceAll(":", "-");
+    const backup: BackupInfo = {
+      id,
+      createdAt,
+      folder: `${register.info.folder}/.register/backups/${id}`,
+      files: paths.map((path) => `${p.name}/${path}`),
+      sizeBytes: paths.reduce((total, path) => total + (p.local?.files.get(path)?.size ?? 0), 0),
+    };
+    register.backups.push(backup);
+    return backup;
+  }
+
   private register(id: string): MockRegister {
-    const register = this.registers.find((r) => r.summary.id === id);
-    if (!register) throw new EngineError("unknown", "This register is not on this computer.");
+    const register = this.registers.find((r) => r.info.id === id);
+    if (!register) throw new EngineError("register-not-open", "This register isn’t open.");
     return register;
   }
 
   private project(registerId: string, projectId: string): MockProject {
     const p = this.register(registerId).projects.find((candidate) => candidate.id === projectId);
-    if (!p) throw new EngineError("unknown", "This project is not in the register.");
+    if (!p)
+      throw new EngineError("project-not-found", "This project isn’t in the register anymore.");
     return p;
   }
 
   private newFolder(registerId: string, name: string) {
     const folder = this.register(registerId).newFolders.find((f) => f.name === name);
-    if (!folder) throw new EngineError("unknown", "That folder is no longer there.");
+    if (!folder) throw new EngineError("folder-not-found", "That folder is no longer there.");
     return folder;
   }
 
   private changed(registerId: string) {
-    this.emit({ type: "projects-changed", registerId });
-    this.emit({ type: "registers-changed" });
+    this.emit({ type: "projects-changed", register: registerId });
   }
 
   private emit(event: EngineEvent) {
@@ -459,16 +667,8 @@ export class MockEngine implements Engine {
   }
 }
 
-function registerSummary(register: MockRegister): RegisterSummary {
-  const live = register.projects.filter((p) => !latestVersion(p).deleted);
-  return {
-    ...register.summary,
-    projectCount: live.length,
-    needsAttention: live.filter((p) => {
-      const status = statusOf(p);
-      return status !== "up-to-date" && status !== "not-downloaded";
-    }).length,
-  };
+function emptyRegister(info: RegisterInfo): MockRegister {
+  return { info, projects: [], unreadable: [], newFolders: [], backups: [], staged: [] };
 }
 
 function latestVersion(p: MockProject): VersionRecord {
@@ -482,7 +682,12 @@ function versionFiles(p: MockProject, number: number): Files {
 }
 
 function requireLocal(p: MockProject) {
-  if (!p.local) throw new EngineError("unknown", "This project is not on this computer.");
+  if (!p.local) {
+    throw new EngineError(
+      "not-downloaded",
+      "This project isn’t on this computer. Download it first.",
+    );
+  }
   return p.local;
 }
 
@@ -497,21 +702,20 @@ function statusOf(p: MockProject): ProjectStatus {
   return "up-to-date";
 }
 
-function projectSummary(p: MockProject): ProjectSummary {
+function projectSummary(register: MockRegister, p: MockProject): ProjectSummary {
   const latest = latestVersion(p);
   const status = statusOf(p);
-  const shown = latest.deleted
-    ? ([...p.versions].reverse().find((v) => !v.deleted) ?? latest)
-    : latest;
+  const changes = p.local ? diff(versionFiles(p, p.local.base), p.local.files) : [];
   return {
     id: p.id,
     name: p.name,
     status,
-    latest: versionInfo(p, shown),
-    localVersion: p.local?.base,
-    localChanges: p.local ? counts(diff(versionFiles(p, p.local.base), p.local.files)) : undefined,
+    latest: versionInfo(p, latest),
+    localVersion: p.local?.base ?? null,
+    localChanges: changes.length > 0 ? counts(changes) : null,
+    trashedAt: latest.deleted ? latest.createdAt : null,
+    folder: p.local ? `${register.info.folder}/${p.name}` : null,
     activity: p.activity,
-    trashedAt: latest.deleted ? latest.createdAt : undefined,
   };
 }
 
@@ -520,8 +724,9 @@ function versionInfo(p: MockProject, v: VersionRecord): VersionInfo {
     number: v.number,
     author: v.author,
     createdAt: v.createdAt,
+    publishedAt: v.createdAt,
     message: v.message,
-    restoredFrom: v.restoredFrom,
+    restoredFrom: v.restoredFrom ?? null,
     deleted: v.deleted,
     changes: counts(diff(versionFiles(p, v.number - 1), v.files)),
     sizeBytes: [...v.files.values()].reduce((total, f) => total + f.size, 0),
@@ -558,20 +763,27 @@ function same(a: FileState | undefined, b: FileState | undefined) {
   return a?.content === b?.content;
 }
 
+function liveSets(files: Files): LiveSetInfo[] {
+  return [...files.keys()]
+    .filter((path) => path.endsWith(".als"))
+    .map((path) => ({ path, savedWith: { major: 12, minor: 1, patch: 5 } }));
+}
+
 /** The per-path rules for Update in docs/architecture.md. */
-function updatePlan(p: MockProject, choices: Record<string, ConflictChoice>) {
+function updatePlan(p: MockProject, target: number, choices: Record<string, ConflictChoice>) {
   const local = requireLocal(p);
   const base = versionFiles(p, local.base);
-  const latest = latestVersion(p);
-  const remote = latest.files;
+  const targetVersion = p.versions.find((v) => v.number === target) ?? latestVersion(p);
+  const remote = targetVersion.files;
   const result: Files = new Map(local.files);
   const preview: ChangePreview = {
-    targetVersion: latest.number,
+    targetVersion: targetVersion.number,
     changes: [],
     backedUp: [],
     keptLocal: [],
     conflicts: [],
     downloadBytes: 0,
+    publishes: false,
   };
   const paths = new Set([...base.keys(), ...local.files.keys(), ...remote.keys()]);
   for (const path of [...paths].sort()) {
@@ -584,16 +796,29 @@ function updatePlan(p: MockProject, choices: Record<string, ConflictChoice>) {
     } else if (same(r, b)) {
       preview.keptLocal.push(path);
     } else {
-      preview.conflicts.push({ path, theirs: latest.author, mineModifiedAt: minutesAgo(35) });
       const choice = choices[path] ?? "keep-both";
+      const copy =
+        choice === "keep-both" && l ? conflictName(path, targetVersion.author.name) : null;
+      preview.conflicts.push({
+        path,
+        theirs: targetVersion.author,
+        mineModifiedAt: l ? minutesAgo(35) : null,
+        theirsSizeBytes: r?.size ?? null,
+        choice,
+        copy,
+      });
       if (choice === "take-theirs") {
         preview.backedUp.push(path);
         applyRemote(path, l, r, result, preview);
-      } else if (choice === "keep-both" && r && l) {
-        result.set(conflictName(path, latest.author.name), l);
-        result.set(path, r);
-        preview.changes.push({ path, kind: "changed", sizeBytes: r.size });
-        preview.downloadBytes += r.size;
+      } else if (choice === "keep-both" && l) {
+        result.set(copy ?? path, l);
+        if (r) {
+          result.set(path, r);
+          preview.changes.push({ path, kind: "changed", sizeBytes: r.size });
+          preview.downloadBytes += r.size;
+        } else {
+          result.delete(path);
+        }
       }
     }
   }
@@ -639,6 +864,7 @@ function restorePreview(p: MockProject, number: number): ChangePreview {
     keptLocal: [],
     conflicts: [],
     downloadBytes: sum(changes.filter((c) => c.kind !== "removed")),
+    publishes: diff(latestVersion(p).files, target).length > 0 || latestVersion(p).deleted,
   };
 }
 
@@ -648,9 +874,9 @@ function problems(files: Files): FileProblem[] {
   const found: FileProblem[] = [];
   const byLowercase = new Map<string, string>();
   for (const [path, f] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
-    if (f.problem) found.push({ path, reason: f.problem });
+    if (f.problem) found.push({ path, reason: f.problem, otherPath: null });
     if (path.split("/").some((part) => NOT_PORTABLE.test(part))) {
-      found.push({ path, reason: "name-not-portable" });
+      found.push({ path, reason: "name-not-portable", otherPath: null });
     }
     const other = byLowercase.get(path.toLowerCase());
     if (other) found.push({ path, reason: "differs-only-by-case", otherPath: other });
@@ -997,14 +1223,37 @@ function demoRegisters(): MockRegister[] {
   ]);
 
   const band: MockRegister = {
-    summary: {
+    info: {
       id: "reg-night-owls",
       name: "The Night Owls",
       folder: "/Users/mia/Music/The Night Owls",
       me: ME,
       isOwner: true,
-      trashRetentionDays: 30,
+      storage: { provider: "google", name: "register-night-owls-k3x9", host: null },
     },
+    unreadable: [
+      {
+        id: "prj-from-the-future",
+        latest: 4,
+        reason: "version 4 of the project was shared by a newer version of Register",
+      },
+    ],
+    backups: [
+      {
+        id: "2026-11-28T18-04-11.512Z",
+        createdAt: daysAgo(11),
+        folder: "/Users/mia/Music/The Night Owls/.register/backups/2026-11-28T18-04-11.512Z",
+        files: ["Glasshouse/Glasshouse.als", "Glasshouse/Samples/Recorded/Shaker.wav"],
+        sizeBytes: 14_200_000,
+      },
+    ],
+    staged: [
+      {
+        project: "prj-6",
+        sizeBytes: 640_000_000,
+        folder: "/Users/mia/Music/The Night Owls/.register/staging/prj-6",
+      },
+    ],
     projects: [
       project(
         "Midnight Drive",
@@ -1012,6 +1261,20 @@ function demoRegisters(): MockRegister[] {
         { base: 6 },
         {
           activity: [{ member: SAM, since: minutesAgo(48) }],
+          warnings: [
+            {
+              kind: "sample_outside_project",
+              set: "Midnight Drive.als",
+              sample: "/Users/mia/Music/Ableton/User Library/Samples/Vinyl crackle.wav",
+              pack: null,
+            },
+            {
+              kind: "sample_outside_project",
+              set: "Midnight Drive.als",
+              sample: "Drum Booth/Kits/Brush Kit.adg",
+              pack: "Drum Booth",
+            },
+          ],
         },
       ),
       project(
@@ -1043,6 +1306,7 @@ function demoRegisters(): MockRegister[] {
       }),
       project("Northern Lights", northern, "latest", {
         activity: [{ member: ALEX, since: hoursAgo(2.5) }],
+        unreadable: [5],
       }),
       project("Summer EP Masters", summerEp, "none"),
       project("Old Jam Sessions", oldJam, { base: 1 }),
@@ -1052,6 +1316,13 @@ function demoRegisters(): MockRegister[] {
         name: "Untitled Idea 12",
         fileCount: 3,
         sizeBytes: 41_600_000,
+        warnings: [
+          {
+            kind: "sample_missing",
+            set: "Untitled Idea 12.als",
+            sample: "Samples/Recorded/Hum 2.wav",
+          },
+        ],
         files: new Map([
           ["Untitled Idea 12.als", file(700_000, "n")],
           ["Samples/Recorded/Hum.wav", file(12_400_000, "n")],
@@ -1099,14 +1370,17 @@ function demoRegisters(): MockRegister[] {
   ]);
 
   const score: MockRegister = {
-    summary: {
+    info: {
       id: "reg-film",
       name: "Lena’s Film Score",
       folder: "/Users/mia/Music/Lena Film Score",
       me: ME,
       isOwner: false,
-      trashRetentionDays: 30,
+      storage: { provider: "amazon", name: "lena-film-score", host: null },
     },
+    unreadable: [],
+    backups: [],
+    staged: [],
     projects: [
       project("Reel 1", film),
       project(

@@ -4,6 +4,7 @@
 
 mod activity;
 mod error;
+pub mod local;
 mod progress;
 mod projects;
 mod view;
@@ -18,17 +19,17 @@ pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
     Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice, FileChange,
-    FileChangeKind, FileProblem, InviteDetails, Member, NewFolder, ProblemReason, ProjectDetail,
-    ProjectList, ProjectStatus, ProjectSummary, RegisterInfo, Restored, SharePreview,
-    StagedContent, Storage, StorageProvider, StorageSetup, UnreadableProject, UnreadableVersion,
-    VersionInfo,
+    FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member, NewFolder, ProblemReason,
+    ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, RegisterInfo, Restored,
+    SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, UnreadableProject,
+    UnreadableVersion, VersionInfo,
 };
 
-pub use crate::access::{InviteCode, Keychain, MemoryKeychain, OsKeychain};
+pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};
 pub use crate::activity::{Control, Settings};
 pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath};
-pub use crate::profile::Warning;
-pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner};
+pub use crate::profile::{LiveVersion, Warning};
+pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner, SetupCodeError};
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
 
 use crate::access::{self, RegisterConfig, Role};

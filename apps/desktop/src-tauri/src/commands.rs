@@ -1,0 +1,371 @@
+//! What the window can ask for. Each command maps onto one call of `register_core::engine`.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use register_core::engine::{
+    self, Applied, BackupInfo, ChangePreview, ConflictChoice, InviteDetails, NewFolder, Progress,
+    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
+    RelPath, Restored, SharePreview, StagedContent, StorageProvider, StorageSetup, VersionInfo,
+};
+use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::problem::Problem;
+use crate::progress::Throttled;
+use crate::registers::{Event, RegisterEntry, Registers};
+
+type Answer<T> = Result<T, Problem>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    trial: bool,
+}
+
+#[tauri::command]
+pub fn app_info(registers: State<'_, Registers>) -> AppInfo {
+    AppInfo {
+        trial: registers.is_trial(),
+    }
+}
+
+#[tauri::command]
+pub fn subscribe(registers: State<'_, Registers>, events: Channel<Event>) {
+    registers.subscribe(Box::new(move |event| {
+        let _ = events.send(event);
+    }));
+}
+
+#[tauri::command]
+pub fn list_registers(registers: State<'_, Registers>) -> Vec<RegisterEntry> {
+    registers.list()
+}
+
+/// Opens the provider's setup page in the browser and returns the command to run there.
+#[tauri::command]
+pub fn open_storage_setup(app: AppHandle, provider: StorageProvider) -> Answer<StorageSetup> {
+    let setup = engine::storage_setup(provider)?;
+    open(app.opener().open_url(&setup.url, None::<&str>))?;
+    Ok(setup)
+}
+
+#[tauri::command]
+pub async fn choose_folder(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+) -> Answer<Option<PathBuf>> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(folder) = picked.and_then(|picked| picked.into_path().ok()) else {
+        return Ok(None);
+    };
+    registers.remember_pick(folder.clone());
+    Ok(Some(folder))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateInput {
+    name: String,
+    my_name: String,
+    folder: PathBuf,
+    /// Not kept anywhere; parsed and dropped.
+    setup_code: String,
+}
+
+#[tauri::command]
+pub async fn create_register(
+    registers: State<'_, Registers>,
+    input: CreateInput,
+) -> Answer<RegisterInfo> {
+    (registers.create(
+        &input.name,
+        &input.my_name,
+        &input.folder,
+        &input.setup_code,
+    ))
+    .await
+}
+
+#[tauri::command]
+pub fn check_invite(
+    registers: State<'_, Registers>,
+    invite_code: String,
+    passphrase: Option<String>,
+) -> Answer<InviteDetails> {
+    registers.check_invite(&invite_code, passphrase.as_deref())
+}
+
+#[tauri::command]
+pub fn forget_invite(registers: State<'_, Registers>) {
+    registers.forget_invite();
+}
+
+#[tauri::command]
+pub async fn join_register(
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+) -> Answer<RegisterInfo> {
+    registers.join(&folder).await
+}
+
+#[tauri::command]
+pub fn locate_register(
+    registers: State<'_, Registers>,
+    old: PathBuf,
+    folder: PathBuf,
+) -> Answer<RegisterInfo> {
+    registers.locate(&old, &folder)
+}
+
+#[tauri::command]
+pub fn forget_register(registers: State<'_, Registers>, folder: PathBuf) -> Answer<()> {
+    registers.forget(&folder)
+}
+
+/// Opens a folder inside an open register in the file manager.
+#[tauri::command]
+pub fn show_in_file_manager(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    path: PathBuf,
+) -> Answer<()> {
+    let path = registers.inside_open_register(&path)?;
+    open(app.opener().open_path(path.to_string_lossy(), None::<&str>))
+}
+
+#[tauri::command]
+pub async fn list_projects(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<ProjectList> {
+    Ok(registers.get(register)?.projects().await?)
+}
+
+#[tauri::command]
+pub async fn get_project(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<ProjectDetail> {
+    Ok(registers.get(register)?.project(project).await?)
+}
+
+#[tauri::command]
+pub async fn list_new_folders(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<Vec<NewFolder>> {
+    Ok(registers.get(register)?.new_folders().await?)
+}
+
+#[tauri::command]
+pub async fn preview_add(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    folder: String,
+) -> Answer<SharePreview> {
+    Ok(registers.get(register)?.preview_add(&folder).await?)
+}
+
+#[tauri::command]
+pub async fn add_project(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    folder: String,
+    message: String,
+    on_progress: Channel<Progress>,
+) -> Answer<ProjectSummary> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let added = open.add(&folder, &message, &|p| progress.report(p)).await?;
+    registers.check(register, added.id);
+    Ok(added)
+}
+
+#[tauri::command]
+pub async fn download(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    on_progress: Channel<Progress>,
+) -> Answer<Applied> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let applied = open.download(project, &|p| progress.report(p)).await?;
+    registers.check(register, project);
+    Ok(applied)
+}
+
+#[tauri::command]
+pub async fn preview_share(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<SharePreview> {
+    Ok(registers.get(register)?.preview_share(project).await?)
+}
+
+#[tauri::command]
+pub async fn share(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    message: String,
+    on_progress: Channel<Progress>,
+) -> Answer<VersionInfo> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let shared = open.share(project, &message, &|p| progress.report(p)).await;
+    registers.check(register, project);
+    Ok(shared?)
+}
+
+#[tauri::command]
+pub async fn preview_update(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    choices: BTreeMap<RelPath, ConflictChoice>,
+) -> Answer<ChangePreview> {
+    Ok(registers
+        .get(register)?
+        .preview_update(project, &choices)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn update(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    to: u64,
+    choices: BTreeMap<RelPath, ConflictChoice>,
+    on_progress: Channel<Progress>,
+) -> Answer<Applied> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let applied = (open.update(project, to, &choices, &|p| progress.report(p))).await;
+    registers.check(register, project);
+    Ok(applied?)
+}
+
+#[tauri::command]
+pub async fn preview_restore(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    version: u64,
+) -> Answer<ChangePreview> {
+    Ok(registers
+        .get(register)?
+        .preview_restore(project, version)
+        .await?)
+}
+
+#[tauri::command]
+pub async fn restore(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    version: u64,
+    message: String,
+    on_progress: Channel<Progress>,
+) -> Answer<Restored> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let restored = (open.restore(project, version, &message, &|p| progress.report(p))).await;
+    registers.check(register, project);
+    Ok(restored?)
+}
+
+#[tauri::command]
+pub async fn free_up_space(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    discard_unshared: bool,
+) -> Answer<Option<BackupInfo>> {
+    let freed = (registers.get(register)?)
+        .free_up_space(project, discard_unshared)
+        .await?;
+    registers.check(register, project);
+    Ok(freed)
+}
+
+#[tauri::command]
+pub async fn move_to_trash(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    message: String,
+) -> Answer<VersionInfo> {
+    Ok(registers.get(register)?.trash(project, &message).await?)
+}
+
+#[tauri::command]
+pub async fn put_back(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    message: String,
+) -> Answer<VersionInfo> {
+    let open = registers.get(register)?;
+    let version = open.put_back(project, &message).await?;
+    registers.check(register, project);
+    Ok(version)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOver {
+    backups_folder: PathBuf,
+    backups: Vec<BackupInfo>,
+    staged: Vec<StagedContent>,
+}
+
+#[tauri::command]
+pub async fn left_over(registers: State<'_, Registers>, register: RegisterId) -> Answer<LeftOver> {
+    let open: Register = registers.get(register)?;
+    Ok(LeftOver {
+        backups_folder: open.backups_folder(),
+        backups: open.backups().await?,
+        staged: open.staged().await?,
+    })
+}
+
+#[tauri::command]
+pub async fn remove_backup(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    id: String,
+) -> Answer<()> {
+    Ok(registers.get(register)?.remove_backup(&id).await?)
+}
+
+#[tauri::command]
+pub async fn remove_staged(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<()> {
+    Ok(registers.get(register)?.remove_staged(project).await?)
+}
+
+fn reporter(channel: &Channel<Progress>) -> Throttled<impl Fn(Progress) + Send + Sync + '_> {
+    Throttled::new(move |progress| {
+        let _ = channel.send(progress);
+    })
+}
+
+fn open(result: Result<(), tauri_plugin_opener::Error>) -> Answer<()> {
+    result.map_err(|_| {
+        Problem::new(
+            "cannot-open",
+            "This computer couldn’t open it. Try again, or open it yourself.",
+        )
+    })
+}

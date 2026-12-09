@@ -6,11 +6,10 @@ import type {
   Conflict,
   ConflictChoice,
   ProjectSummary,
-  RegisterSummary,
+  RegisterInfo,
 } from "../engine/types";
 import { formatClock, formatSize, plural, splitPath } from "../format";
 import { FileList, Modal, Notice, PathList, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
-import { BackupsLink } from "./BackupsLink";
 import { useOperation } from "./useOperation";
 
 export function UpdateDialog({
@@ -18,12 +17,16 @@ export function UpdateDialog({
   project,
   onClose,
 }: {
-  register: RegisterSummary;
+  register: RegisterInfo;
   project: ProjectSummary;
   onClose: () => void;
 }) {
   const engine = useEngine();
-  const preview = useLive((e) => e.previewUpdate(register.id, project.id), `update:${project.id}`);
+  // Loaded once: a version shared while the dialog is open is not applied unseen.
+  const preview = useLive(
+    (e) => e.previewUpdate(register.id, project.id, {}),
+    `update:${project.id}`,
+  );
   const operation = useOperation(project.id, "update");
   const [step, setStep] = useState<"preview" | "conflicts">("preview");
   const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
@@ -32,10 +35,14 @@ export function UpdateDialog({
   const busy = Boolean(operation.running);
 
   const getLatest = () => {
+    if (!ready) return;
     operation.start(
-      (onProgress) => engine.update(register.id, project.id, choices, onProgress),
+      (onProgress) =>
+        engine.update(register.id, project.id, ready.targetVersion, choices, onProgress),
       {
-        message: () => `${project.name} now matches version ${ready?.targetVersion ?? ""}.`,
+        message: (applied) =>
+          `${project.name} now matches version ${applied.version}.` +
+          (applied.backup ? " Your replaced changes are in Backups." : ""),
         then: onClose,
       },
       (error) => `Couldn’t get the latest ${project.name}. ${errorMessage(error)}`,
@@ -100,8 +107,6 @@ export function UpdateDialog({
       ) : step === "conflicts" ? (
         <ConflictChoices
           conflicts={ready.conflicts}
-          me={register.me.name}
-          registerId={register.id}
           choices={choices}
           disabled={busy}
           onChange={(path, choice) => {
@@ -109,7 +114,7 @@ export function UpdateDialog({
           }}
         />
       ) : (
-        <UpdateSummary preview={ready} registerId={register.id} />
+        <UpdateSummary preview={ready} />
       )}
       {operation.running && (
         <ProgressBar progress={operation.running.progress} label="Getting the latest version" />
@@ -123,7 +128,7 @@ export function UpdateDialog({
   );
 }
 
-function UpdateSummary({ preview, registerId }: { preview: ChangePreview; registerId: string }) {
+function UpdateSummary({ preview }: { preview: ChangePreview }) {
   const conflicted = new Set(preview.conflicts.map((c) => c.path));
   const incoming = preview.changes.filter((c) => !conflicted.has(c.path));
   const backups = preview.backedUp.filter((path) => !conflicted.has(path));
@@ -150,8 +155,8 @@ function UpdateSummary({ preview, registerId }: { preview: ChangePreview; regist
       )}
       {backups.length > 0 && (
         <Notice tone="info" icon={Archive}>
-          Your unshared changes to {plural(backups.length, "file")} go to the backup folder before
-          they are replaced. <BackupsLink registerId={registerId} />
+          Your unshared changes to {plural(backups.length, "file")} are put aside before they are
+          replaced. You’ll find them under Backups in the project list.
         </Notice>
       )}
       {preview.conflicts.length > 0 && (
@@ -182,25 +187,37 @@ function names(conflicts: Conflict[]) {
   return new Intl.ListFormat(undefined, { type: "conjunction" }).format(unique);
 }
 
-const choiceText: Record<ConflictChoice, (me: string, theirs: string, file: string) => string> = {
-  "keep-both": (me, theirs, file) =>
-    `${theirs}’s version takes the name “${file}”. Yours stays next to it, renamed with “conflict, ${me}”.`,
-  "keep-mine": (_me, theirs) => `Your version stays. ${theirs}’s is still in the version history.`,
-  "take-theirs": (_me, theirs) =>
-    `${theirs}’s version replaces yours. Yours goes to the backup folder.`,
-};
+function choiceText(choice: ConflictChoice, conflict: Conflict, file: string): string {
+  const theirs = conflict.theirs.name;
+  const copy = conflict.copy ? splitPath(conflict.copy)[0] : null;
+  switch (choice) {
+    case "keep-both":
+      if (conflict.mineModifiedAt === null) return `${theirs}’s version comes back as “${file}”.`;
+      if (conflict.theirsSizeBytes === null)
+        return `Your version stays, renamed${copy ? ` to “${copy}”` : ""}.`;
+      return `${theirs}’s version takes the name “${file}”. Yours stays next to it${copy ? ` as “${copy}”` : ""}.`;
+    case "keep-mine":
+      return `Your version stays. ${theirs}’s is still in the version history.`;
+    case "take-theirs":
+      return `${theirs}’s version replaces yours. Yours is put aside under Backups.`;
+  }
+}
+
+function whatHappened(conflict: Conflict): string {
+  const theirs = conflict.theirs.name;
+  if (conflict.mineModifiedAt === null) return `You removed it; ${theirs} shared a change to it.`;
+  const mine = `You changed it at ${formatClock(conflict.mineModifiedAt)}`;
+  if (conflict.theirsSizeBytes === null) return `${mine}; ${theirs} removed it.`;
+  return `${mine}; ${theirs} shared a different change.`;
+}
 
 function ConflictChoices({
   conflicts,
-  me,
-  registerId,
   choices,
   disabled,
   onChange,
 }: {
   conflicts: Conflict[];
-  me: string;
-  registerId: string;
   choices: Record<string, ConflictChoice>;
   disabled: boolean;
   onChange: (path: string, choice: ConflictChoice) => void;
@@ -227,10 +244,7 @@ function ConflictChoices({
               <span className="conflict-file">{name}</span>
               {folder && <span className="muted small"> in {folder}</span>}
             </legend>
-            <p className="muted small">
-              You changed it at {formatClock(conflict.mineModifiedAt)}; {theirs} shared a different
-              change.
-            </p>
+            <p className="muted small">{whatHappened(conflict)}</p>
             <div className="choice-list">
               {options.map(([value, label]) => (
                 <label key={value} className={selected === value ? "option selected" : "option"}>
@@ -248,7 +262,7 @@ function ConflictChoices({
                       {label}
                       {value === "keep-both" && <span className="muted"> (safest)</span>}
                     </strong>
-                    <span className="muted small">{choiceText[value](me, theirs, name)}</span>
+                    <span className="muted small">{choiceText(value, conflict, name)}</span>
                   </span>
                 </label>
               ))}
@@ -258,8 +272,7 @@ function ConflictChoices({
       })}
       {conflicts.some((c) => choices[c.path] === "take-theirs") && (
         <p className="muted small">
-          You can find your replaced version in the backup folder later.{" "}
-          <BackupsLink registerId={registerId} />
+          You can find your replaced version under Backups in the project list later.
         </p>
       )}
     </>

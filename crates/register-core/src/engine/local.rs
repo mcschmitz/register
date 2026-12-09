@@ -1,19 +1,19 @@
 //! Registers whose storage is a folder on this computer, for trying Register out and for
 //! scripted tests without a cloud account. Their locations and credentials are placeholders,
-//! so nothing real is ever stored or contacted in this mode.
+//! so nothing real is ever stored or contacted in this mode. The command line and the app use
+//! the same placeholders, so each can join the other's local registers.
 
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use register_core::access::{AccessError, KeychainEntry};
-use register_core::engine::{
-    Author, BucketProblem, Credential, Keychain, MemberAccess, MemberId, OwnerSetup, Provider,
-    Provisioner, RegisterId, RemoteLocation, RemoteStore, Secret,
-};
-use register_core::provision::ProvisionError;
-use register_core::store::{Bucket, StoreError};
+
+use super::{Provider, Storage};
+use crate::access::{AccessError, Keychain, KeychainEntry};
+use crate::model::{Author, MemberId, RegisterId};
+use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, ProvisionError, Provisioner};
+use crate::store::{Bucket, Credential, RemoteLocation, RemoteStore, Secret, StoreError};
 
 const MEMBERS_FILE: &str = "local-members.json";
 
@@ -22,6 +22,11 @@ pub fn setup() -> OwnerSetup {
         location: location(),
         credential: credential(),
     }
+}
+
+/// Whether a register is stored in a local storage folder rather than in the cloud.
+pub fn is_local(storage: &Storage) -> bool {
+    *storage == Storage::of(&location())
 }
 
 fn location() -> RemoteLocation {

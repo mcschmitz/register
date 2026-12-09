@@ -4,7 +4,7 @@ name: Desktop app
 # only when the app changes on the integration branch, or on request.
 on:
   push:
-    branches: [claude/hopeful-mccarthy-7mfv3s]
+    branches: [main]
     paths:
       - "apps/desktop/**"
       - ".github/workflows/desktop-app.yml"

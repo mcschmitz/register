@@ -84,7 +84,7 @@ export interface MockOptions {
   trial?: boolean;
 }
 
-const INVITED_REGISTER = "Tour Rehearsals";
+const INVITED_REGISTER = "Spring Catalogue";
 
 export class MockEngine implements Engine {
   private registers: MockRegister[];
@@ -132,7 +132,7 @@ export class MockEngine implements Engine {
   }
 
   chooseFolder(): Promise<string | null> {
-    return this.settle("/Users/mia/Music/Register");
+    return this.settle("/Users/mia/Projects/Register");
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
@@ -205,11 +205,11 @@ export class MockEngine implements Engine {
     });
     register.projects.push(
       project(
-        "Opening Set",
+        "Catalogue Layout",
         [
-          version(1, ALEX, hoursAgo(50), "Running order for the first half", {
-            "Opening Set.als": file(4_800_000, "a"),
-            "Samples/Imported/Crowd intro.wav": file(31_000_000, "a"),
+          version(1, ALEX, hoursAgo(50), "Cover and the first spreads", {
+            "Spring Catalogue.indd": file(4_800_000, "a"),
+            "Images/Cover.jpg": file(31_000_000, "a"),
           }),
         ],
         "none",
@@ -382,9 +382,9 @@ export class MockEngine implements Engine {
       const winner = p.loseNextShareTo;
       p.loseNextShareTo = undefined;
       const files = new Map(latestVersion(p).files);
-      files.set("Samples/Recorded/Backing vocals.wav", file(18_400_000, "race"));
+      files.set("Footage/Ferry deck.mov", file(184_000_000, "race"));
       p.versions.push(
-        version(p.versions.length + 1, winner, minutesAgo(1), "Backing vocals", files),
+        version(p.versions.length + 1, winner, minutesAgo(1), "Shots from the ferry deck", files),
       );
       this.changed(registerId);
       throw new EngineError(
@@ -1035,31 +1035,31 @@ function demoRegisters(): MockRegister[] {
     ],
   ]);
 
-  const paperBoats = history([
+  const ferry = history([
     [
       SAM,
       daysAgo(30),
-      "Demo from the rehearsal room",
+      "Assembly of the interviews",
       {
-        "Paper Boats.als": file(1_800_000, "1"),
-        "Samples/Recorded/Room mic.wav": file(120_000_000, "1"),
+        "Ferry Documentary.prproj": file(18_000_000, "1"),
+        "Footage/Interview Ruth.mov": file(1_400_000_000, "1"),
       },
     ],
     [
       ME,
       daysAgo(14),
-      "Cleaned up the intro",
+      "Trimmed the opening",
       {
-        "Paper Boats.als": file(1_900_000, "2"),
+        "Ferry Documentary.prproj": file(18_600_000, "2"),
       },
     ],
     [
       SAM,
       daysAgo(3),
-      "New ending",
+      "Music and a new ending",
       {
-        "Paper Boats.als": file(2_000_000, "3"),
-        "Samples/Recorded/Ending guitar.wav": file(26_000_000, "3"),
+        "Ferry Documentary.prproj": file(19_100_000, "3"),
+        "Audio/Ending theme.wav": file(26_000_000, "3"),
       },
     ],
   ]);
@@ -1068,78 +1068,83 @@ function demoRegisters(): MockRegister[] {
     [
       JO,
       daysAgo(40),
-      "Started from the voice memo",
+      "Logo sketches",
       {
-        "Glasshouse.als": file(1_500_000, "1"),
-        "Samples/Imported/Voice memo.m4a": file(3_200_000, "1"),
+        "Brand guide.indd": file(6_500_000, "1"),
+        "Logo/Glasshouse logo.ai": file(3_200_000, "1"),
       },
     ],
     [
       ME,
       daysAgo(33),
-      "Drums and bass",
+      "Colours and type",
       {
-        "Glasshouse.als": file(1_900_000, "2"),
-        "Samples/Recorded/Bass.wav": file(40_100_000, "2"),
+        "Brand guide.indd": file(7_900_000, "2"),
+        "Swatches/Glasshouse.ase": file(12_000, "2"),
       },
     ],
     [
       ALEX,
       daysAgo(20),
-      "Guitar overdubs",
+      "Photos from the shop",
       {
-        "Glasshouse.als": file(2_200_000, "3"),
-        "Samples/Recorded/Guitar L.wav": file(38_000_000, "3"),
-        "Samples/Recorded/Guitar R.wav": file(38_200_000, "3"),
+        "Brand guide.indd": file(8_200_000, "3"),
+        "Photos/Shop front.jpg": file(18_000_000, "3"),
+        "Photos/Counter.jpg": file(18_200_000, "3"),
       },
     ],
     [
       JO,
       daysAgo(11),
-      "Strings",
+      "Packaging mockups",
       {
-        "Glasshouse.als": file(2_500_000, "4"),
-        "Samples/Imported/Strings.wav": file(61_000_000, "4"),
+        "Brand guide.indd": file(8_500_000, "4"),
+        "Mockups/Paper bag.psd": file(61_000_000, "4"),
       },
     ],
     [
       JO,
       hoursAgo(4),
-      "Mix pass: levels and reverb sends",
+      "Print-ready guide with the new bag",
       {
-        "Glasshouse.als": file(2_550_000, "5"),
-        "Samples/Processed/Consolidate/Strings print.wav": file(30_200_000, "5"),
+        "Brand guide.indd": file(8_550_000, "5"),
+        "Exports/Brand guide print.pdf": file(30_200_000, "5"),
       },
     ],
   ]);
 
   const northern = history([
-    [ALEX, daysAgo(90), "Idea from soundcheck", { "Northern Lights.als": file(900_000, "1") }],
-    [ALEX, daysAgo(88), "Chords", { "Northern Lights.als": file(1_100_000, "2") }],
+    [ALEX, daysAgo(90), "First rough cut", { "Northern Lights.drp": file(900_000, "1") }],
+    [
+      ALEX,
+      daysAgo(88),
+      "Reordered the night scenes",
+      { "Northern Lights.drp": file(1_100_000, "2") },
+    ],
     [
       ME,
       daysAgo(80),
-      "Lyrics demo",
+      "Voice-over draft",
       {
-        "Northern Lights.als": file(1_300_000, "3"),
-        "Samples/Recorded/Demo vocal.wav": file(47_000_000, "3"),
+        "Northern Lights.drp": file(1_300_000, "3"),
+        "Audio/Voice-over draft.wav": file(47_000_000, "3"),
       },
     ],
     [
       SAM,
       daysAgo(64),
-      "Full band take",
+      "Time-lapse from the ridge",
       {
-        "Northern Lights.als": file(1_700_000, "4"),
-        "Samples/Recorded/Band take.wav": file(410_000_000, "4"),
+        "Northern Lights.drp": file(1_700_000, "4"),
+        "Footage/Ridge time-lapse.mov": file(410_000_000, "4"),
       },
     ],
-    [JO, daysAgo(50), "Tried a faster tempo", { "Northern Lights.als": file(1_750_000, "5") }],
+    [JO, daysAgo(50), "Tried a faster pace", { "Northern Lights.drp": file(1_750_000, "5") }],
     [
       ME,
       daysAgo(49),
       "Back to version 4",
-      { "Northern Lights.als": file(1_700_000, "4") },
+      { "Northern Lights.drp": file(1_700_000, "4") },
       {
         restoredFrom: 4,
       },
@@ -1147,20 +1152,20 @@ function demoRegisters(): MockRegister[] {
     [
       ALEX,
       daysAgo(30),
-      "Final vocals",
+      "Final voice-over",
       {
-        "Northern Lights.als": file(1_900_000, "7"),
-        "Samples/Recorded/Lead vocal comp.wav": file(56_000_000, "7"),
-        "Samples/Recorded/Demo vocal.wav": null,
+        "Northern Lights.drp": file(1_900_000, "7"),
+        "Audio/Voice-over final.wav": file(56_000_000, "7"),
+        "Audio/Voice-over draft.wav": null,
       },
     ],
     [
       JO,
       daysAgo(8),
-      "Mix v2 for the label",
+      "Colour grade for the festival",
       {
-        "Northern Lights.als": file(1_950_000, "8"),
-        "Bounces/Northern Lights mix v2.wav": file(88_000_000, "8"),
+        "Northern Lights.drp": file(1_950_000, "8"),
+        "Exports/Northern Lights festival.mov": file(88_000_000, "8"),
       },
     ],
   ]);
@@ -1186,50 +1191,50 @@ function demoRegisters(): MockRegister[] {
     ],
   ]);
 
-  const summerEp = history([
+  const posters = history([
     [
       JO,
       daysAgo(60),
-      "Masters from the studio",
+      "Print files for the festival posters",
       {
-        "Summer EP.als": file(3_400_000, "1"),
-        "Masters/01 Sunburn.wav": file(980_000_000, "1"),
-        "Masters/02 Low Tide.wav": file(1_100_000_000, "1"),
-        "Masters/03 Ferris Wheel.wav": file(1_050_000_000, "1"),
-        "Masters/04 Last Train.wav": file(1_090_000_000, "1"),
+        "Poster series.indd": file(3_400_000, "1"),
+        "Print/01 Harbour.tif": file(980_000_000, "1"),
+        "Print/02 Lighthouse.tif": file(1_100_000_000, "1"),
+        "Print/03 Ferris Wheel.tif": file(1_050_000_000, "1"),
+        "Print/04 Last Ferry.tif": file(1_090_000_000, "1"),
       },
     ],
     [
       JO,
       daysAgo(45),
-      "Louder master for Low Tide",
+      "Brighter blues on the lighthouse",
       {
-        "Masters/02 Low Tide.wav": file(1_100_000_000, "2"),
+        "Print/02 Lighthouse.tif": file(1_100_000_000, "2"),
       },
     ],
   ]);
 
-  const oldJam = history([
+  const oldSite = history([
     [
       SAM,
       daysAgo(200),
-      "Jam, 3 March",
+      "Home page ideas",
       {
-        "Old Jam Sessions.als": file(1_200_000, "1"),
-        "Samples/Recorded/Jam.wav": file(650_000_000, "1"),
+        "Website.sketch": file(1_200_000, "1"),
+        "Images/Hero photo.jpg": file(65_000_000, "1"),
       },
     ],
     [JO, daysAgo(3), "Moved to the trash", {}, { deleted: true, files: new Map() }],
   ]);
 
-  const band: MockRegister = {
+  const studio: MockRegister = {
     info: {
-      id: "reg-night-owls",
-      name: "The Night Owls",
-      folder: "/Users/mia/Music/The Night Owls",
+      id: "reg-harbour-lane",
+      name: "Harbour Lane Studio",
+      folder: "/Users/mia/Projects/Harbour Lane Studio",
       me: ME,
       isOwner: true,
-      storage: { provider: "google", name: "register-night-owls-k3x9", host: null },
+      storage: { provider: "google", name: "register-harbour-lane-k3x9", host: null },
     },
     unreadable: [
       {
@@ -1242,8 +1247,9 @@ function demoRegisters(): MockRegister[] {
       {
         id: "2026-11-28T18-04-11.512Z",
         createdAt: daysAgo(11),
-        folder: "/Users/mia/Music/The Night Owls/.register/backups/2026-11-28T18-04-11.512Z",
-        files: ["Glasshouse/Glasshouse.als", "Glasshouse/Samples/Recorded/Shaker.wav"],
+        folder:
+          "/Users/mia/Projects/Harbour Lane Studio/.register/backups/2026-11-28T18-04-11.512Z",
+        files: ["Glasshouse Rebrand/Brand guide.indd", "Glasshouse Rebrand/Photos/Window.jpg"],
         sizeBytes: 14_200_000,
       },
     ],
@@ -1251,7 +1257,7 @@ function demoRegisters(): MockRegister[] {
       {
         project: "prj-6",
         sizeBytes: 640_000_000,
-        folder: "/Users/mia/Music/The Night Owls/.register/staging/prj-6",
+        folder: "/Users/mia/Projects/Harbour Lane Studio/.register/staging/prj-6",
       },
     ],
     projects: [
@@ -1261,55 +1267,61 @@ function demoRegisters(): MockRegister[] {
         { base: 6 },
         {
           activity: [{ member: SAM, since: minutesAgo(48) }],
+        },
+      ),
+      project(
+        "Ferry Documentary",
+        ferry,
+        {
+          base: 3,
+          edit: (files) => {
+            files.set("Ferry Documentary.prproj", file(19_400_000, "mine"));
+            files.set("Footage/Harbour at dawn.mov", file(227_000_000, "mine"));
+          },
+        },
+        { loseNextShareTo: SAM },
+      ),
+      project("Glasshouse Rebrand", glasshouse, {
+        base: 4,
+        edit: (files) => {
+          files.set("Brand guide.indd", file(8_600_000, "mine"));
+          files.set("Photos/Window display.jpg", file(9_800_000, "mine"));
+        },
+      }),
+      project(
+        "Velvet Hour",
+        velvet,
+        {
+          base: 2,
+          edit: (files) => {
+            files.set("Velvet Hour.als", file(1_000_000, "mine"));
+            files.set("Samples/Recorded/Upright bass.wav", file(27_300_000, "mine"));
+            files.delete("Samples/Recorded/Brushes.wav");
+          },
+        },
+        {
           warnings: [
             {
               kind: "sample_outside_project",
-              set: "Midnight Drive.als",
+              set: "Velvet Hour.als",
               sample: "/Users/mia/Music/Ableton/User Library/Samples/Vinyl crackle.wav",
               pack: null,
             },
             {
               kind: "sample_outside_project",
-              set: "Midnight Drive.als",
+              set: "Velvet Hour.als",
               sample: "Drum Booth/Kits/Brush Kit.adg",
               pack: "Drum Booth",
             },
           ],
         },
       ),
-      project(
-        "Paper Boats",
-        paperBoats,
-        {
-          base: 3,
-          edit: (files) => {
-            files.set("Paper Boats.als", file(2_100_000, "mine"));
-            files.set("Samples/Recorded/Harmony take 4.wav", file(22_700_000, "mine"));
-          },
-        },
-        { loseNextShareTo: SAM },
-      ),
-      project("Glasshouse", glasshouse, {
-        base: 4,
-        edit: (files) => {
-          files.set("Glasshouse.als", file(2_600_000, "mine"));
-          files.set("Samples/Recorded/Tambourine.wav", file(9_800_000, "mine"));
-        },
-      }),
-      project("Velvet Hour", velvet, {
-        base: 2,
-        edit: (files) => {
-          files.set("Velvet Hour.als", file(1_000_000, "mine"));
-          files.set("Samples/Recorded/Upright bass.wav", file(27_300_000, "mine"));
-          files.delete("Samples/Recorded/Brushes.wav");
-        },
-      }),
       project("Northern Lights", northern, "latest", {
         activity: [{ member: ALEX, since: hoursAgo(2.5) }],
         unreadable: [5],
       }),
-      project("Summer EP Masters", summerEp, "none"),
-      project("Old Jam Sessions", oldJam, { base: 1 }),
+      project("Festival Posters", posters, "none"),
+      project("Old Website Mockups", oldSite, { base: 1 }),
     ],
     newFolders: [
       {
@@ -1330,19 +1342,26 @@ function demoRegisters(): MockRegister[] {
         ]),
       },
       {
-        name: "Sketches for May",
-        fileCount: 6,
-        sizeBytes: 43_300_000,
+        name: "Café Interview",
+        fileCount: 3,
+        sizeBytes: 1_312_000_000,
         files: new Map([
-          ["Sketches for May.als", file(900_000, "s")],
-          ["Samples/Loops", { size: 0, content: "s", problem: "link" }],
-          [
-            "Samples/Recorded/Take 2.wav",
-            { size: 24_400_000, content: "s", problem: "still-being-saved" },
-          ],
-          ["Samples/Kick.wav", file(1_000_000, "s")],
-          ["Samples/kick.wav", file(1_000_000, "t")],
-          ["Samples/Bass: low?.wav", file(16_000_000, "s")],
+          ["Café Interview.prproj", file(12_000_000, "c")],
+          ["Footage/Camera A.mov", file(820_000_000, "c")],
+          ["Footage/Camera B.mov", file(480_000_000, "c")],
+        ]),
+      },
+      {
+        name: "Moodboard for May",
+        fileCount: 6,
+        sizeBytes: 98_300_000,
+        files: new Map([
+          ["Moodboard.psd", file(41_000_000, "s")],
+          ["References", { size: 0, content: "s", problem: "link" }],
+          ["Exports/Banner.psd", { size: 24_400_000, content: "s", problem: "still-being-saved" }],
+          ["Photos/Beach.jpg", file(8_000_000, "s")],
+          ["Photos/beach.jpg", file(8_000_000, "t")],
+          ["Photos/Sunset: final?.jpg", file(16_900_000, "s")],
         ]),
       },
     ],
@@ -1352,31 +1371,31 @@ function demoRegisters(): MockRegister[] {
     [
       LENA,
       daysAgo(10),
-      "Cue list and temp score",
+      "Assembly cut",
       {
-        "Reel 1.als": file(2_200_000, "1"),
-        "Picture/Reel 1 lowres.mov": file(740_000_000, "1"),
+        "Reel 1.drp": file(2_200_000, "1"),
+        "Footage/Reel 1 proxies.mov": file(740_000_000, "1"),
       },
     ],
     [
       ME,
       daysAgo(7),
-      "Piano themes for reel 1",
+      "Titles and the opening shot",
       {
-        "Reel 1.als": file(2_500_000, "2"),
-        "Samples/Recorded/Piano theme.wav": file(64_000_000, "2"),
+        "Reel 1.drp": file(2_500_000, "2"),
+        "Graphics/Title card.png": file(6_400_000, "2"),
       },
     ],
   ]);
 
-  const score: MockRegister = {
+  const shortFilm: MockRegister = {
     info: {
       id: "reg-film",
-      name: "Lena’s Film Score",
-      folder: "/Users/mia/Music/Lena Film Score",
+      name: "Lena’s Short Film",
+      folder: "/Users/mia/Projects/Lena Short Film",
       me: ME,
       isOwner: false,
-      storage: { provider: "amazon", name: "lena-film-score", host: null },
+      storage: { provider: "amazon", name: "lena-short-film", host: null },
     },
     unreadable: [],
     backups: [],
@@ -1391,5 +1410,5 @@ function demoRegisters(): MockRegister[] {
     newFolders: [],
   };
 
-  return [band, score];
+  return [studio, shortFilm];
 }

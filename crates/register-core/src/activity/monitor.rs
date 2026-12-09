@@ -215,10 +215,9 @@ impl Checks {
             return;
         }
         let register = tracker.register.clone();
-        let cache = tracker.cache(project);
         let settle = tracker.settings.settle;
         let task = (self.tasks).spawn(async move {
-            local::inspect(&register, project, cache, SystemTime::now(), settle).await
+            local::inspect(&register, project, SystemTime::now(), settle).await
         });
         self.running.insert(task.id(), project);
     }

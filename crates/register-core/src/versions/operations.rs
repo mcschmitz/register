@@ -455,9 +455,9 @@ impl WorkingCopy {
             known: &prepared.known,
             cache: &cache,
         };
-        let backup = target.apply(&prepared.plan, progress).await?;
+        let (backup, placed) = target.apply(&prepared.plan, progress).await?;
         step();
-        self.set_checked_out(&prepared.folder, version.clone())
+        self.record_checked_out(&prepared.folder, version.clone(), placed)
             .await?;
         remove_staging(&self.register.root, self.project).await?;
         Ok(Applied {

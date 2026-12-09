@@ -14,7 +14,7 @@ use super::plan::Plan;
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath};
-use crate::scan::ScanCache;
+use crate::scan::{self, ScanCache};
 use crate::store::{DOWNLOAD_TEMP_PREFIX, Progress, Transferred};
 
 /// One project folder and what is known about the content it may lose.
@@ -33,13 +33,19 @@ pub(super) struct Target<'a> {
 impl Target<'_> {
     /// Fetches all content first, then moves local files aside, then moves the new files into
     /// place. A file that cannot be moved aside undoes the moves before it, so a file held open
-    /// by another program leaves the folder as it was.
-    pub async fn apply(&self, plan: &Plan, progress: Progress<'_>) -> Result<Option<Backup>> {
+    /// by another program leaves the folder as it was. Also returns the hashes of the files it
+    /// placed.
+    pub async fn apply(
+        &self,
+        plan: &Plan,
+        progress: Progress<'_>,
+    ) -> Result<(Option<Backup>, ScanCache)> {
         let root = self.register.root.join(self.folder);
         let staging = self.stage(&root, &plan.writes, progress).await?;
         let mut backup = BackupDir::new(&self.register.root, self.folder);
         self.move_aside(&root, plan, &mut backup).await?;
-        self.place(&root, &plan.writes, &staging, &mut backup)
+        let placed = self
+            .place(&root, &plan.writes, &staging, &mut backup)
             .await?;
         let written: Vec<RelPath> = plan.writes.iter().map(|w| w.path.clone()).collect();
         let removed: Vec<RelPath> = plan
@@ -57,7 +63,8 @@ impl Target<'_> {
         let tidied = tidied.await.map_err(io::Error::other)?;
         tidied.map_err(|(path, source)| self.cannot_change(&path, source))?;
         step();
-        (backup.settle(self.register, self.project, self.known, self.cache)).await
+        let backup = (backup.settle(self.register, self.project, self.known, self.cache)).await?;
+        Ok((backup, placed))
     }
 
     /// Puts every needed content in the project's staging folder, verified: reusing what an
@@ -139,14 +146,16 @@ impl Target<'_> {
     }
 
     /// Moves staged content to its paths. Anything found at a path by then, such as an ignored
-    /// file or one saved since the scan, goes into the backup first.
+    /// file or one saved since the scan, goes into the backup first. Content is backdated before
+    /// it is moved, so that its hash can be cached.
     async fn place(
         &self,
         root: &Path,
         writes: &[FileEntry],
         staging: &Path,
         backup: &mut BackupDir,
-    ) -> Result<()> {
+    ) -> Result<ScanCache> {
+        let mut placed = ScanCache::default();
         let mut uses: HashMap<ContentHash, usize> = HashMap::new();
         for write in writes {
             *uses.entry(write.hash).or_default() += 1;
@@ -158,7 +167,7 @@ impl Target<'_> {
                 *left -= 1;
                 *left
             });
-            let placed = async {
+            let moved = async {
                 if !is_missing(&dest).await {
                     move_new(&dest, &backup.path_for(&write.path).await?).await?;
                 }
@@ -169,20 +178,27 @@ impl Target<'_> {
                     tokio::fs::copy(&staged, &copy).await?;
                     copy
                 };
+                let to_backdate = source.clone();
+                let backdated = tokio::task::spawn_blocking(move || scan::backdate(&to_backdate))
+                    .await
+                    .map_err(io::Error::other)?;
                 match move_new(&source, &dest).await? {
-                    true => Ok(()),
+                    true => Ok(backdated.ok()),
                     false => Err(io::Error::new(
                         io::ErrorKind::NotFound,
                         "the downloaded content is gone",
                     )),
                 }
             };
-            placed
+            let backdated = moved
                 .await
                 .map_err(|source| self.cannot_change(&write.path, source))?;
+            if let Some(backdated) = backdated {
+                placed.insert_backdated(write.path.clone(), backdated, write.hash);
+            }
             step();
         }
-        Ok(())
+        Ok(placed)
     }
 
     fn cannot_change(&self, path: &RelPath, source: io::Error) -> VersionsError {

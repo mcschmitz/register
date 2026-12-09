@@ -154,7 +154,7 @@ function Welcome() {
       <TopBar />
       <main className="page narrow welcome">
         <img className="welcome-mark" src="/icon.svg" alt="" width={72} height={72} />
-        <h1>Share projects with your band</h1>
+        <h1>Share projects with the people you work with</h1>
         <p className="lead">
           Register keeps every version of your projects and shares them with the people you choose.
           You can always go back to an earlier version.

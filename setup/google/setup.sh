@@ -28,7 +28,7 @@ fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 
 region="${1:-}"
 if [[ -z "$region" ]]; then
-  say "Where should your files be stored? Pick the place closest to you and your band."
+  say "Where should your files be stored? Pick the place closest to you and the people you share with."
   select _ in "Europe (Belgium)" "Europe (Frankfurt)" "North America (Iowa, includes a small free allowance)" "Asia (Tokyo)" "Australia (Sydney)"; do
     case "$REPLY" in
       1) region=europe-west1 ;;

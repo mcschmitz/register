@@ -27,8 +27,8 @@ pub trait Provisioner: Send + Sync {
     /// Settings the setup should have made and that are missing.
     async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError>;
 
-    /// A new credential that can read, list and create objects in the bucket
-    /// and nothing else.
+    /// A new credential that can read, list, create and delete objects in the
+    /// bucket and nothing else.
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError>;
 
     async fn members(&self) -> Result<Vec<MemberAccess>, ProvisionError>;

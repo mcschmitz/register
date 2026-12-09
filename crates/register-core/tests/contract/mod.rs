@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use object_store::ObjectStore;
 use object_store::path::Path;
-use object_store::{ObjectStore, ObjectStoreExt};
 use register_core::model::{ContentHash, ProjectId};
 use register_core::store::{CreateOutcome, RemoteStore, StoreError, Transferred, Uploaded, keys};
 use ulid::Ulid;
@@ -110,7 +110,7 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
 pub async fn register_shared_with_member(
     owner: Arc<dyn ObjectStore>,
     member: &Arc<dyn ObjectStore>,
-) -> (RemoteStore, Path) {
+) -> (RemoteStore, RemoteStore, Path) {
     let (owner_store, prefix) = fresh_register(&owner);
     let member_store = RemoteStore::new(member.clone(), prefix.as_ref()).unwrap();
     let key = keys::register();
@@ -125,25 +125,36 @@ pub async fn register_shared_with_member(
         member_store.create_json(&added, &1).await.unwrap(),
         CreateOutcome::Created
     );
-    (owner_store, prefix.join(key.as_ref()))
+    (owner_store, member_store, prefix.join(key.as_ref()))
 }
 
-pub async fn member_cannot_overwrite(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
-    let (owner_store, key) = register_shared_with_member(owner, &member).await;
+/// Members' apps erase what nobody needs any more, including what others wrote.
+pub async fn member_can_delete(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
+    let (owner_store, member_store, _) = register_shared_with_member(owner, &member).await;
 
-    assert!(member.put(&key, "member".into()).await.is_err());
+    member_store.delete(&keys::register()).await.unwrap();
+    member_store.delete(&keys::register()).await.unwrap();
+    assert!(!owner_store.exists(&keys::register()).await.unwrap());
+}
+
+pub async fn copy_if_absent_keeps_the_first(bucket: Arc<dyn ObjectStore>) {
+    let (store, _) = fresh_register(&bucket);
+    let project = ProjectId(Ulid::new());
+    let key = |number| keys::version(project, number);
+    store.create_json(&key(1), &1).await.unwrap();
+    store.create_json(&key(2), &2).await.unwrap();
+
     assert_eq!(
-        owner_store
-            .read_json::<String>(&keys::register())
-            .await
-            .unwrap(),
-        "owner"
+        store.copy_new(&key(1), &key(3)).await.unwrap(),
+        CreateOutcome::Created
     );
-}
-
-pub async fn member_cannot_delete(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
-    let (owner_store, key) = register_shared_with_member(owner, &member).await;
-
-    assert!(member.delete(&key).await.is_err());
-    assert!(owner_store.exists(&keys::register()).await.unwrap());
+    assert_eq!(
+        store.copy_new(&key(2), &key(3)).await.unwrap(),
+        CreateOutcome::AlreadyExists
+    );
+    assert_eq!(store.read_json::<u32>(&key(3)).await.unwrap(), 1);
+    assert!(matches!(
+        store.copy_new(&key(4), &key(5)).await,
+        Err(StoreError::NotFound(_))
+    ));
 }

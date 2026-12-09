@@ -1,7 +1,7 @@
 //! Google Cloud Storage. The setup script in `setup/google/`, run in the
 //! owner's Cloud Shell, makes a project that holds only the register's bucket
 //! and its service accounts. Each member is a service account named
-//! `m-<member id>` holding `objectViewer` and `objectCreator` on the bucket.
+//! `m-<member id>` holding the setup script's role `registerMemberFiles` on the bucket.
 
 mod api;
 mod http;
@@ -39,7 +39,8 @@ pub fn setup_command() -> String {
 }
 
 const MEMBER_ACCOUNT_PREFIX: &str = "m-";
-const MEMBER_ROLES: [&str; 2] = ["roles/storage.objectViewer", "roles/storage.objectCreator"];
+/// Made by the setup script in the owner's project: read, list, create and delete objects.
+const MEMBER_ROLE: &str = "registerMemberFiles";
 const DISPLAY_NAME_MAX_BYTES: usize = 100;
 
 /// How long to wait out Google's eventual consistency: a new service account
@@ -160,9 +161,15 @@ impl<A: GoogleApi> GoogleProvisioner<A> {
         .await
     }
 
+    fn member_role(&self) -> String {
+        format!("projects/{}/roles/{MEMBER_ROLE}", self.project)
+    }
+
     async fn grant_and_issue_key(&self, email: &str) -> Result<Secret, ApiError> {
         let principal = format!("serviceAccount:{email}");
-        self.edit_policy(|policy| grant(policy, &principal)).await?;
+        let role = self.member_role();
+        self.edit_policy(|policy| grant(policy, &role, &principal))
+            .await?;
         let transient = |e: &ApiError| matches!(e, ApiError::NotFound);
         self.retrying(transient, || self.api.create_key(&self.project, email))
             .await
@@ -191,30 +198,27 @@ fn member_of(account: &ServiceAccount) -> Option<MemberId> {
         .map(MemberId)
 }
 
-fn grant(policy: &mut Policy, principal: &str) -> bool {
-    let mut changed = false;
-    for role in MEMBER_ROLES {
-        let binding = match policy
-            .bindings
-            .iter_mut()
-            .position(|b| b.role == role && b.condition.is_none())
-        {
-            Some(index) => &mut policy.bindings[index],
-            None => {
-                policy.bindings.push(Binding {
-                    role: role.to_owned(),
-                    members: Vec::new(),
-                    condition: None,
-                });
-                policy.bindings.last_mut().expect("just pushed")
-            }
-        };
-        if !binding.members.iter().any(|m| m == principal) {
-            binding.members.push(principal.to_owned());
-            changed = true;
+fn grant(policy: &mut Policy, role: &str, principal: &str) -> bool {
+    let binding = match policy
+        .bindings
+        .iter_mut()
+        .position(|b| b.role == role && b.condition.is_none())
+    {
+        Some(index) => &mut policy.bindings[index],
+        None => {
+            policy.bindings.push(Binding {
+                role: role.to_owned(),
+                members: Vec::new(),
+                condition: None,
+            });
+            policy.bindings.last_mut().expect("just pushed")
         }
+    };
+    if binding.members.iter().any(|m| m == principal) {
+        return false;
     }
-    changed
+    binding.members.push(principal.to_owned());
+    true
 }
 
 fn display_name(name: &str) -> &str {

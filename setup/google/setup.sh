@@ -85,6 +85,11 @@ gcloud iam roles create registerMembers --project="$project" --stage=GA --quiet 
 gcloud iam roles create registerBucket --project="$project" --stage=GA --quiet \
   --title="Register: manage the bucket's files and members" \
   --permissions=storage.buckets.get,storage.buckets.getIamPolicy,storage.buckets.setIamPolicy,storage.objects.create,storage.objects.delete,storage.objects.get,storage.objects.list,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts,storage.multipartUploads.list >/dev/null
+# Granted to each member on the bucket: read, list, add and erase files. The XML API that the app
+# uploads through needs the multipart permissions.
+gcloud iam roles create registerMemberFiles --project="$project" --stage=GA --quiet \
+  --title="Register: a member's access to files" \
+  --permissions=storage.objects.get,storage.objects.list,storage.objects.create,storage.objects.delete,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts >/dev/null
 gcloud iam service-accounts create register-admin --project="$project" \
   --display-name="Register owner app" --quiet
 for attempt in 1 2 3 4 5 6; do

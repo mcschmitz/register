@@ -73,6 +73,12 @@ macro_rules! contract {
             async fn blob_above_the_multipart_threshold_round_trips() {
                 contract::blob_above_the_multipart_threshold_round_trips($credential()).await;
             }
+
+            #[tokio::test]
+            #[ignore = "needs a Google Cloud bucket"]
+            async fn copy_if_absent_keeps_the_first() {
+                contract::copy_if_absent_keeps_the_first($credential()).await;
+            }
         }
     };
 }
@@ -82,14 +88,8 @@ contract!(member);
 
 #[tokio::test]
 #[ignore = "needs a Google Cloud bucket"]
-async fn member_cannot_overwrite() {
-    contract::member_cannot_overwrite(owner(), member()).await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Google Cloud bucket"]
-async fn member_cannot_delete() {
-    contract::member_cannot_delete(owner(), member()).await;
+async fn member_can_delete() {
+    contract::member_can_delete(owner(), member()).await;
 }
 
 /// Retries `check` until it holds or propagation time runs out.
@@ -110,7 +110,7 @@ where
 
 #[tokio::test]
 #[ignore = "needs a Google Cloud bucket"]
-async fn invited_member_can_add_files_until_revoked() {
+async fn invited_member_can_add_and_erase_files_until_revoked() {
     let admin = Credential::GcsServiceAccountKey(Secret::new(var("REGISTER_TEST_GCS_OWNER_KEY")));
     let provisioner = provision::provisioner(&location(), &admin).unwrap();
     assert_eq!(provisioner.bucket_problems().await.unwrap(), []);
@@ -133,6 +133,8 @@ async fn invited_member_can_add_files_until_revoked() {
         store.create_json(&key(1), &1).await.ok() == Some(CreateOutcome::Created)
     })
     .await;
+    store.delete(&key(1)).await.unwrap();
+    assert!(!store.exists(&key(1)).await.unwrap());
 
     provisioner.revoke(author.id).await.unwrap();
 

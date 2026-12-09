@@ -37,6 +37,9 @@ pub struct Settings {
     pub quiet: Duration,
     /// A folder that keeps changing, as while recording, is checked at least this often.
     pub max_delay: Duration,
+    /// Files modified more recently than this are not read: they may still be being written.
+    /// Until they have been left alone this long, their project counts as changed.
+    pub settle: Duration,
     /// Every project folder is checked this often while watching works, in case a change was
     /// not reported.
     pub rescan_watched: Duration,
@@ -53,6 +56,7 @@ impl Default for Settings {
             poll_every: MINUTE,
             quiet: Duration::from_secs(3),
             max_delay: MINUTE,
+            settle: Duration::from_secs(30),
             rescan_watched: 5 * MINUTE,
             rescan_unwatched: 2 * MINUTE,
         }

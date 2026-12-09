@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use futures::stream::BoxStream;
@@ -20,7 +20,7 @@ use super::tracker::{Mine, Tracker, decide};
 use super::*;
 use crate::model::{ActivityState, Author, MemberId, Version};
 use crate::profile::{Ableton, Profile};
-use crate::scan::IgnoreRules;
+use crate::scan::{IgnoreRules, ScanCache};
 use crate::store::{RemoteStore, keys};
 use crate::versions::Register;
 
@@ -42,16 +42,34 @@ fn write(register: &Register, path: &str, content: &str) {
     std::fs::write(native, content).unwrap();
 }
 
+fn write_at(register: &Register, path: &str, content: &str, modified: SystemTime) {
+    write(register, path, content);
+    std::fs::File::options()
+        .write(true)
+        .open(register.root().join(path))
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+fn an_hour_ago() -> SystemTime {
+    SystemTime::now() - Duration::from_secs(3600)
+}
+
 async fn add_song(register: &Register) -> Version {
-    write(register, "Song/Song.als", "set 1");
+    write_at(register, "Song/Song.als", "set 1", an_hour_ago());
     register
         .add_project("Song", "first", &IgnoreRules::default(), &no_progress)
         .await
         .unwrap()
 }
 
+/// A check made once every file has been left alone long enough to be read.
 async fn check(tracker: &mut Tracker, project: ProjectId, now: DateTime<Utc>) -> Vec<Update> {
-    let inspection = inspect(&tracker.register, project).await;
+    let settle = tracker.settings.settle;
+    let cache = tracker.cache(project);
+    let later = SystemTime::now() + settle;
+    let inspection = inspect(&tracker.register, project, cache, later, settle).await;
     tracker.checked(project, inspection, now).await
 }
 
@@ -233,6 +251,32 @@ async fn local_changes_open_activity_and_publishing_closes_it() {
 }
 
 #[tokio::test]
+async fn a_file_being_written_counts_as_changed_without_being_read() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let settle = Settings::default().settle;
+    let inspect_at = async |cache, now| {
+        (inspect(&alex, project, cache, now, settle).await)
+            .unwrap()
+            .unwrap()
+    };
+    let before = inspect_at(ScanCache::default(), SystemTime::now()).await;
+    assert!(!before.has_changes);
+
+    // The same content saved again: only reading the file could show that nothing changed.
+    let saved_at = SystemTime::now() - Duration::from_secs(600);
+    write_at(&alex, "Song/Song.als", "set 1", saved_at);
+    let writing = inspect_at(before.cache, saved_at + Duration::from_secs(1)).await;
+    assert!(writing.has_changes);
+    assert!(!writing.settled);
+
+    let settled = inspect_at(writing.cache, saved_at + settle).await;
+    assert!(!settled.has_changes);
+    assert!(settled.settled);
+}
+
+#[tokio::test]
 async fn activity_a_crashed_app_left_open_is_closed_after_the_first_poll() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
@@ -350,7 +394,9 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
         folder: "Song".into(),
         checked_out: 1,
         has_changes: false,
+        settled: true,
         rules: Ableton.ignore_rules(),
+        cache: ScanCache::default(),
     };
     folders.set(project, Some(&inspection));
     let at = |path: &str| path.split('/').fold(root.to_path_buf(), |p, c| p.join(c));

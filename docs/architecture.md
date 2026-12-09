@@ -113,8 +113,12 @@ seconds before the scan.
   than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
   storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. Apps poll the bucket every minute: one listing of all version keys and one of the
-  activity events whose names (ULIDs) are at most a day and a half old. There are no push
+  member. Checking a project after a change reads file metadata only; files whose metadata
+  changed are hashed once nobody has modified them for 30 seconds, so files being recorded are
+  never read, and until then the project counts as changed. Apps poll the bucket every minute,
+  less often when the app asks: one poll lists all version keys (one request per 1,000 versions
+  in the register) and the activity events whose names (ULIDs) are at most a day and a half old
+  (one request), plus one read per activity event it has not seen before. There are no push
   notifications.
 
 ## Profiles

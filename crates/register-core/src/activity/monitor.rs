@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Utc;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use tokio::time::{MissedTickBehavior, interval, sleep_until};
+use tokio::time::{MissedTickBehavior, interval, interval_at, sleep_until};
 
 use super::debounce::Debouncer;
 use super::local::{self, FolderMap, Inspection};
@@ -32,12 +32,19 @@ pub struct Control {
 enum Command {
     Poll,
     Check(ProjectId),
+    PollEvery(Duration),
 }
 
 impl Control {
     /// Polls without waiting for the next minute, as when the app's window comes to the front.
     pub fn poll_now(&self) {
         let _ = self.commands.send(Command::Poll);
+    }
+
+    /// Changes how often the bucket is polled from now on, as to poll less while the app's
+    /// window is in the background. Each poll costs two listing requests.
+    pub fn set_poll_every(&self, every: Duration) {
+        let _ = self.commands.send(Command::PollEvery(every));
     }
 
     /// Checks the project's folder soon. Changes are noticed without this; it is for the app to
@@ -84,16 +91,26 @@ impl Monitor {
         poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
         rescan.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut debouncer = Debouncer::new(settings.quiet, settings.max_delay);
+        let mut settling = Debouncer::new(settings.settle, settings.settle);
         let mut checks = Checks::default();
 
         loop {
-            let due = debouncer.next_due();
+            let due = [debouncer.next_due(), settling.next_due()]
+                .into_iter()
+                .flatten()
+                .min();
             let produced = tokio::select! {
                 command = commands.recv() => match command {
                     None => break,
                     Some(Command::Poll) => tracker.poll(Utc::now()).await,
                     Some(Command::Check(project)) => {
-                        checks.start(&tracker.register, project);
+                        checks.start(&tracker, project);
+                        Vec::new()
+                    }
+                    Some(Command::PollEvery(every)) => {
+                        let every = every.max(Duration::from_secs(1));
+                        poll = interval_at(tokio::time::Instant::now() + every, every);
+                        poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
                         Vec::new()
                     }
                 },
@@ -105,22 +122,25 @@ impl Monitor {
                     Vec::new()
                 },
                 () = sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => {
-                    for project in debouncer.take_due(Instant::now()) {
-                        checks.start(&tracker.register, project);
+                    let now = Instant::now();
+                    for project in debouncer.take_due(now).into_iter().chain(settling.take_due(now)) {
+                        checks.start(&tracker, project);
                     }
                     Vec::new()
                 },
                 Some((project, inspection)) = checks.next() => {
                     let produced = tracker.checked(project, inspection, Utc::now()).await;
                     if checks.again.remove(&project) {
-                        checks.start(&tracker.register, project);
+                        checks.start(&tracker, project);
+                    } else if tracker.unsettled(project) {
+                        settling.changed(project, Instant::now());
                     }
                     produced
                 },
                 _ = poll.tick() => {
                     let produced = tracker.poll(Utc::now()).await;
                     for project in tracker.unchecked() {
-                        checks.start(&tracker.register, project);
+                        checks.start(&tracker, project);
                     }
                     produced
                 },
@@ -129,7 +149,7 @@ impl Monitor {
                         Ok(on_disk) => {
                             let known: Vec<_> = tracker.folders.projects().collect();
                             for project in on_disk.into_iter().chain(known) {
-                                checks.start(&tracker.register, project);
+                                checks.start(&tracker, project);
                             }
                             Vec::new()
                         }
@@ -189,13 +209,17 @@ struct Checks {
 }
 
 impl Checks {
-    fn start(&mut self, register: &Register, project: ProjectId) {
+    fn start(&mut self, tracker: &Tracker, project: ProjectId) {
         if self.running.values().any(|running| *running == project) {
             self.again.insert(project);
             return;
         }
-        let register = register.clone();
-        let task = (self.tasks).spawn(async move { local::inspect(&register, project).await });
+        let register = tracker.register.clone();
+        let cache = tracker.cache(project);
+        let settle = tracker.settings.settle;
+        let task = (self.tasks).spawn(async move {
+            local::inspect(&register, project, cache, SystemTime::now(), settle).await
+        });
         self.running.insert(task.id(), project);
     }
 

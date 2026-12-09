@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
@@ -8,7 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::access::LOCAL_DIR;
 use crate::model::ProjectId;
 use crate::profile;
-use crate::scan::IgnoreRules;
+use crate::scan::{self, Glance, IgnoreRules, ScanCache};
 use crate::versions::{Register, VersionsError};
 
 /// A project on this computer as found by its last check.
@@ -18,16 +19,28 @@ pub(super) struct Inspection {
     pub checked_out: u64,
     /// The same as [`ProjectState::LocalChanges`](crate::versions::ProjectState) without asking
     /// the bucket for the latest version: files differ from the checked-out version, or the scan
-    /// reported problems.
+    /// reported problems. While files are being written it is assumed, not confirmed.
     pub has_changes: bool,
+    /// False while files that changed are still being written, so `has_changes` was decided
+    /// without reading them. A later check settles it.
+    pub settled: bool,
     pub rules: IgnoreRules,
+    /// Hashes from the last full scan, against which the next check compares file metadata.
+    pub cache: ScanCache,
 }
 
 /// `None` when the project is not on this computer. Waits while another operation uses the
 /// project, so it runs in a task of its own.
+///
+/// Reads no file content while a changed file was modified less than `settle` before `now`,
+/// as during a recording: such a folder counts as changed. Otherwise files whose metadata
+/// differs from `cache` are hashed once.
 pub(super) async fn inspect(
     register: &Register,
     project: ProjectId,
+    cache: ScanCache,
+    now: SystemTime,
+    settle: Duration,
 ) -> Result<Option<Inspection>, VersionsError> {
     let mut copy = register.working_copy(project).await?;
     let (Some(path), Some(checked_out)) = (copy.folder(), copy.checked_out()) else {
@@ -38,16 +51,43 @@ pub(super) async fn inspect(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let rules = tokio::task::spawn_blocking(move || profile::detect(&path).ignore_rules())
-        .await
-        .map_err(io::Error::other)?;
-    let scan = copy.scan(&rules).await?;
-    Ok(Some(Inspection {
-        folder,
+    let (rules, glance) = tokio::task::spawn_blocking(move || {
+        let rules = profile::detect(&path).ignore_rules();
+        let glance = scan::glance(&path, &rules, &cache).map(|glance| (glance, cache));
+        (rules, glance)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let (glance, cache) = match glance {
+        Ok(glance) => glance,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(VersionsError::FolderNotFound(folder));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let inspection = |has_changes, settled, cache| Inspection {
+        folder: folder.clone(),
         checked_out: base.number,
-        has_changes: scan.files != base.files || !scan.problems.is_empty(),
-        rules,
-    }))
+        has_changes,
+        settled,
+        rules: rules.clone(),
+        cache,
+    };
+    match glance {
+        Glance::Known(files) => return Ok(Some(inspection(files != base.files, true, cache))),
+        Glance::Unknown { last_modified }
+            if last_modified.is_some_and(|modified| {
+                now.duration_since(modified)
+                    .map_or(true, |age| age < settle)
+            }) =>
+        {
+            return Ok(Some(inspection(true, false, cache)));
+        }
+        Glance::Unknown { .. } => {}
+    }
+    let scan = copy.scan(&rules).await?;
+    let has_changes = scan.files != base.files || !scan.problems.is_empty();
+    Ok(Some(inspection(has_changes, true, scan.cache)))
 }
 
 /// The projects with local state, from the names of `.register/projects/<id>.json`.

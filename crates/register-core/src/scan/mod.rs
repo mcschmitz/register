@@ -108,6 +108,54 @@ pub fn scan(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result<S
     })
 }
 
+/// A folder's files as far as they can be told without reading any of them.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Glance {
+    /// Every file is in the cache with its current size and modification time. Sorted by path.
+    Known(Vec<FileEntry>),
+    /// Only a [`scan`] can tell: a file is new or its size or time changed, or the folder has
+    /// something a scan reports as a problem. `last_modified` is the latest modification time of
+    /// the files that are not in the cache.
+    Unknown { last_modified: Option<SystemTime> },
+}
+
+/// Like [`scan`], but reads only folder listings and file metadata, so it is cheap even while
+/// an app is writing large files.
+pub fn glance(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result<Glance> {
+    let mut walk = Walk {
+        rules,
+        files: Vec::new(),
+        names: Vec::new(),
+        problems: Vec::new(),
+    };
+    walk.folder(root, None)?;
+    let mut known = walk.problems.is_empty() && name_clashes(&walk.names).is_empty();
+    let mut last_modified = None;
+    let mut files = Vec::with_capacity(walk.files.len());
+    for (path, native) in walk.files {
+        let stamp = fs::symlink_metadata(&native)
+            .ok()
+            .filter(fs::Metadata::is_file)
+            .map(|metadata| Stamp::of(&metadata));
+        match stamp.and_then(|stamp| Some((stamp, cache.get(&path, stamp)?))) {
+            Some((stamp, hash)) => files.push(FileEntry {
+                path,
+                size: stamp.size,
+                hash,
+            }),
+            None => {
+                known = false;
+                last_modified = last_modified.max(stamp.and_then(|stamp| stamp.modified));
+            }
+        }
+    }
+    if !known {
+        return Ok(Glance::Unknown { last_modified });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Glance::Known(files))
+}
+
 struct Walk<'a> {
     rules: &'a IgnoreRules,
     files: Vec<(RelPath, PathBuf)>,

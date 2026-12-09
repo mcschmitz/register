@@ -1,14 +1,10 @@
 import { CircleAlert, RefreshCw, Send, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useEngine, useLive } from "../engine/context";
-import {
-  EngineError,
-  type FileProblem,
-  type ProjectSummary,
-  type RegisterSummary,
-} from "../engine/types";
-import { formatSize, plural, splitPath } from "../format";
+import { EngineError, type ProjectSummary, type RegisterSummary } from "../engine/types";
+import { formatSize, plural } from "../format";
 import { FileList, Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
+import { ProblemList } from "./ProblemList";
 import { useOperation } from "./useOperation";
 
 export function ShareDialog({
@@ -141,29 +137,5 @@ export function ShareDialog({
         </form>
       )}
     </Modal>
-  );
-}
-
-export function ProblemList({ problems }: { problems: FileProblem[] }) {
-  return (
-    <Notice tone="problem" icon={CircleAlert}>
-      <p>
-        <strong>Some file names need changing first.</strong> They wouldn’t work on every computer.
-        Rename these files, then try again:
-      </p>
-      <ul className="problem-list">
-        {problems.map((problem) => (
-          <li key={problem.path}>
-            <span className="path">{problem.path}</span>
-            <span className="muted">
-              {" — "}
-              {problem.reason === "name-not-portable"
-                ? "uses a character some computers don’t allow (such as : ? * or a dot at the end)"
-                : `has the same name as “${splitPath(problem.otherPath ?? "")[0]}” apart from capital letters`}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Notice>
   );
 }

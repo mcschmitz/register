@@ -5,7 +5,7 @@ import { useEngine, useLive } from "../engine/context";
 import type { RegisterSummary } from "../engine/types";
 import { fileManagerName, formatSize, plural } from "../format";
 import { Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
-import { ProblemList } from "./ShareDialog";
+import { ProblemList } from "./ProblemList";
 import { useOperation } from "./useOperation";
 
 export function AddProjectDialog({

@@ -88,7 +88,8 @@ seconds before the scan.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
-  everyone's list and sits in the trash, from where any member can bring it back.
+  everyone's list and sits in the trash, from where any member can bring it back. Local copies
+  are not touched: each member's files stay until that member frees up the space.
 - **Erase** (owner's app only): remove a trashed project's versions and every blob no remaining
   version references. Runs for projects that have been in the trash longer than the retention
   period, or immediately on the owner's request. The same pass can prune old versions.

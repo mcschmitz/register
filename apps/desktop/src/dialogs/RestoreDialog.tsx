@@ -3,6 +3,7 @@ import { useEngine, useLive } from "../engine/context";
 import type { ProjectSummary, RegisterSummary } from "../engine/types";
 import { formatSize, plural } from "../format";
 import { FileList, Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
+import { BackupsLink } from "./BackupsLink";
 import { useOperation } from "./useOperation";
 
 export function RestoreDialog({
@@ -82,7 +83,8 @@ export function RestoreDialog({
           {ready.backedUp.length > 0 && (
             <Notice tone="warn" icon={Archive}>
               You have unshared changes to {plural(ready.backedUp.length, "file")}. They go to the
-              backup folder first, so you can still get them back.
+              backup folder first, so you can still get them back.{" "}
+              <BackupsLink registerId={register.id} />
             </Notice>
           )}
         </>

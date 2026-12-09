@@ -969,9 +969,13 @@ a {
 
 .problem-list {
   display: grid;
-  gap: 4px;
-  margin: 8px 0 0;
+  gap: 10px;
+  margin: 10px 0 0;
   padding-left: 18px;
+}
+
+.problem-list li {
+  display: grid;
 }
 
 /* Dialogs */
@@ -1019,7 +1023,7 @@ a {
 
 .modal-body {
   display: grid;
-  gap: 4px;
+  gap: 10px;
   padding: 8px 24px 8px;
   overflow-y: auto;
 }
@@ -1295,4 +1299,16 @@ fieldset {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }

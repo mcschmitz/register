@@ -27,6 +27,7 @@ interface FileState {
   size: number;
   /** Stands in for the content hash. */
   content: string;
+  problem?: "link" | "unreadable" | "still-being-saved";
 }
 
 type Files = Map<string, FileState>;
@@ -156,6 +157,10 @@ export class MockEngine implements Engine {
     return this.settle(undefined);
   }
 
+  showBackups(): Promise<void> {
+    return this.settle(undefined);
+  }
+
   listNewFolders(registerId: string): Promise<NewFolder[]> {
     return this.settle(
       this.register(registerId).newFolders.map(({ name, fileCount, sizeBytes }) => ({
@@ -186,7 +191,7 @@ export class MockEngine implements Engine {
     const register = this.register(registerId);
     const folder = this.newFolder(registerId, folderName);
     if (problems(folder.files).length > 0) {
-      throw new EngineError("blocked-by-file-names", "Some file names need changing first.");
+      throw new EngineError("blocked-by-files", "Some files need your attention first.");
     }
     const changes = diff(new Map(), folder.files);
     await this.transfer("uploading", changes, onProgress);
@@ -245,7 +250,7 @@ export class MockEngine implements Engine {
       throw new EngineError("newer-version-exists", "There is a newer version. Get it first.");
     }
     if (problems(local.files).length > 0) {
-      throw new EngineError("blocked-by-file-names", "Some file names need changing first.");
+      throw new EngineError("blocked-by-files", "Some files need your attention first.");
     }
     const changes = diff(versionFiles(p, local.base), local.files);
     await this.transfer("uploading", changes, onProgress);
@@ -369,6 +374,8 @@ export class MockEngine implements Engine {
       deleted: false,
       files: new Map(lastKept?.files),
     });
+    const restored = latestVersion(p);
+    if (p.local && diff(p.local.files, restored.files).length === 0) p.local.base = restored.number;
     this.changed(registerId);
   }
 
@@ -640,7 +647,8 @@ const NOT_PORTABLE = /[<>:"\\|?*]|[. ]$/;
 function problems(files: Files): FileProblem[] {
   const found: FileProblem[] = [];
   const byLowercase = new Map<string, string>();
-  for (const path of [...files.keys()].sort()) {
+  for (const [path, f] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
+    if (f.problem) found.push({ path, reason: f.problem });
     if (path.split("/").some((part) => NOT_PORTABLE.test(part))) {
       found.push({ path, reason: "name-not-portable" });
     }
@@ -1037,7 +1045,7 @@ function demoRegisters(): MockRegister[] {
         activity: [{ member: ALEX, since: hoursAgo(2.5) }],
       }),
       project("Summer EP Masters", summerEp, "none"),
-      project("Old Jam Sessions", oldJam, "none"),
+      project("Old Jam Sessions", oldJam, { base: 1 }),
     ],
     newFolders: [
       {
@@ -1052,10 +1060,15 @@ function demoRegisters(): MockRegister[] {
       },
       {
         name: "Sketches for May",
-        fileCount: 4,
-        sizeBytes: 18_900_000,
+        fileCount: 6,
+        sizeBytes: 43_300_000,
         files: new Map([
           ["Sketches for May.als", file(900_000, "s")],
+          ["Samples/Loops", { size: 0, content: "s", problem: "link" }],
+          [
+            "Samples/Recorded/Take 2.wav",
+            { size: 24_400_000, content: "s", problem: "still-being-saved" },
+          ],
           ["Samples/Kick.wav", file(1_000_000, "s")],
           ["Samples/kick.wav", file(1_000_000, "t")],
           ["Samples/Bass: low?.wav", file(16_000_000, "s")],

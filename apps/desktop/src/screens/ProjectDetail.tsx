@@ -131,7 +131,7 @@ function Loaded({
         </ol>
       </section>
 
-      {!trashed && (
+      {(!trashed || onDisk) && (
         <section className="detail-section manage">
           <h3>More</h3>
           <div className="button-row">
@@ -160,17 +160,19 @@ function Loaded({
                 Free up space
               </button>
             )}
-            <button
-              type="button"
-              className="button button-quiet button-danger"
-              disabled={Boolean(task)}
-              onClick={() => {
-                actions.open({ kind: "trash", project });
-              }}
-            >
-              <Trash2 aria-hidden size={18} />
-              Move to trash
-            </button>
+            {!trashed && (
+              <button
+                type="button"
+                className="button button-quiet button-danger"
+                disabled={Boolean(task)}
+                onClick={() => {
+                  actions.open({ kind: "trash", project });
+                }}
+              >
+                <Trash2 aria-hidden size={18} />
+                Move to trash
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -230,6 +232,8 @@ function StatusExplanation({ register, project }: { register: RegisterSummary; p
             "day",
           )}{" "}
           unless someone puts it back.
+          {project.localVersion !== undefined &&
+            " Your copy stays on this computer until you free up the space."}
         </p>
       );
   }

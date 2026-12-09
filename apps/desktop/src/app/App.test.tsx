@@ -75,12 +75,13 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
-  it("will not add a folder whose file names don't work everywhere", async () => {
+  it("will not add a folder with files that would not share cleanly", async () => {
     const { user } = renderApp(band);
     await user.click(await screen.findByRole("button", { name: "Add project" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a project" });
     await user.click(await within(dialog).findByRole("radio", { name: /Sketches for May/ }));
-    expect(await within(dialog).findByText("Samples/kick.wav")).toBeInTheDocument();
+    expect(await within(dialog).findByText("4 files need your attention first.")).toBeVisible();
+    expect(within(dialog).getByText("An app is still saving it.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Share as version 1" })).toBeDisabled();
   });
 

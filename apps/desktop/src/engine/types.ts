@@ -90,11 +90,18 @@ export interface FileChange {
   sizeBytes: number;
 }
 
-/** A file whose name blocks sharing (safety invariant 4). */
+/** Something in the folder that blocks sharing. */
 export interface FileProblem {
   path: string;
-  reason: "name-not-portable" | "differs-only-by-case";
-  /** For "differs-only-by-case": the other path. */
+  reason:
+    | "name-not-portable"
+    /** Same name as `otherPath` on macOS or Windows (case or accent encoding). */
+    | "differs-only-by-case"
+    /** A symbolic link, alias or junction; it is not followed. */
+    | "link"
+    | "unreadable"
+    /** Changed while being read, usually because an app is still saving it. */
+    | "still-being-saved";
   otherPath?: string;
 }
 
@@ -172,8 +179,8 @@ export type EngineEvent =
 export type EngineErrorKind =
   /** Someone shared a version first; get it, then share again. */
   | "newer-version-exists"
-  /** Some file names block sharing; see `SharePreview.problems`. */
-  | "blocked-by-file-names"
+  /** Some files block sharing; see `SharePreview.problems`. */
+  | "blocked-by-files"
   | "offline"
   | "invite-code-invalid"
   | "passphrase-wrong"
@@ -204,6 +211,8 @@ export interface Engine {
   listProjects(register: RegisterId): Promise<ProjectSummary[]>;
   getProject(register: RegisterId, project: ProjectId): Promise<ProjectDetail>;
   showInFileManager(register: RegisterId, project: ProjectId): Promise<void>;
+  /** Opens the register's backup folder in the file manager. */
+  showBackups(register: RegisterId): Promise<void>;
 
   listNewFolders(register: RegisterId): Promise<NewFolder[]>;
   previewAddProject(register: RegisterId, folderName: string): Promise<SharePreview>;
@@ -245,6 +254,7 @@ export interface Engine {
 
   /** Removes the local files; unshared changes go to the backup folder first. */
   freeUpSpace(register: RegisterId, project: ProjectId): Promise<void>;
+  /** Leaves every member's local copy in place until they free up the space. */
   moveToTrash(register: RegisterId, project: ProjectId): Promise<void>;
   putBack(register: RegisterId, project: ProjectId): Promise<void>;
 

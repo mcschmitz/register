@@ -4,6 +4,7 @@ import { useEngine } from "../engine/context";
 import type { ProjectSummary, RegisterSummary } from "../engine/types";
 import { formatSize, plural, totalCount } from "../format";
 import { Modal, Notice, errorMessage } from "../ui/ui";
+import { BackupsLink } from "./BackupsLink";
 import { useOperation } from "./useOperation";
 
 export function ConfirmFreeUpSpace({
@@ -58,14 +59,16 @@ export function ConfirmFreeUpSpace({
     >
       <p>
         This removes <strong>{project.name}</strong> from this computer and frees about{" "}
-        {formatSize(project.latest.sizeBytes)}. It stays shared, and you can download it again any
-        time.
+        {formatSize(project.latest.sizeBytes)}.{" "}
+        {project.status === "in-trash"
+          ? "To download it again later, put it back from the trash first."
+          : "It stays shared, and you can download it again any time."}
       </p>
       {unshared > 0 && (
         <Notice tone="warn" icon={Archive}>
           <strong>You have {plural(unshared, "changed file")} nobody else has yet.</strong> They
-          won’t be shared. They’ll be moved to the backup folder in{" "}
-          <span className="path">{register.folder}</span>.
+          won’t be shared. They’ll be moved to the backup folder.{" "}
+          <BackupsLink registerId={register.id} />
         </Notice>
       )}
       {operation.error !== null && (
@@ -127,6 +130,7 @@ export function ConfirmMoveToTrash({
         It disappears from the list for everyone in {register.name}. Anyone can put it back from the
         trash within {plural(register.trashRetentionDays, "day")}. After that it’s removed for good.
       </p>
+      <p>Files on computers aren’t touched: everyone’s copy stays until they free up the space.</p>
       {operation.error !== null && (
         <Notice tone="problem" icon={CircleAlert}>
           {errorMessage(operation.error)}

@@ -10,6 +10,7 @@ import type {
 } from "../engine/types";
 import { formatClock, formatSize, plural, splitPath } from "../format";
 import { FileList, Modal, Notice, PathList, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
+import { BackupsLink } from "./BackupsLink";
 import { useOperation } from "./useOperation";
 
 export function UpdateDialog({
@@ -100,6 +101,7 @@ export function UpdateDialog({
         <ConflictChoices
           conflicts={ready.conflicts}
           me={register.me.name}
+          registerId={register.id}
           choices={choices}
           disabled={busy}
           onChange={(path, choice) => {
@@ -107,7 +109,7 @@ export function UpdateDialog({
           }}
         />
       ) : (
-        <UpdateSummary preview={ready} />
+        <UpdateSummary preview={ready} registerId={register.id} />
       )}
       {operation.running && (
         <ProgressBar progress={operation.running.progress} label="Getting the latest version" />
@@ -121,7 +123,7 @@ export function UpdateDialog({
   );
 }
 
-function UpdateSummary({ preview }: { preview: ChangePreview }) {
+function UpdateSummary({ preview, registerId }: { preview: ChangePreview; registerId: string }) {
   const conflicted = new Set(preview.conflicts.map((c) => c.path));
   const incoming = preview.changes.filter((c) => !conflicted.has(c.path));
   const backups = preview.backedUp.filter((path) => !conflicted.has(path));
@@ -149,7 +151,7 @@ function UpdateSummary({ preview }: { preview: ChangePreview }) {
       {backups.length > 0 && (
         <Notice tone="info" icon={Archive}>
           Your unshared changes to {plural(backups.length, "file")} go to the backup folder before
-          they are replaced.
+          they are replaced. <BackupsLink registerId={registerId} />
         </Notice>
       )}
       {preview.conflicts.length > 0 && (
@@ -191,12 +193,14 @@ const choiceText: Record<ConflictChoice, (me: string, theirs: string, file: stri
 function ConflictChoices({
   conflicts,
   me,
+  registerId,
   choices,
   disabled,
   onChange,
 }: {
   conflicts: Conflict[];
   me: string;
+  registerId: string;
   choices: Record<string, ConflictChoice>;
   disabled: boolean;
   onChange: (path: string, choice: ConflictChoice) => void;
@@ -252,6 +256,12 @@ function ConflictChoices({
           </fieldset>
         );
       })}
+      {conflicts.some((c) => choices[c.path] === "take-theirs") && (
+        <p className="muted small">
+          You can find your replaced version in the backup folder later.{" "}
+          <BackupsLink registerId={registerId} />
+        </p>
+      )}
     </>
   );
 }

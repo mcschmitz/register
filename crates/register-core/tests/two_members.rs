@@ -1,0 +1,175 @@
+//! Two members on two computers share one project through a bucket that is a local folder.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use register_core::engine::*;
+use register_core::provision::ProvisionError;
+use register_core::store::StoreError;
+
+/// Made by `setup/google/setup_code.py register-band-k3x9` from a key file for
+/// `register-admin@register-band-k3x9.iam.gserviceaccount.com`.
+const SETUP_CODE: &str = "register-setup1-pdng3d3pjpbtaeehx7flrv3lvon77vsxfilbtqqqcfaqrfbuxfswpwveeruxddd5o7nvax5yte36d3q6t2556ak2m55zf2baa4stztfb5kcmmmeubyk7tabovg4jdck6p2xynkkh26j4beqlme5rgsun7mat2mai7mlbtzhmsrqdaz7dsixrjijedgixh42ekhhqhdwol7zoe4vrxs5l5on5lpyuusg4tzzbcswg65mdzlzxwpl3p5ohyn5tc6zjhzrzomnt4uniol4wyxtospzeljcu2oaeykdfh7pxjixbwmxx45d2pre3krgxtj5yvgye3vafvpizjhnd5dniluh2htfsz36cn2isu22vrw6ckp7slfsbshhb7absjmeg3m";
+
+/// Every register lives in `bucket`; member credentials are well-formed but fake.
+struct LocalBucket {
+    bucket: PathBuf,
+}
+
+impl Provider for LocalBucket {
+    fn store(&self, _: &RemoteLocation, _: &Credential) -> Result<RemoteStore, StoreError> {
+        RemoteStore::local(&self.bucket)
+    }
+
+    fn provisioner(
+        &self,
+        _: &RemoteLocation,
+        _: &Credential,
+    ) -> Result<Box<dyn Provisioner>, ProvisionError> {
+        Ok(Box::new(FakeMembers))
+    }
+}
+
+struct FakeMembers;
+
+#[async_trait]
+impl Provisioner for FakeMembers {
+    async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError> {
+        Ok(Vec::new())
+    }
+
+    async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
+        let key = serde_json::json!({
+            "type": "service_account",
+            "private_key_id": "0123456789abcdef",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n",
+            "client_email": format!("m-{}@register-band-k3x9.iam.gserviceaccount.com", member.id),
+            "token_uri": "https://oauth2.googleapis.com/token",
+        });
+        Ok(Credential::GcsServiceAccountKey(Secret::new(
+            key.to_string(),
+        )))
+    }
+
+    async fn members(&self) -> Result<Vec<MemberAccess>, ProvisionError> {
+        Ok(Vec::new())
+    }
+
+    async fn revoke(&self, _: MemberId) -> Result<(), ProvisionError> {
+        Ok(())
+    }
+}
+
+fn write(root: &Path, path: &str, content: &str) {
+    let native = root.join(path);
+    std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+    std::fs::write(native, content).unwrap();
+}
+
+fn read(root: &Path, path: &str) -> String {
+    std::fs::read_to_string(root.join(path)).unwrap()
+}
+
+fn no_progress(_: Progress) {}
+
+async fn status(register: &Register, project: ProjectId) -> ProjectStatus {
+    let list = register.projects().await.unwrap();
+    list.projects
+        .iter()
+        .find(|p| p.id == project)
+        .unwrap()
+        .status
+}
+
+#[tokio::test]
+async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let computer = || Engine::new(Arc::new(MemoryKeychain::default()), provider.clone());
+    let (kims_folder, alexs_folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kims, alexs) = (kims_folder.path(), alexs_folder.path());
+
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = computer()
+        .create_register(&setup, "Band", "Kim", kims)
+        .await
+        .unwrap();
+    let code = kim.invite("Alex", None).await.unwrap();
+    let alex = computer()
+        .join_register(code.expose(), None, alexs)
+        .await
+        .unwrap();
+    assert_eq!(alex.info().name, "Band");
+
+    // Live's analysis files stay out, and a set it cannot read is a warning, not a blocker.
+    write(kims, "Song/Song.als", "kim 1");
+    write(kims, "Song/Samples/kick.wav", "kick");
+    write(kims, "Song/Samples/kick.wav.asd", "analysis");
+    assert_eq!(kim.new_folders().await.unwrap()[0].file_count, 2);
+    let preview = kim.preview_add("Song").await.unwrap();
+    let paths: Vec<&str> = preview.changes.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, ["Samples/kick.wav", "Song.als"]);
+    assert!(matches!(
+        &preview.warnings[..],
+        [Warning::SetUnreadable { .. }]
+    ));
+    let song = kim.add("Song", "first", &no_progress).await.unwrap().id;
+
+    let reported = Mutex::new(Vec::new());
+    let downloaded = alex
+        .download(song, &|progress| reported.lock().unwrap().push(progress))
+        .await
+        .unwrap();
+    assert_eq!(downloaded.version, 1);
+    assert_eq!(read(alexs, "Song/Song.als"), "kim 1");
+    let reported = reported.into_inner().unwrap();
+    let mut phases: Vec<Phase> = reported.iter().map(|p| p.phase).collect();
+    phases.dedup();
+    assert_eq!(
+        phases,
+        [Phase::Preparing, Phase::Downloading, Phase::Finishing]
+    );
+    let last = reported.last().unwrap();
+    assert_eq!((last.done_files, last.done_bytes), (2, 9));
+
+    write(kims, "Song/Song.als", "kim 2");
+    write(alexs, "Song/Song.als", "alex 2");
+    kim.share(song, "louder", &no_progress).await.unwrap();
+    let late = alex.share(song, "mine", &no_progress).await;
+    assert!(matches!(late, Err(Error::NewerVersionExists)));
+
+    let preview = alex.preview_update(song, &BTreeMap::new()).await.unwrap();
+    let conflict = &preview.conflicts[0];
+    assert_eq!(conflict.theirs.name, "Kim");
+    let copy = conflict.copy.clone().unwrap();
+    alex.update(song, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    assert_eq!(read(alexs, "Song/Song.als"), "kim 2");
+    assert_eq!(read(&alexs.join("Song"), copy.as_str()), "alex 2");
+    assert_eq!(status(&alex, song).await, ProjectStatus::LocalChanges);
+
+    let preview = alex.preview_restore(song, 1).await.unwrap();
+    assert_eq!(preview.backed_up, [copy]);
+    let restored = alex.restore(song, 1, "", &no_progress).await.unwrap();
+    assert_eq!(
+        (restored.version.number, restored.version.restored_from),
+        (3, Some(1))
+    );
+    assert_eq!(read(alexs, "Song/Song.als"), "kim 1");
+    assert_eq!(alex.backups().await.unwrap().len(), 1);
+
+    kim.trash(song, "").await.unwrap();
+    assert_eq!(status(&alex, song).await, ProjectStatus::InTrash);
+    let back = alex.put_back(song, "").await.unwrap();
+    assert_eq!((back.number, back.restored_from), (5, Some(3)));
+    kim.update(song, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    assert_eq!(read(kims, "Song/Song.als"), "kim 1");
+    assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
+}

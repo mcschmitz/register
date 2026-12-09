@@ -20,8 +20,14 @@ pub enum Uploaded {
     AlreadyPresent,
 }
 
-/// Receives the number of bytes moved since the previous call.
-pub type Progress<'a> = &'a (dyn Fn(u64) + Send + Sync);
+/// Moved since the previous call to a [`Progress`]: bytes, and files that are complete.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Transferred {
+    pub bytes: u64,
+    pub files: u64,
+}
+
+pub type Progress<'a> = &'a (dyn Fn(Transferred) + Send + Sync);
 
 impl RemoteStore {
     /// Uploads `file`, whose content the caller hashed as `hash`. Fails with
@@ -69,7 +75,10 @@ impl RemoteStore {
         }
         let size = content.len() as u64;
         self.create(&keys::blob(&hash), content.into()).await?;
-        progress(size);
+        progress(Transferred {
+            bytes: size,
+            files: 1,
+        });
         Ok(())
     }
 
@@ -86,6 +95,7 @@ impl RemoteStore {
         match stream_parts(reader, &mut writer, progress).await {
             Ok(actual) if actual == hash => {
                 writer.finish().await.map_err(remote(&key))?;
+                progress(Transferred { bytes: 0, files: 1 });
                 Ok(())
             }
             Ok(_) => {
@@ -130,7 +140,10 @@ impl RemoteStore {
         while let Some(chunk) = body.try_next().await.map_err(remote(&key))? {
             hasher.update(&chunk);
             writer.write_all(&chunk).await?;
-            progress(chunk.len() as u64);
+            progress(Transferred {
+                bytes: chunk.len() as u64,
+                files: 0,
+            });
         }
         writer.sync_all().await?;
         drop(writer);
@@ -138,6 +151,7 @@ impl RemoteStore {
             return Err(StoreError::Integrity(key));
         }
         temp.persist(dest).map_err(|e| e.error)?;
+        progress(Transferred { bytes: 0, files: 1 });
         Ok(())
     }
 
@@ -202,6 +216,9 @@ async fn stream_parts(
             .await
             .map_err(PartError::Upload)?;
         writer.write(&buffer[..read]);
-        progress(read as u64);
+        progress(Transferred {
+            bytes: read as u64,
+            files: 0,
+        });
     }
 }

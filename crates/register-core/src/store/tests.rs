@@ -8,7 +8,7 @@ use ulid::Ulid;
 use super::*;
 use crate::model::{ContentHash, ProjectId};
 
-fn no_progress(_: u64) {}
+fn no_progress(_: Transferred) {}
 
 fn write_file(dir: &FsPath, name: &str, content: &[u8]) -> (std::path::PathBuf, ContentHash) {
     let path = dir.join(name);
@@ -144,9 +144,11 @@ async fn multipart_blob_round_trips_through_local_backend() {
         .collect();
     let (source, hash) = write_file(work.path(), "take.wav", &content);
 
-    let moved = std::sync::atomic::AtomicU64::new(0);
-    let count = |n| {
-        moved.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    let moved = std::sync::Mutex::new(Transferred::default());
+    let count = |n: Transferred| {
+        let mut moved = moved.lock().unwrap();
+        moved.bytes += n.bytes;
+        moved.files += n.files;
     };
     assert_eq!(
         store.upload_blob(&source, hash, &count).await.unwrap(),
@@ -156,7 +158,13 @@ async fn multipart_blob_round_trips_through_local_backend() {
     store.download_blob(hash, &dest, &count).await.unwrap();
 
     assert_eq!(std::fs::read(&dest).unwrap(), content);
-    assert_eq!(moved.into_inner(), 2 * content.len() as u64);
+    assert_eq!(
+        moved.into_inner().unwrap(),
+        Transferred {
+            bytes: 2 * content.len() as u64,
+            files: 2,
+        }
+    );
 }
 
 #[tokio::test]

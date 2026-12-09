@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt};
 use register_core::model::{ContentHash, ProjectId};
-use register_core::store::{CreateOutcome, RemoteStore, StoreError, Uploaded, keys};
+use register_core::store::{CreateOutcome, RemoteStore, StoreError, Transferred, Uploaded, keys};
 use ulid::Ulid;
 
 const ABOVE_MULTIPART_THRESHOLD: usize = 40 * 1024 * 1024;
@@ -88,8 +88,8 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
     std::fs::write(&source, &content).unwrap();
 
     let moved = AtomicU64::new(0);
-    let count = |n| {
-        moved.fetch_add(n, Ordering::Relaxed);
+    let count = |n: Transferred| {
+        moved.fetch_add(n.bytes, Ordering::Relaxed);
     };
     assert_eq!(
         store.upload_blob(&source, hash, &count).await.unwrap(),

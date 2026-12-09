@@ -9,6 +9,7 @@ fileGroups:
     - "/Cargo.toml"
     - "/Cargo.lock"
     - "/rust-toolchain.toml"
+    - "/setup/**/*"
 
 tasks:
   format:

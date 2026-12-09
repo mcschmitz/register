@@ -1,0 +1,27 @@
+name: Google Cloud
+
+# Runs the store's contract and member provisioning against a real bucket made by
+# setup/google/setup.sh. Started by hand; see setup/google/README.md for the secrets.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: google-cloud
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  real-bucket:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      REGISTER_TEST_GCS_BUCKET: ${{ secrets.REGISTER_TEST_GCS_BUCKET }}
+      REGISTER_TEST_GCS_OWNER_KEY: ${{ secrets.REGISTER_TEST_GCS_OWNER_KEY }}
+      REGISTER_TEST_GCS_MEMBER_KEY: ${{ secrets.REGISTER_TEST_GCS_MEMBER_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p register-core --test google_cloud -- --ignored

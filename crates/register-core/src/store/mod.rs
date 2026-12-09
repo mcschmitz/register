@@ -159,12 +159,21 @@ impl RemoteStore {
         }
     }
 
+    /// A member may not overwrite, so a provider can refuse a create on an
+    /// existing key as denied rather than as existing; both mean it exists.
     async fn create(&self, key: &Path, payload: PutPayload) -> Result<()> {
-        self.inner
+        let result = self
+            .inner
             .put_opts(key, payload, PutMode::Create.into())
             .await
             .map(drop)
-            .map_err(remote(key))
+            .map_err(remote(key));
+        match result {
+            Err(StoreError::PermissionDenied(_)) if self.exists(key).await? => {
+                Err(StoreError::AlreadyExists(key.clone()))
+            }
+            other => other,
+        }
     }
 }
 

@@ -29,5 +29,6 @@ moon toolchain plugins.
 - Pull request descriptions: a few lines on what changed and what was not verified.
 - User-facing text avoids Git vocabulary and cloud jargon.
 - Never log, print or serialize credentials or invite codes.
-- CI runs Linux on pull requests and Linux, macOS and Windows on the default branch. Code touching paths,
+- CI runs Linux on pull requests (all three systems when labelled `all-platforms`) and Linux,
+  macOS and Windows on the default branch. Code touching paths,
   file metadata or the keychain must be written for all three.

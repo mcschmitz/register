@@ -54,7 +54,7 @@ activity/<ulid>.json                  "member has (no longer) unpublished change
 ```
 <register root>/
   .register/
-    config.json             register id and name, remote location, member id and name — no secrets
+    config.json             register id and name, remote location, member id and name, owner or member — no secrets
     projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
   <project folder>/…
@@ -180,18 +180,74 @@ wrote an object.
 Owner setup must not require cloud knowledge: the app opens a pre-filled provider page or script
 that creates the bucket and admin credential, and the owner pastes one resulting code back.
 
+The setup code is `register-setup1-` followed by base32 of zlib-compressed JSON naming the bucket
+and the admin credential; zlib's checksum catches copy mistakes, and case and line breaks are
+ignored. It is a secret like an invite code and gets the same validation. Creating the register
+first checks the bucket's settings with the admin credential, then saves the admin credential in
+the keychain (the owner's app uses it for everything), writes `.register/config.json` and creates
+`register.json`; it leaves nothing behind when it fails. Inviting creates a member credential
+through the provider-neutral `provision::Provisioner`; revoking deletes it at the provider.
+
+### Google Cloud
+
+The app shows one command and opens the owner's Cloud Shell terminal
+(`shell.cloud.google.com`), where they are already signed in. The command carries
+`setup/google/setup.sh` base64-encoded, so nothing is downloaded and the script always matches
+the app. The script asks for a region, creates a project that holds only Register, links the
+owner's billing account, creates the bucket and the admin service account, and prints the setup
+code. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
+payment method if the account has none, and paste the command and the code. Storage costs about
+$0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
+allowance for small registers.
+
+Rejected:
+
+- *Open in Cloud Shell with this repository*: Cloud Shell opens repositories Google does not
+  list as trusted in a temporary session without the owner's credentials, unless the owner ticks
+  "Trust repo". It also needs a public repository.
+- *In-app Google sign-in*: storage and project scopes need Google's app verification (unverified
+  apps show a warning and are capped at 100 users), and the token can reach everything in the
+  owner's Google account.
+- *Infrastructure Manager*: needs an existing project with billing and its own service account
+  before it can create anything.
+- *Pre-filled console pages*: the console has no link that creates service accounts, roles and
+  keys; the owner would follow a dozen screens.
+
+Least privilege needs a dedicated project because service accounts can only be created at
+project level. In that project the admin service account holds:
+
+- custom role `registerMembers` on the project: `iam.serviceAccounts.create`, `.delete`,
+  `.list`, `iam.serviceAccountKeys.create`;
+- custom role `registerBucket` on the bucket only: `storage.buckets.get`, `.getIamPolicy`,
+  `.setIamPolicy`, `storage.objects.create`, `.delete`, `.get`, `.list`,
+  `storage.multipartUploads.create`, `.abort`, `.listParts`, `.list`.
+
+It cannot delete the bucket, change its settings or touch anything outside the project. Each
+member is a service account `m-<member id>` with `roles/storage.objectViewer` and
+`roles/storage.objectCreator` on the bucket. Google describes `objectCreator` as not allowing
+view, delete or overwrite; replacing an object needs `storage.objects.delete`. It includes
+`storage.multipartUploads.create`, `.abort` and `.listParts`, which the XML API that
+`object_store` writes through needs for multipart uploads. The bucket has uniform bucket-level
+access, public access prevention, 7 days of soft delete and a lifecycle rule that aborts
+multipart uploads left unfinished for 7 days. New service accounts and grants take up to a few
+minutes to apply; the app retries policy writes and key creation while a new account is not
+visible yet.
+
 ## Code layout
 
 ```
 crates/register-core   engine: model, remote store, scanning, versions, working copy, access
 crates/register-cli    `register` command line, a thin wrapper used for end-to-end tests
 apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
+setup/google           Cloud Shell script that creates the owner's bucket and admin credential
 ```
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite;
-CI starts them, a plain `cargo test` skips it.
+CI starts them, a plain `cargo test` skips it. The `google_cloud` test runs the contract and
+member provisioning against a real bucket; the manually started `Google Cloud` workflow runs it
+(see `setup/google/README.md`).
 
 ## Not in the first release
 

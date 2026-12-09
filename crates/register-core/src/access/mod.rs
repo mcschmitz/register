@@ -10,8 +10,9 @@ mod wire;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use config::{LOCAL_DIR, RegisterConfig};
+pub use config::{LOCAL_DIR, RegisterConfig, Role};
 pub use invite::{Invite, InviteCode, InviteError};
+pub(crate) use invite::{is_google_issued_key, is_valid_name};
 pub use keychain::{Keychain, KeychainEntry, MemoryKeychain, OsKeychain};
 
 use crate::model::{FORMAT_VERSION, RegisterRecord};
@@ -79,6 +80,7 @@ pub async fn join(
         name: record.name,
         location: invite.location.clone(),
         member: invite.member.clone(),
+        role: Role::Member,
     };
     keychain.set(invite.register, &KeychainEntry::of(&invite.credential))?;
     if let Err(e) = config.save(root) {

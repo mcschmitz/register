@@ -32,6 +32,107 @@ async fn create_json_does_not_replace_an_existing_object() {
     assert_eq!(store.read_json::<String>(&key).await.unwrap(), "first");
 }
 
+/// Refuses every write to an existing key as denied, the way a bucket may
+/// answer a member who lacks delete permission, and new keys when `read_only`.
+#[derive(Debug, Default)]
+struct MemberBucket {
+    inner: InMemory,
+    read_only: bool,
+}
+
+impl std::fmt::Display for MemberBucket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MemberBucket")
+    }
+}
+
+#[async_trait::async_trait]
+impl ObjectStore for MemberBucket {
+    async fn put_opts(
+        &self,
+        location: &Path,
+        payload: PutPayload,
+        opts: object_store::PutOptions,
+    ) -> object_store::Result<object_store::PutResult> {
+        if self.read_only || self.inner.head(location).await.is_ok() {
+            return Err(object_store::Error::PermissionDenied {
+                path: location.to_string(),
+                source: "member".into(),
+            });
+        }
+        self.inner.put_opts(location, payload, opts).await
+    }
+
+    async fn put_multipart_opts(
+        &self,
+        location: &Path,
+        opts: object_store::PutMultipartOptions,
+    ) -> object_store::Result<Box<dyn object_store::MultipartUpload>> {
+        self.inner.put_multipart_opts(location, opts).await
+    }
+
+    async fn get_opts(
+        &self,
+        location: &Path,
+        options: object_store::GetOptions,
+    ) -> object_store::Result<object_store::GetResult> {
+        self.inner.get_opts(location, options).await
+    }
+
+    fn delete_stream(
+        &self,
+        locations: futures::stream::BoxStream<'static, object_store::Result<Path>>,
+    ) -> futures::stream::BoxStream<'static, object_store::Result<Path>> {
+        self.inner.delete_stream(locations)
+    }
+
+    fn list(
+        &self,
+        prefix: Option<&Path>,
+    ) -> futures::stream::BoxStream<'static, object_store::Result<object_store::ObjectMeta>> {
+        self.inner.list(prefix)
+    }
+
+    async fn list_with_delimiter(&self, prefix: Option<&Path>) -> object_store::Result<ListResult> {
+        self.inner.list_with_delimiter(prefix).await
+    }
+
+    async fn copy_opts(
+        &self,
+        from: &Path,
+        to: &Path,
+        options: object_store::CopyOptions,
+    ) -> object_store::Result<()> {
+        self.inner.copy_opts(from, to, options).await
+    }
+}
+
+#[tokio::test]
+async fn create_refused_as_denied_reports_existing_and_missing_objects_apart() {
+    let bucket = MemberBucket::default();
+    let key = keys::register();
+    bucket.inner.put(&key, "\"first\"".into()).await.unwrap();
+    let store = RemoteStore::new(Arc::new(bucket), "").unwrap();
+
+    assert_eq!(
+        store.create_json(&key, &"second").await.unwrap(),
+        CreateOutcome::AlreadyExists
+    );
+
+    let read_only = RemoteStore::new(
+        Arc::new(MemberBucket {
+            read_only: true,
+            ..MemberBucket::default()
+        }),
+        "",
+    )
+    .unwrap();
+    assert!(matches!(
+        read_only.create_json(&key, &"first").await,
+        Err(StoreError::PermissionDenied(_))
+    ));
+}
+
 #[tokio::test]
 async fn multipart_blob_round_trips_through_local_backend() {
     let bucket = tempfile::tempdir().unwrap();

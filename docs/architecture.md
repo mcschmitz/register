@@ -48,7 +48,7 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 ```
 <register root>/
   .register/
-    config.json             register id, remote location, member id and name — no secrets
+    config.json             register id and name, remote location, member id and name — no secrets
     projects/<id>.json      checked-out version number and its manifest, plus scan cache
     backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
   <project folder>/…
@@ -124,6 +124,17 @@ credential per member:
 An invite code is the register's location plus that member's credential, encoded as one string
 and optionally protected by a passphrase. Whoever holds it has that member's access until the
 owner revokes it; revoking deletes the credential at the provider.
+
+The code is `register1-` followed by base32 of the register's id and name, its location, the
+member's id and name and the credential, with a checksum against copy mistakes; letter case and
+line breaks are ignored. A passphrase encrypts the content with `age` (scrypt). A code without a
+passphrase is not authenticated: anyone can craft one that points at their own bucket, so the app
+shows the register's name and where it is stored before joining. A Google key in a code is
+accepted only with the fields Google issues and Google's token endpoint, so it cannot redirect
+requests or switch authentication off. Custom S3 and Azure endpoints stay allowed for
+S3-compatible services; the join screen shows their host. Joining checks that the bucket's
+`register.json` has the invited register id and refuses a register this computer has already
+joined, then stores the credential in the keychain and writes `.register/config.json`.
 
 Author names in versions are self-declared. The provider's audit log is the ground truth for who
 wrote an object.

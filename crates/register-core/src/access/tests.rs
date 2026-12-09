@@ -228,6 +228,38 @@ fn service_account_key_that_redirects_requests_is_refused() {
 }
 
 #[test]
+fn code_whose_location_would_change_the_storage_host_is_refused() {
+    let s3 = |region: &str| Bucket::S3 {
+        bucket: "band-register".into(),
+        region: Some(region.into()),
+        endpoint: None,
+    };
+    let azure = |account: &str| Bucket::Azure {
+        account: account.into(),
+        container: "band-register".into(),
+        endpoint: None,
+    };
+    let s3_key = Credential::S3AccessKey {
+        access_key_id: "AKIAEXAMPLE".into(),
+        secret_access_key: Secret::new("secret"),
+    };
+    let sas = Credential::AzureSas(Secret::new("sv=2026&sig=x"));
+    let cases = [
+        (s3("eu-central-1"), s3_key.clone(), true),
+        (s3("attacker.example/x?"), s3_key, false),
+        (azure("bandstorage"), sas.clone(), true),
+        (azure("attacker.example/x?"), sas, false),
+    ];
+    for (bucket, credential, accepted) in cases {
+        let mut invite = invite();
+        invite.location.bucket = bucket;
+        invite.credential = credential;
+        let code = InviteCode::parse(invite.encode(None).unwrap().expose()).unwrap();
+        assert_eq!(code.open(None).is_ok(), accepted, "{:?}", invite.location);
+    }
+}
+
+#[test]
 fn secrets_stay_out_of_debug_output() {
     let invite = invite();
     let code = InviteCode::parse(&plain_code()).unwrap();

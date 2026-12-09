@@ -191,7 +191,12 @@ impl Payload {
             | (Bucket::Azure { .. }, CredentialForm::Azure { .. }) => true,
             _ => false,
         };
-        if !names_valid || !credential_valid {
+        let host_valid = match &self.location.bucket {
+            Bucket::S3 { region, .. } => region.as_deref().is_none_or(is_host_label),
+            Bucket::Azure { account, .. } => is_host_label(account),
+            Bucket::Gcs { .. } => true,
+        };
+        if !names_valid || !credential_valid || !host_valid {
             return Err(InviteError::Damaged);
         }
         Ok(Invite {
@@ -202,6 +207,14 @@ impl Payload {
             credential: self.credential.into(),
         })
     }
+}
+
+/// The S3 region and the Azure account become part of the storage's host name, which the join
+/// screen does not show for the providers' own services; anything but a plain label could
+/// send every request to another host.
+fn is_host_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && (label.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub(crate) fn is_valid_name(name: &str) -> bool {

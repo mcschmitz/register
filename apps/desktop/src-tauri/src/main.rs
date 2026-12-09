@@ -2,7 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tauri::Builder::default()
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+    match register_desktop::Mode::from_args(std::env::args().skip(1)) {
+        Ok(mode) => register_desktop::run(mode),
+        Err(message) => {
+            eprintln!("register: {message}");
+            std::process::exit(2);
+        }
+    }
 }

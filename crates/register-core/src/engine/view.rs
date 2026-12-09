@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::activity::Activity;
 use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, Version};
-use crate::profile::Warning;
+use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
 use crate::store::{Bucket, RemoteLocation};
 use crate::versions::{Backup, Choice};
@@ -336,6 +336,30 @@ pub struct SharePreview {
     pub problems: Vec<FileProblem>,
     /// From the project's profile; they do not block sharing.
     pub warnings: Vec<Warning>,
+    /// The Live Sets in the folder; empty for other kinds of projects.
+    pub live_sets: Vec<LiveSetInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSetInfo {
+    pub path: RelPath,
+    /// Absent when the set could not be read. Members with an older Live cannot open it.
+    pub saved_with: Option<LiveVersion>,
+}
+
+impl LiveSetInfo {
+    pub(super) fn list(summary: profile::Summary) -> Vec<Self> {
+        match summary.details {
+            Details::None => Vec::new(),
+            Details::LiveSets(sets) => (sets.into_iter())
+                .map(|set| Self {
+                    path: set.path,
+                    saved_with: set.saved_with,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,6 +486,7 @@ impl From<Backup> for BackupInfo {
 pub struct StagedContent {
     pub project: ProjectId,
     pub size_bytes: u64,
+    pub folder: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -11,8 +11,8 @@ use super::activity::{Activity, ProjectActivity};
 use super::progress::{OnProgress, Phase, Reporter};
 use super::view::{
     Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange, FileProblem,
-    NewFolder, ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored, SharePreview,
-    StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
+    LiveSetInfo, NewFolder, ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored,
+    SharePreview, StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
 };
 use super::{Error, Register, Result};
 use crate::access::LOCAL_DIR;
@@ -31,11 +31,13 @@ impl Register {
     pub async fn projects(&self) -> Result<ProjectList> {
         let list = self.versions.projects().await?;
         let working = &self.others_working().await?;
-        let projects = stream::iter(&list.projects)
-            .map(|project| async move {
-                let mut copy = self.versions.working_copy(project.id).await?;
+        // Owned ids keep the future `Send`, so applications can run it on any thread.
+        let ids: Vec<ProjectId> = list.projects.iter().map(|project| project.id).collect();
+        let projects = stream::iter(ids)
+            .map(|id| async move {
+                let mut copy = self.versions.working_copy(id).await?;
                 let mut summary = self.summary(&mut copy).await?.0;
-                summary.activity = activity_of(working, project.id);
+                summary.activity = activity_of(working, id);
                 Ok::<_, Error>(summary)
             })
             .buffered(PARALLEL_PROJECTS)
@@ -142,9 +144,10 @@ impl Register {
             let profile = profile::detect(&path);
             let scan = scan::scan(&path, &profile.ignore_rules(), &ScanCache::default())?;
             let warnings = profile.check(&path, &scan.files);
-            Ok::<_, io::Error>((scan, warnings))
+            let sets = profile.summarize(&scan.files, &profile::open_in(&path));
+            Ok::<_, io::Error>((scan, warnings, LiveSetInfo::list(sets)))
         });
-        let (scan, warnings) = checked.await.map_err(io::Error::other)??;
+        let (scan, warnings, live_sets) = checked.await.map_err(io::Error::other)??;
         let changes = Diff {
             added: scan.files,
             ..Diff::default()
@@ -155,6 +158,7 @@ impl Register {
             changes: FileChange::list(&changes),
             problems: FileProblem::list(&scan.problems),
             warnings,
+            live_sets,
         })
     }
 
@@ -214,13 +218,18 @@ impl Register {
         let base = copy.checked_out().ok_or(Error::NotDownloaded)?;
         let upload_bytes = new_content(&base.files, &status.changes).0;
         let next_version = base.number + 1;
-        let checked = tokio::task::spawn_blocking(move || profile.check(&folder, &scan.files));
+        let checked = tokio::task::spawn_blocking(move || {
+            let sets = profile.summarize(&scan.files, &profile::open_in(&folder));
+            (profile.check(&folder, &scan.files), LiveSetInfo::list(sets))
+        });
+        let (warnings, live_sets) = checked.await.map_err(io::Error::other)?;
         Ok(SharePreview {
             next_version,
             changes: FileChange::list(&status.changes),
             upload_bytes,
             problems: FileProblem::list(&status.problems),
-            warnings: checked.await.map_err(io::Error::other)?,
+            warnings,
+            live_sets,
         })
     }
 
@@ -398,6 +407,8 @@ impl Register {
             .map(|staged| StagedContent {
                 project: staged.project,
                 size_bytes: staged.size,
+                folder: (self.root().join(LOCAL_DIR).join("staging"))
+                    .join(staged.project.to_string()),
             })
             .collect())
     }

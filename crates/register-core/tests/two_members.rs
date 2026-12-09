@@ -145,6 +145,7 @@ async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
     let preview = alex.preview_update(song, &BTreeMap::new()).await.unwrap();
     let conflict = &preview.conflicts[0];
     assert_eq!(conflict.theirs.name, "Kim");
+    assert_eq!(preview.backed_up, []);
     let copy = conflict.copy.clone().unwrap();
     alex.update(song, &BTreeMap::new(), &no_progress)
         .await

@@ -515,7 +515,8 @@ fn written(plan: &UpdatePlan) -> (u64, u64) {
 }
 
 /// `local` is the folder's unshared changes. Files with unshared content that the plan
-/// replaces or removes are backed up; the other local changes stay.
+/// replaces or removes are backed up, unless a conflict keeps them under another name; the
+/// other local changes stay.
 fn change_preview(
     plan: &UpdatePlan,
     local: &Diff,
@@ -525,24 +526,22 @@ fn change_preview(
     let paths = |entries: &[FileEntry]| -> BTreeSet<RelPath> {
         entries.iter().map(|entry| entry.path.clone()).collect()
     };
-    let unshared: BTreeSet<RelPath> = paths(&local.added)
-        .union(&paths(&local.modified))
-        .cloned()
-        .collect();
-    let replaced: BTreeSet<RelPath> = (paths(&plan.changes.modified)
-        .union(&paths(&plan.changes.removed)))
-    .cloned()
-    .collect();
-    let mut touched = replaced.clone();
-    touched.extend(paths(&plan.changes.added));
-    touched.extend(plan.conflicts.iter().map(|conflict| conflict.path.clone()));
-    let mut kept_local = unshared.clone();
-    kept_local.extend(paths(&local.removed));
+    let conflicting = |renamed: bool| -> BTreeSet<RelPath> {
+        (plan.conflicts.iter())
+            .filter(|conflict| !renamed || conflict.copy.is_some())
+            .map(|conflict| conflict.path.clone())
+            .collect()
+    };
+    let unshared = &paths(&local.added) | &paths(&local.modified);
+    let replaced = &(&paths(&plan.changes.modified) | &paths(&plan.changes.removed));
+    let touched = &(replaced | &paths(&plan.changes.added)) | &conflicting(false);
+    let backed_up = &(replaced - &conflicting(true)) & &unshared;
+    let kept_local = &(&unshared | &paths(&local.removed)) - &touched;
     ChangePreview {
         target_version: plan.to,
         changes: FileChange::list(&plan.changes),
-        backed_up: replaced.intersection(&unshared).cloned().collect(),
-        kept_local: kept_local.difference(&touched).cloned().collect(),
+        backed_up: backed_up.into_iter().collect(),
+        kept_local: kept_local.into_iter().collect(),
         conflicts,
         download_bytes: written(plan).0,
         publishes,

@@ -1,9 +1,710 @@
-use clap::Parser;
+mod local;
+
+use std::collections::BTreeMap;
+use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+
+use clap::{Parser, Subcommand, ValueEnum};
+use register_core::engine::{
+    self, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange, FileProblem,
+    OwnerSetup, Phase, ProjectId, Register, RelPath, Secret, SharePreview, StorageProvider,
+    VersionInfo, Warning,
+};
+use serde::Serialize;
+use serde_json::json;
+
+/// Read by `join` and `invite`; a passphrase on the command line would end up in shell history.
+const PASSPHRASE_VARIABLE: &str = "REGISTER_PASSPHRASE";
 
 #[derive(Parser)]
 #[command(name = "register", version, about = "Versioned shared project folders")]
-struct Cli {}
+struct Cli {
+    /// The register folder to work in.
+    #[arg(long, short = 'C', global = true, default_value = ".")]
+    register: PathBuf,
 
-fn main() {
-    Cli::parse();
+    /// Print results as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// Use this folder as the storage of local registers, for trying Register out without a
+    /// cloud account.
+    #[arg(long, global = true, requires = "local_keychain")]
+    local_storage: Option<PathBuf>,
+
+    /// With --local-storage: where this simulated computer records which local registers it
+    /// has joined. Use one per simulated member.
+    #[arg(long, global = true, requires = "local_storage")]
+    local_keychain: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show how to set up storage for a new register.
+    SetupStorage { provider: Provider },
+    /// Make FOLDER a new register. Reads the setup code from standard input.
+    Create {
+        folder: PathBuf,
+        #[arg(long)]
+        name: String,
+        /// Your name, as other members see it.
+        #[arg(long)]
+        me: String,
+    },
+    /// Join a register with FOLDER as its folder. Reads the invite code from standard input
+    /// and its passphrase, if any, from REGISTER_PASSPHRASE.
+    Join {
+        folder: PathBuf,
+        /// Only show where the invite code leads.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Show the register.
+    Info,
+    /// List the projects.
+    List,
+    /// Show a project's state and the changes in its folder.
+    Status { project: String },
+    /// List a project's versions.
+    History { project: String },
+    /// List folders in the register that are not projects yet.
+    Folders,
+    /// Make a folder in the register a project and share it.
+    Add {
+        folder: String,
+        #[arg(long, short, default_value = "")]
+        message: String,
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Download a project that is not on this computer.
+    Download { project: String },
+    /// Share the changes in a project's folder as a new version.
+    Share {
+        project: String,
+        #[arg(long, short, default_value = "")]
+        message: String,
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Get the latest version. Conflicts keep both files unless chosen otherwise.
+    Update {
+        project: String,
+        #[arg(long)]
+        preview: bool,
+        /// Keep this computer's file for a conflicting path.
+        #[arg(long, value_name = "PATH")]
+        keep_mine: Vec<String>,
+        /// Take the newer version's file for a conflicting path.
+        #[arg(long, value_name = "PATH")]
+        take_theirs: Vec<String>,
+    },
+    /// Make the folder match an old version and share that as a new version.
+    Restore {
+        project: String,
+        version: u64,
+        #[arg(long, short, default_value = "")]
+        message: String,
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Remove a project's files from this computer.
+    Free {
+        project: String,
+        /// Also when the folder has unshared changes; they are kept in a backup.
+        #[arg(long)]
+        discard_unshared: bool,
+    },
+    /// Move a project to the trash for every member.
+    Trash {
+        project: String,
+        #[arg(long, short, default_value = "")]
+        message: String,
+    },
+    /// Bring a project back from the trash.
+    PutBack {
+        project: String,
+        #[arg(long, short, default_value = "")]
+        message: String,
+    },
+    /// List files the app moved aside because their content was not shared.
+    Backups,
+    /// Delete a backup for good.
+    RemoveBackup { id: String },
+    /// List content left over by interrupted operations.
+    Staged,
+    /// Delete a project's leftover content.
+    RemoveStaged { project: String },
+    /// For the owner: give a new member access and print their invite code. Protects the
+    /// code with REGISTER_PASSPHRASE when it is set.
+    Invite { name: String },
+    /// For the owner: list the members.
+    Members,
+    /// For the owner: take a member's access away.
+    Revoke { member: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Provider {
+    Google,
+    Amazon,
+    Azure,
+}
+
+struct Failure(String);
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(error: std::io::Error) -> Self {
+        Self(format!("could not read the input: {error}"))
+    }
+}
+
+type Outcome = Result<(), Failure>;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(&cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Failure(message)) => {
+            if cli.json {
+                println!("{}", json!({ "error": message }));
+            } else {
+                eprintln!("register: {message}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(cli: &Cli) -> Outcome {
+    let engine = match (&cli.local_storage, &cli.local_keychain) {
+        (Some(storage), Some(keys)) => Engine::new(
+            Arc::new(local::Keys(keys.clone())),
+            Arc::new(local::Folder(storage.clone())),
+        ),
+        _ => Engine::system(),
+    };
+    let out = Out { json: cli.json };
+    let progress = |progress: engine::Progress| out.progress(progress);
+    let progress = Reported::new(&progress);
+    let progress = &|p| progress.report(p);
+    match &cli.command {
+        Command::SetupStorage { provider } => {
+            let setup = engine::storage_setup(match provider {
+                Provider::Google => StorageProvider::Google,
+                Provider::Amazon => StorageProvider::Amazon,
+                Provider::Azure => StorageProvider::Azure,
+            })?;
+            out.print(&setup, |s| {
+                format!(
+                    "Open {} and run:\n\n{}\n\nThen create the register with the setup code it prints.",
+                    s.url, s.command
+                )
+            });
+        }
+        Command::Create { folder, name, me } => {
+            let setup = match cli.local_storage {
+                Some(_) => local::setup(),
+                None => OwnerSetup::parse(&read_input("setup code")?).map_err(Error::from)?,
+            };
+            let register = engine.create_register(&setup, name, me, folder).await?;
+            out.print(&register.info(), |info| format!("Created {}", info.name));
+        }
+        Command::Join { folder, check } => {
+            let code = read_input("invite code")?;
+            let passphrase = passphrase();
+            if *check {
+                let details = engine.invite_details(&code, passphrase.as_ref())?;
+                out.print(&details, |d| {
+                    format!(
+                        "Joins {} as {}, stored in {}",
+                        d.register_name,
+                        d.member.name,
+                        storage_text(&d.storage)
+                    )
+                });
+            } else {
+                let register = engine
+                    .join_register(&code, passphrase.as_ref(), folder)
+                    .await?;
+                out.print(&register.info(), |info| {
+                    format!("Joined {} as {}", info.name, info.me.name)
+                });
+            }
+        }
+        command => {
+            let register = engine.open(&cli.register)?;
+            on_register(&register, command, &out, progress).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn on_register(
+    register: &Register,
+    command: &Command,
+    out: &Out,
+    progress: engine::OnProgress<'_>,
+) -> Outcome {
+    match command {
+        Command::SetupStorage { .. } | Command::Create { .. } | Command::Join { .. } => {}
+        Command::Info => out.print(&register.info(), |info| {
+            let role = if info.is_owner { "owner" } else { "member" };
+            format!(
+                "{}\nfolder: {}\nme: {} ({role})\nstorage: {}",
+                info.name,
+                info.folder.display(),
+                info.me.name,
+                storage_text(&info.storage)
+            )
+        }),
+        Command::List => {
+            let list = register.projects().await?;
+            out.print(&list, |list| {
+                let mut lines: Vec<String> = (list.projects.iter())
+                    .map(|p| {
+                        let local = p.local_version.map(|v| format!(", here v{v}"));
+                        format!(
+                            "{}  v{}  {}{}",
+                            p.name,
+                            p.latest.number,
+                            to_text(&p.status),
+                            local.unwrap_or_default()
+                        )
+                    })
+                    .collect();
+                lines.extend(
+                    list.unreadable
+                        .iter()
+                        .map(|p| format!("{}  {}", p.id, p.reason)),
+                );
+                lines.join("\n")
+            });
+        }
+        Command::Status { project } => {
+            let detail = register.project(find(register, project).await?).await?;
+            out.print(&detail, |d| {
+                let mut lines = vec![
+                    format!("{}  {}", d.summary.name, to_text(&d.summary.status)),
+                    format!("latest: {}", version_text(&d.summary.latest)),
+                ];
+                if let Some(local) = d.summary.local_version {
+                    lines.push(format!("here: v{local}"));
+                }
+                lines.extend(d.local_file_changes.iter().map(change_text));
+                lines.extend(d.problems.iter().map(problem_text));
+                lines.join("\n")
+            });
+        }
+        Command::History { project } => {
+            let detail = register.project(find(register, project).await?).await?;
+            out.print(&detail.versions, |versions| {
+                let lines: Vec<String> = versions.iter().map(version_text).collect();
+                lines.join("\n")
+            });
+        }
+        Command::Folders => {
+            let folders = register.new_folders().await?;
+            out.print(&folders, |folders| {
+                let lines: Vec<String> = (folders.iter())
+                    .map(|f| format!("{}  {} files, {}", f.name, f.file_count, size(f.size_bytes)))
+                    .collect();
+                lines.join("\n")
+            });
+        }
+        Command::Add {
+            folder,
+            message,
+            preview,
+        } => {
+            let shown = register.preview_add(folder).await?;
+            if *preview {
+                out.print(&shown, share_preview_text);
+            } else {
+                out.warn(&shown.warnings);
+                let added = register.add(folder, message, progress).await?;
+                out.print(&added, |p| format!("Added {} as v1", p.name));
+            }
+        }
+        Command::Download { project } => {
+            let applied = register
+                .download(find(register, project).await?, progress)
+                .await?;
+            out.print(&applied, |a| format!("Downloaded v{}", a.version));
+        }
+        Command::Share {
+            project,
+            message,
+            preview,
+        } => {
+            let id = find(register, project).await?;
+            let shown = register.preview_share(id).await?;
+            if *preview {
+                out.print(&shown, share_preview_text);
+            } else {
+                out.warn(&shown.warnings);
+                let version = register.share(id, message, progress).await?;
+                out.print(&version, |v| format!("Shared v{}", v.number));
+            }
+        }
+        Command::Update {
+            project,
+            preview,
+            keep_mine,
+            take_theirs,
+        } => {
+            let id = find(register, project).await?;
+            let mut choices = BTreeMap::new();
+            for (paths, choice) in [
+                (keep_mine, ConflictChoice::KeepMine),
+                (take_theirs, ConflictChoice::TakeTheirs),
+            ] {
+                for path in paths {
+                    let path = RelPath::new(path)
+                        .map_err(|e| Failure(format!("{path:?} is not a project path: {e}")))?;
+                    choices.insert(path, choice);
+                }
+            }
+            if *preview {
+                let shown = register.preview_update(id, &choices).await?;
+                out.print(&shown, change_preview_text);
+            } else {
+                let applied = register.update(id, &choices, progress).await?;
+                out.print(&applied, |a| {
+                    format!("Now at v{}{}", a.version, backup_text(a.backup.as_ref()))
+                });
+            }
+        }
+        Command::Restore {
+            project,
+            version,
+            message,
+            preview,
+        } => {
+            let id = find(register, project).await?;
+            if *preview {
+                let shown = register.preview_restore(id, *version).await?;
+                out.print(&shown, change_preview_text);
+            } else {
+                let restored = register.restore(id, *version, message, progress).await?;
+                out.print(&restored, |r| {
+                    let shared = match r.published {
+                        true => format!("shared as v{}", r.version.number),
+                        false => "the latest version already has this content".into(),
+                    };
+                    format!(
+                        "Restored v{version}, {shared}{}",
+                        backup_text(r.backup.as_ref())
+                    )
+                });
+            }
+        }
+        Command::Free {
+            project,
+            discard_unshared,
+        } => {
+            let id = find(register, project).await?;
+            let backup = register.free_up_space(id, *discard_unshared).await?;
+            out.print(&backup, |b| {
+                format!("Freed up space{}", backup_text(b.as_ref()))
+            });
+        }
+        Command::Trash { project, message } => {
+            let id = find(register, project).await?;
+            let version = register.trash(id, message).await?;
+            out.print(&version, |v| format!("Moved to the trash as v{}", v.number));
+        }
+        Command::PutBack { project, message } => {
+            let id = find(register, project).await?;
+            let version = register.put_back(id, message).await?;
+            out.print(&version, |v| format!("Put back as v{}", v.number));
+        }
+        Command::Backups => {
+            let backups = register.backups().await?;
+            out.print(&backups, |backups| {
+                let lines: Vec<String> = (backups.iter())
+                    .map(|b| format!("{}  {}  {}", b.id, size(b.size_bytes), b.folder.display()))
+                    .collect();
+                lines.join("\n")
+            });
+        }
+        Command::RemoveBackup { id } => {
+            register.remove_backup(id).await?;
+            out.print(&json!({}), |_| format!("Removed backup {id}"));
+        }
+        Command::Staged => {
+            let staged = register.staged().await?;
+            out.print(&staged, |staged| {
+                let lines: Vec<String> = (staged.iter())
+                    .map(|s| format!("{}  {}", s.project, size(s.size_bytes)))
+                    .collect();
+                lines.join("\n")
+            });
+        }
+        Command::RemoveStaged { project } => {
+            register
+                .remove_staged(find(register, project).await?)
+                .await?;
+            out.print(&json!({}), |_| "Removed".into());
+        }
+        Command::Invite { name } => {
+            let code = register.invite(name, passphrase().as_ref()).await?;
+            out.print(&json!({ "inviteCode": code.expose() }), |_| {
+                code.expose().to_owned()
+            });
+        }
+        Command::Members => {
+            let members = register.members().await?;
+            out.print(&members, |members| {
+                let lines: Vec<String> = (members.iter())
+                    .map(|m| format!("{}  {}", m.id, m.name))
+                    .collect();
+                lines.join("\n")
+            });
+        }
+        Command::Revoke { member } => {
+            let id = ulid::Ulid::from_string(member)
+                .map_err(|_| Failure(format!("{member:?} is not a member id")))?;
+            register.revoke(engine::MemberId(id)).await?;
+            out.print(&json!({}), |_| "Revoked".into());
+        }
+    }
+    Ok(())
+}
+
+/// A project id, or the name of a project that is not in the trash.
+async fn find(register: &Register, project: &str) -> Result<ProjectId, Failure> {
+    if let Ok(id) = ulid::Ulid::from_string(project) {
+        return Ok(ProjectId(id));
+    }
+    let list = register.projects().await?;
+    let named: Vec<_> = (list.projects.iter())
+        .filter(|p| p.name.to_lowercase() == project.to_lowercase())
+        .collect();
+    let preferred = match &named[..] {
+        [only] => Some(only),
+        several => {
+            let mut active = several.iter().filter(|p| !p.latest.deleted);
+            match (active.next(), active.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            }
+        }
+    };
+    preferred
+        .map(|p| p.id)
+        .ok_or_else(|| Failure(format!("there is no single project named {project:?}")))
+}
+
+fn read_input(what: &str) -> Result<String, Failure> {
+    let mut stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        eprintln!("Paste the {what}, then press Ctrl-D:");
+    }
+    let mut text = String::new();
+    stdin.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+fn passphrase() -> Option<Secret> {
+    std::env::var(PASSPHRASE_VARIABLE).ok().map(Secret::new)
+}
+
+struct Out {
+    json: bool,
+}
+
+impl Out {
+    fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
+        if self.json {
+            match serde_json::to_string_pretty(value) {
+                Ok(json) => println!("{json}"),
+                Err(e) => eprintln!("register: the result could not be written as JSON: {e}"),
+            }
+        } else {
+            let text = text(value);
+            if !text.is_empty() {
+                println!("{text}");
+            }
+        }
+    }
+
+    fn warn(&self, warnings: &[Warning]) {
+        if !self.json {
+            for warning in warnings {
+                eprintln!("warning: {}", warning_text(warning));
+            }
+        }
+    }
+
+    fn progress(&self, progress: engine::Progress) {
+        if !self.json {
+            eprintln!(
+                "{}: {} of {} files, {} of {}",
+                to_text(&progress.phase),
+                progress.done_files,
+                progress.total_files,
+                size(progress.done_bytes),
+                size(progress.total_bytes)
+            );
+        }
+    }
+}
+
+/// Passes on progress only when the phase or the number of finished files changes.
+struct Reported<'a> {
+    inner: engine::OnProgress<'a>,
+    last: Mutex<Option<(Phase, u64)>>,
+}
+
+impl<'a> Reported<'a> {
+    fn new(inner: engine::OnProgress<'a>) -> Self {
+        Self {
+            inner,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn report(&self, progress: engine::Progress) {
+        let key = Some((progress.phase, progress.done_files));
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != key {
+            *last = key;
+            (self.inner)(progress);
+        }
+    }
+}
+
+/// The JSON name of a value, such as "up-to-date".
+fn to_text<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value) {
+        Ok(serde_json::Value::String(text)) => text,
+        _ => String::new(),
+    }
+}
+
+fn storage_text(storage: &engine::Storage) -> String {
+    let host = storage.host.as_ref().map(|h| format!(" at {h}"));
+    format!(
+        "{} {}{}",
+        to_text(&storage.provider),
+        storage.name,
+        host.unwrap_or_default()
+    )
+}
+
+fn version_text(v: &VersionInfo) -> String {
+    let mut text = format!(
+        "v{}  {}  {}",
+        v.number,
+        v.published_at
+            .unwrap_or(v.created_at)
+            .format("%Y-%m-%d %H:%M"),
+        v.author.name
+    );
+    if v.deleted {
+        text += "  moved to the trash";
+    }
+    if let Some(from) = v.restored_from {
+        text += &format!("  restored v{from}");
+    }
+    let c = &v.changes;
+    text += &format!("  +{} ~{} -{}", c.added, c.changed, c.removed);
+    if !v.message.is_empty() {
+        text += &format!("  {}", v.message);
+    }
+    text
+}
+
+fn change_text(change: &FileChange) -> String {
+    format!("{:>8}  {}", to_text(&change.kind), change.path)
+}
+
+fn problem_text(problem: &FileProblem) -> String {
+    let other = problem.other_path.as_ref().map(|o| format!(" and {o}"));
+    format!(
+        " problem  {}{}: {}",
+        problem.path,
+        other.unwrap_or_default(),
+        to_text(&problem.reason)
+    )
+}
+
+fn warning_text(warning: &Warning) -> String {
+    match warning {
+        Warning::SampleOutsideProject { set, sample, pack } => match pack {
+            Some(pack) => format!("{set}: {sample} comes from the Live Pack {pack}"),
+            None => format!("{set}: {sample} is outside the project"),
+        },
+        Warning::SampleMissing { set, sample } => format!("{set}: {sample} is missing"),
+        Warning::SetUnreadable { set, reason } => format!("{set} could not be read: {reason}"),
+    }
+}
+
+fn share_preview_text(p: &SharePreview) -> String {
+    let mut lines = vec![format!(
+        "v{}: up to {} to upload",
+        p.next_version,
+        size(p.upload_bytes)
+    )];
+    lines.extend(p.changes.iter().map(change_text));
+    lines.extend(p.problems.iter().map(problem_text));
+    lines.extend((p.warnings.iter()).map(|w| format!(" warning  {}", warning_text(w))));
+    lines.join("\n")
+}
+
+fn change_preview_text(p: &ChangePreview) -> String {
+    let mut lines = vec![format!(
+        "v{}: up to {} to download",
+        p.target_version,
+        size(p.download_bytes)
+    )];
+    lines.extend(p.changes.iter().map(change_text));
+    for conflict in &p.conflicts {
+        let copy = conflict
+            .copy
+            .as_ref()
+            .map(|c| format!(", yours kept as {c}"));
+        lines.push(format!(
+            "conflict  {} ({}{})",
+            conflict.path,
+            to_text(&conflict.choice),
+            copy.unwrap_or_default()
+        ));
+    }
+    lines.extend(p.backed_up.iter().map(|path| format!("  backup  {path}")));
+    lines.extend(p.kept_local.iter().map(|path| format!("    kept  {path}")));
+    lines.join("\n")
+}
+
+fn backup_text(backup: Option<&BackupInfo>) -> String {
+    backup
+        .map(|b| format!("; unshared files were moved to {}", b.folder.display()))
+        .unwrap_or_default()
+}
+
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} bytes");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }

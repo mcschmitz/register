@@ -34,13 +34,12 @@ pnpm tauri build --debug --no-bundle
 ../../target/debug/register-desktop --local-storage /tmp/trial/storage --local-keychain /tmp/trial/alex
 ```
 
-Create a register in the app (no setup code is needed in a trial). The members screen is not built
-yet, so invite with the command line, which uses the same placeholders:
+Create a register in the app (no setup code is needed in a trial), open "People" and invite
+someone: copy the invite code or save it as a file. Start a second window as the other computer
 
 ```bash
-cargo run -p register-cli -- --local-storage /tmp/trial/storage --local-keychain /tmp/trial/alex \
-  -C <register folder> invite Mia
 ../../target/debug/register-desktop --local-storage /tmp/trial/storage --local-keychain /tmp/trial/mia
 ```
 
-and paste the code into "Join with an invite code" in the second window.
+and paste the code into "Join with an invite code" there. Removing someone's access in a trial
+only takes them off the list: a local folder cannot turn anyone away.

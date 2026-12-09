@@ -230,7 +230,8 @@ owner's billing account, creates the bucket and the admin service account, and p
 code. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
 $0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
-allowance for small registers.
+allowance for small registers. The app walks the owner through this one step at a time, with
+Google's prices, and asks for the register's name, folder and trash retention last.
 
 Rejected:
 
@@ -275,8 +276,15 @@ The window reaches the engine only through the Tauri commands in
 `apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new
 register's folder must have been picked in the native folder dialog, and folders to show in the
-file manager must lie inside an open register. An invite or setup code passes through the window
-once: the engine keeps a checked invite code until joining, so the window can drop it.
+file manager must lie inside an open register. A setup code or an invite code to join with passes
+through the window once: the app keeps the checked code until the register is created or joined, so
+the window can drop it. An invite code the owner makes never reaches the window: the app keeps the
+latest one until its dialog closes, puts it on the clipboard or saves it through the native save
+dialog (readable only by the user where the system allows). A passphrase is made up by the app,
+16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
+and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
+permissions of its own. Only the owner sees the People screen, where members are invited and
+their access removed.
 
 Each open register runs one activity monitor; its updates and the progress of transfers reach the
 window through Tauri channels. Polling slows to every five minutes while the window is in the
@@ -285,7 +293,8 @@ says what to do next.
 
 `--local-storage` and `--local-keychain` start a trial: a folder stands in for the bucket, real
 setup and invite codes are refused, the window says so, and the list of registers is kept in the
-keychain folder, so each simulated computer has its own.
+keychain folder, so each simulated computer has its own. Creating a register needs no setup code,
+and removing a member's access only takes them off the list.
 
 ## Code layout
 

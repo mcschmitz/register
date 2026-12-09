@@ -1796,3 +1796,7 @@ select:focus-visible {
 .wizard-card > .button-row:not(.wizard-footer) {
   margin-top: 16px;
 }
+
+.lead + .wizard-card {
+  margin-top: 24px;
+}

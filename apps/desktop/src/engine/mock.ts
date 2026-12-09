@@ -75,11 +75,11 @@ export class MockEngine implements Engine {
   }
 
   listRegisters(): Promise<RegisterSummary[]> {
-    return settle(this.registers.map(registerSummary));
+    return this.settle(this.registers.map(registerSummary));
   }
 
   openStorageSetup(): Promise<void> {
-    return settle(undefined);
+    return this.settle(undefined);
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterSummary> {
@@ -138,26 +138,26 @@ export class MockEngine implements Engine {
   }
 
   chooseFolder(): Promise<string | null> {
-    return settle("/Users/mia/Music/Register");
+    return this.settle("/Users/mia/Music/Register");
   }
 
   listProjects(registerId: string): Promise<ProjectSummary[]> {
-    return settle(this.register(registerId).projects.map(projectSummary));
+    return this.settle(this.register(registerId).projects.map(projectSummary));
   }
 
   getProject(registerId: string, projectId: string): Promise<ProjectDetail> {
     const p = this.project(registerId, projectId);
     const versions = [...p.versions].reverse().map((v) => versionInfo(p, v));
     const localFileChanges = p.local ? diff(versionFiles(p, p.local.base), p.local.files) : [];
-    return settle({ ...projectSummary(p), versions, localFileChanges });
+    return this.settle({ ...projectSummary(p), versions, localFileChanges });
   }
 
   showInFileManager(): Promise<void> {
-    return settle(undefined);
+    return this.settle(undefined);
   }
 
   listNewFolders(registerId: string): Promise<NewFolder[]> {
-    return settle(
+    return this.settle(
       this.register(registerId).newFolders.map(({ name, fileCount, sizeBytes }) => ({
         name,
         fileCount,
@@ -169,7 +169,7 @@ export class MockEngine implements Engine {
   previewAddProject(registerId: string, folderName: string): Promise<SharePreview> {
     const folder = this.newFolder(registerId, folderName);
     const changes = diff(new Map(), folder.files);
-    return settle({
+    return this.settle({
       nextVersion: 1,
       changes,
       uploadBytes: sum(changes),
@@ -224,7 +224,7 @@ export class MockEngine implements Engine {
     const p = this.project(registerId, projectId);
     const local = requireLocal(p);
     const changes = diff(versionFiles(p, local.base), local.files);
-    return settle({
+    return this.settle({
       nextVersion: latestVersion(p).number + 1,
       changes,
       uploadBytes: sum(changes.filter((c) => c.kind !== "removed")),
@@ -279,7 +279,7 @@ export class MockEngine implements Engine {
 
   previewUpdate(registerId: string, projectId: string): Promise<ChangePreview> {
     const p = this.project(registerId, projectId);
-    return settle(updatePlan(p, {}).preview);
+    return this.settle(updatePlan(p, {}).preview);
   }
 
   async update(
@@ -301,7 +301,7 @@ export class MockEngine implements Engine {
 
   previewRestore(registerId: string, projectId: string, number: number): Promise<ChangePreview> {
     const p = this.project(registerId, projectId);
-    return settle(restorePreview(p, number));
+    return this.settle(restorePreview(p, number));
   }
 
   async restore(
@@ -408,6 +408,14 @@ export class MockEngine implements Engine {
     return `${prefix}-new-${this.nextId++}`;
   }
 
+  private settle<T>(value: T): Promise<T> {
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        resolve(structuredClone(value));
+      }, 60 * this.delayScale);
+    });
+  }
+
   private wait(ms: number) {
     return new Promise<void>((resolve) => setTimeout(resolve, ms * this.delayScale));
   }
@@ -421,7 +429,7 @@ export class MockEngine implements Engine {
     const totalFiles = files.length;
     onProgress({ phase: "preparing", doneBytes: 0, totalBytes, doneFiles: 0, totalFiles });
     await this.wait(500);
-    const steps = 30;
+    const steps = this.delayScale === 0 ? 1 : 30;
     for (let step = 1; step <= steps; step++) {
       const doneBytes = Math.round((totalBytes * step) / steps);
       let doneFiles = 0;
@@ -442,14 +450,6 @@ export class MockEngine implements Engine {
     });
     await this.wait(400);
   }
-}
-
-function settle<T>(value: T): Promise<T> {
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      resolve(structuredClone(value));
-    }, 60);
-  });
 }
 
 function registerSummary(register: MockRegister): RegisterSummary {

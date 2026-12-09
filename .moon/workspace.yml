@@ -6,5 +6,5 @@ projects:
     register-desktop: "apps/desktop/src-tauri"
 
 vcs:
-  defaultBranch: "claude/hopeful-mccarthy-7mfv3s"
+  defaultBranch: "main"
   provider: "github"

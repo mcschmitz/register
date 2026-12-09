@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: [main, claude/hopeful-mccarthy-7mfv3s]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:

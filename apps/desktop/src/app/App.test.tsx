@@ -49,7 +49,9 @@ describe("App", () => {
     const { engine, user } = renderApp(`${studio}/p/prj-3`);
     const update = vi.spyOn(engine, "update");
     await user.click(await (await projectPane()).findByRole("button", { name: "Get latest" }));
-    const dialog = await screen.findByRole("dialog", { name: "What changes in Glasshouse Rebrand" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "What changes in Glasshouse Rebrand",
+    });
     expect(await within(dialog).findByText("Brand guide print.pdf")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
     await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
@@ -61,14 +63,19 @@ describe("App", () => {
       { "Brand guide.indd": "keep-mine" },
       expect.any(Function),
     );
-    expect(await screen.findByText("Glasshouse Rebrand now matches version 5.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Glasshouse Rebrand now matches version 5."),
+    ).toBeInTheDocument();
   });
 
   it("offers the latest version when someone else shared first", async () => {
     const { user } = renderApp(`${studio}/p/prj-2`);
     await user.click(await (await projectPane()).findByRole("button", { name: "Share changes" }));
     const dialog = await screen.findByRole("dialog");
-    await user.type(await within(dialog).findByLabelText("What did you change?"), "Harbour at dawn");
+    await user.type(
+      await within(dialog).findByLabelText("What did you change?"),
+      "Harbour at dawn",
+    );
     await user.click(within(dialog).getByRole("button", { name: "Share as version 4" }));
     expect(
       await within(dialog).findByText(

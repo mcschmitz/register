@@ -1,0 +1,311 @@
+use std::sync::LazyLock;
+
+use ulid::Ulid;
+
+use super::*;
+use crate::model::{Author, MemberId, RegisterId, RegisterRecord};
+use crate::store::{Bucket, Credential, RemoteLocation, Secret};
+
+const PASSPHRASE: &str = "blue harbour lantern";
+const WINDOWS_CREDENTIAL_LIMIT: usize = 2560;
+
+/// Shaped like a real 2048-bit key so that sizes are realistic; random
+/// content keeps compression honest.
+static SERVICE_ACCOUNT_KEY: LazyLock<String> = LazyLock::new(|| {
+    let mut der = [0; 1218];
+    blake3::Hasher::new()
+        .update(b"fake key")
+        .finalize_xof()
+        .fill(&mut der);
+    let base64 = data_encoding::BASE64.encode(&der);
+    let lines: Vec<&str> = base64
+        .as_bytes()
+        .chunks(64)
+        .map(|line| std::str::from_utf8(line).unwrap())
+        .collect();
+    let email = "member-01jemq5z1v8qk3d2w6x9y4t7bn@band-register-123456.iam.gserviceaccount.com";
+    serde_json::to_string_pretty(&serde_json::json!({
+        "type": "service_account",
+        "project_id": "band-register-123456",
+        "private_key_id": "0123456789abcdef0123456789abcdef01234567",
+        "private_key": format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n")),
+        "client_email": email,
+        "client_id": "123456789012345678901",
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+        "client_x509_cert_url": format!("https://www.googleapis.com/robot/v1/metadata/x509/{}", email.replace('@', "%40")),
+        "universe_domain": "googleapis.com"
+    }))
+    .unwrap()
+});
+
+static PROTECTED_CODE: LazyLock<String> = LazyLock::new(|| {
+    invite()
+        .encode(Some(&Secret::new(PASSPHRASE)))
+        .unwrap()
+        .expose()
+        .to_owned()
+});
+
+fn invite() -> Invite {
+    Invite {
+        register: RegisterId(Ulid::from_string("01JEMQ5Z1V8QK3D2W6X9Y4T7BN").unwrap()),
+        register_name: "Band".into(),
+        location: RemoteLocation {
+            bucket: Bucket::Gcs {
+                bucket: "band-register".into(),
+            },
+            prefix: String::new(),
+        },
+        member: Author {
+            id: MemberId(Ulid::from_string("01JEMQ5Z1V8QK3D2W6X9Y4T7BP").unwrap()),
+            name: "Alex".into(),
+        },
+        credential: Credential::GcsServiceAccountKey(Secret::new(SERVICE_ACCOUNT_KEY.as_str())),
+    }
+}
+
+fn service_account_key(credential: &Credential) -> &str {
+    match credential {
+        Credential::GcsServiceAccountKey(key) => key.expose(),
+        other => panic!("unexpected credential {other:?}"),
+    }
+}
+
+fn assert_same_invite(opened: &Invite) {
+    let expected = invite();
+    assert_eq!(opened.register, expected.register);
+    assert_eq!(opened.register_name, expected.register_name);
+    assert_eq!(opened.location, expected.location);
+    assert_eq!(opened.member, expected.member);
+    assert_eq!(
+        service_account_key(&opened.credential),
+        SERVICE_ACCOUNT_KEY.as_str()
+    );
+}
+
+fn plain_code() -> String {
+    invite().encode(None).unwrap().expose().to_owned()
+}
+
+#[test]
+fn code_round_trips_with_and_without_passphrase() {
+    let plain = InviteCode::parse(&plain_code()).unwrap();
+    assert!(!plain.needs_passphrase());
+    assert_same_invite(&plain.open(None).unwrap());
+
+    let protected = InviteCode::parse(&PROTECTED_CODE).unwrap();
+    assert!(protected.needs_passphrase());
+    let as_pasted = Secret::new(format!("{PASSPHRASE}\n"));
+    assert_same_invite(&protected.open(Some(&as_pasted)).unwrap());
+}
+
+#[test]
+fn protected_code_needs_the_right_passphrase() {
+    let code = InviteCode::parse(&PROTECTED_CODE).unwrap();
+    assert_eq!(
+        code.open(None).unwrap_err(),
+        InviteError::PassphraseRequired
+    );
+    assert_eq!(
+        code.open(Some(&Secret::new("blue harbor lantern")))
+            .unwrap_err(),
+        InviteError::WrongPassphrase
+    );
+}
+
+#[test]
+fn code_survives_line_breaks_and_case_changes() {
+    let code = plain_code().to_uppercase();
+    let wrapped: Vec<String> = code
+        .as_bytes()
+        .chunks(70)
+        .map(|line| String::from_utf8(line.to_vec()).unwrap())
+        .collect();
+    let pasted = format!("  {}\u{200b}\r\n", wrapped.join("\r\n"));
+    assert_same_invite(&InviteCode::parse(&pasted).unwrap().open(None).unwrap());
+}
+
+#[test]
+fn changed_or_incomplete_code_is_damaged() {
+    let code = plain_code();
+    let middle = code.len() / 2;
+    let replacement = if &code[middle..=middle] == "a" {
+        "b"
+    } else {
+        "a"
+    };
+    let changed = format!("{}{replacement}{}", &code[..middle], &code[middle + 1..]);
+    for damaged in [
+        changed.as_str(),
+        &code[..code.len() - 1],
+        &code[..code.len() - 8],
+        &code[..middle],
+        "register1-",
+        "register1-not*base32",
+    ] {
+        assert_eq!(
+            InviteCode::parse(damaged).unwrap_err(),
+            InviteError::Damaged,
+            "{} characters",
+            damaged.len()
+        );
+    }
+}
+
+#[test]
+fn other_text_and_newer_codes_are_recognised() {
+    for other in [
+        "",
+        "hello",
+        "https://example.com",
+        "register-abc",
+        "registerx-abc",
+    ] {
+        assert_eq!(
+            InviteCode::parse(other).unwrap_err(),
+            InviteError::NotAnInvite
+        );
+    }
+    assert_eq!(
+        InviteCode::parse("register2-aaaa").unwrap_err(),
+        InviteError::NewerVersion
+    );
+}
+
+#[test]
+fn crafted_code_with_valid_checksum_is_still_validated() {
+    let payload = |name: &str, credential: serde_json::Value| {
+        serde_json::json!({
+            "register": "01JEMQ5Z1V8QK3D2W6X9Y4T7BN",
+            "register_name": name,
+            "location": {"provider": "gcs", "bucket": "elsewhere"},
+            "member": {"id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BP", "name": "Alex"},
+            "credential": credential
+        })
+    };
+    let gcs = serde_json::json!({"provider": "gcs", "service_account_key": "{}"});
+    let azure = serde_json::json!({"provider": "azure", "sas": "sv=2026&sig=x"});
+    let other_provider = wire::pack(&payload("Band", azure));
+    let control_character = wire::pack(&payload("Band\u{1b}[2J", gcs.clone()));
+    let mut padded = serde_json::to_vec(&payload("Band", gcs)).unwrap();
+    padded.resize(1 << 20, b' ');
+    let oversized = miniz_oxide::deflate::compress_to_vec(&padded, 9);
+    for crafted in [other_provider, control_character, oversized] {
+        let code = InviteCode::parse(&invite::render(false, &crafted)).unwrap();
+        assert_eq!(code.open(None).unwrap_err(), InviteError::Damaged);
+    }
+}
+
+#[test]
+fn secrets_stay_out_of_debug_output() {
+    let invite = invite();
+    let code = InviteCode::parse(&plain_code()).unwrap();
+    let entry = KeychainEntry::of(&invite.credential);
+    let debug = format!("{invite:?} {code:?} {entry:?}");
+    assert!(!debug.contains("PRIVATE KEY"), "{debug}");
+    assert!(!debug.contains(code.expose()), "{debug}");
+}
+
+#[test]
+fn keychain_entry_for_a_service_account_key_fits_windows_limit() {
+    let entry = KeychainEntry::of(&invite().credential);
+    assert!(entry.as_bytes().len() <= WINDOWS_CREDENTIAL_LIMIT);
+    assert_eq!(
+        service_account_key(&entry.credential().unwrap()),
+        SERVICE_ACCOUNT_KEY.as_str()
+    );
+}
+
+/// Needs a real keychain: run with `cargo test -- --ignored` on a desktop.
+#[test]
+#[ignore]
+fn os_keychain_round_trip() {
+    let keychain = OsKeychain;
+    let register = RegisterId(Ulid::new());
+    let entry = KeychainEntry::of(&invite().credential);
+
+    assert_eq!(keychain.get(register).unwrap(), None);
+    keychain.set(register, &entry).unwrap();
+    assert_eq!(keychain.get(register).unwrap(), Some(entry));
+    keychain.delete(register).unwrap();
+    assert_eq!(keychain.get(register).unwrap(), None);
+    keychain.delete(register).unwrap();
+}
+
+async fn bucket_with_register(id: RegisterId) -> (tempfile::TempDir, RemoteStore) {
+    let bucket = tempfile::tempdir().unwrap();
+    let store = RemoteStore::local(bucket.path()).unwrap();
+    let record = RegisterRecord {
+        format: crate::model::FORMAT_VERSION,
+        id,
+        name: "Band".into(),
+    };
+    store.create_json(&keys::register(), &record).await.unwrap();
+    (bucket, store)
+}
+
+#[tokio::test]
+async fn join_writes_config_and_stores_credential() {
+    let invite = invite();
+    let (_bucket, store) = bucket_with_register(invite.register).await;
+    let root = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+
+    let config = join(&invite, root.path(), &store, &keychain).await.unwrap();
+
+    assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
+    assert_eq!(config.register, invite.register);
+    assert_eq!(config.member, invite.member);
+    assert_eq!(config.location, invite.location);
+    let written = std::fs::read_to_string(RegisterConfig::path(root.path())).unwrap();
+    assert!(!written.contains("PRIVATE KEY"));
+    let stored = keychain.get(invite.register).unwrap().unwrap();
+    assert_eq!(
+        service_account_key(&stored.credential().unwrap()),
+        SERVICE_ACCOUNT_KEY.as_str()
+    );
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        let attributes = std::fs::metadata(root.path().join(LOCAL_DIR))
+            .unwrap()
+            .file_attributes();
+        assert_ne!(attributes & FILE_ATTRIBUTE_HIDDEN, 0);
+    }
+}
+
+#[tokio::test]
+async fn join_refuses_a_bucket_holding_another_register_and_leaves_nothing() {
+    let invite = invite();
+    let (_bucket, store) = bucket_with_register(RegisterId(Ulid::new())).await;
+    let root = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+
+    let error = join(&invite, root.path(), &store, &keychain)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, AccessError::WrongRegister), "{error:?}");
+    assert!(!root.path().join(LOCAL_DIR).exists());
+    assert_eq!(keychain.get(invite.register).unwrap(), None);
+}
+
+#[tokio::test]
+async fn join_does_not_replace_a_saved_credential() {
+    let invite = invite();
+    let (_bucket, store) = bucket_with_register(invite.register).await;
+    let keychain = MemoryKeychain::default();
+    let saved = KeychainEntry::of(&Credential::AzureSas(Secret::new("sv=2026&sig=saved")));
+    keychain.set(invite.register, &saved).unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let error = join(&invite, root.path(), &store, &keychain)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, AccessError::AlreadyJoined), "{error:?}");
+    assert_eq!(keychain.get(invite.register).unwrap(), Some(saved));
+}

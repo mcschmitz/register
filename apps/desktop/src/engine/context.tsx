@@ -29,6 +29,8 @@ export function useAppInfo(): AppInfo {
   return useEngineContext().app;
 }
 
+const SETTLE_MS = 35_000;
+
 export type Live<T> =
   { state: "loading" } | { state: "error"; error: unknown } | { state: "ready"; data: T };
 
@@ -79,16 +81,23 @@ export function useLive<T>(
       );
     };
     run();
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const unsubscribe = engine.subscribe((event) => {
-      if (
+      const relevant =
         register === undefined
           ? event.type === "registers-changed"
-          : changesProjects(event, register)
-      )
-        run();
+          : changesProjects(event, register);
+      if (!relevant) return;
+      run();
+      // The monitor counts files written in the last half minute as changed and reports only
+      // when that flips, so an edit made meanwhile shows up only if we look again later.
+      if (event.type === "activity" && event.update.type === "local-changes") {
+        timers.push(setTimeout(run, SETTLE_MS));
+      }
     });
     return () => {
       current = false;
+      timers.forEach(clearTimeout);
       unsubscribe();
     };
     // `key` identifies what `load` loads, so a new closure with the same key is not a change.

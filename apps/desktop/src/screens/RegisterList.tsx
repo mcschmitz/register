@@ -2,7 +2,7 @@ import { ChevronRight, FolderPlus, FolderSearch, KeyRound, Library, Unlink } fro
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
-import { useEngine, useLive } from "../engine/context";
+import { useAppInfo, useEngine, useLive } from "../engine/context";
 import type { RegisterEntry, RegisterInfo } from "../engine/types";
 import { plural } from "../format";
 import { errorMessage } from "../ui/ui";
@@ -148,6 +148,7 @@ function UnavailableCard({ entry }: { entry: Extract<RegisterEntry, { state: "un
 }
 
 function Welcome() {
+  const { trial } = useAppInfo();
   return (
     <>
       <TopBar />
@@ -168,7 +169,10 @@ function Welcome() {
             <FolderPlus aria-hidden size={24} />
             <strong>Create a register</strong>
             <span className="muted">
-              Start your own and invite others. You’ll need an online storage account.
+              Start your own and invite others.{" "}
+              {trial
+                ? "In this trial a folder on this computer stands in for online storage."
+                : "You’ll need an online storage account."}
             </span>
           </a>
         </div>

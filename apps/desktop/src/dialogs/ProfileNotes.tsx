@@ -81,7 +81,9 @@ export function ProfileNotes({
               </li>
             ))}
           </ul>
-          <p className="muted small">Anyone with an older Live can’t open these sets.</p>
+          {liveSets.some((set) => set.savedWith) && (
+            <p className="muted small">Anyone with an older Live can’t open these sets.</p>
+          )}
         </section>
       )}
     </>

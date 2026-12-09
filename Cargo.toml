@@ -21,6 +21,7 @@ keyring = "4"
 miniz_oxide = "0.9"
 object_store = { version = "0.14", features = ["aws", "azure", "gcp"] }
 rayon = "1"
+reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"

@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
 use super::{Result, VersionsError};
+use crate::access::LOCAL_DIR;
 use crate::model::{ProjectId, Version};
 use crate::scan::ScanCache;
 
-/// `.register/projects/<id>.json`.
+/// `projects/<id>.json` in the register's local folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct StateFile {
     /// The project folder inside the register, spelled as on this computer.
@@ -30,7 +31,7 @@ impl StateFile {
 }
 
 fn projects_dir(root: &Path) -> PathBuf {
-    root.join(".register").join("projects")
+    root.join(LOCAL_DIR).join("projects")
 }
 
 fn path(root: &Path, project: ProjectId) -> PathBuf {

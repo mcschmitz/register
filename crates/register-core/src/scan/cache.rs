@@ -1,0 +1,133 @@
+use std::collections::BTreeMap;
+use std::fs::{File, Metadata};
+use std::io::{self, Read};
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::model::{ContentHash, RelPath};
+
+/// Hashes from earlier scans, so files whose size and modification time have not changed are
+/// not read again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ScanCache(BTreeMap<RelPath, CachedHash>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CachedHash {
+    size: u64,
+    modified: DateTime<Utc>,
+    hash: ContentHash,
+}
+
+/// A file modified this soon before a scan could be modified again without its time changing
+/// (FAT-formatted drives store times in 2-second steps), so its hash is not cached.
+const SETTLE_TIME: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    pub fn of(metadata: &Metadata) -> Self {
+        Self {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        }
+    }
+}
+
+impl ScanCache {
+    pub(super) fn get(&self, path: &RelPath, stamp: Stamp) -> Option<ContentHash> {
+        let cached = self.0.get(path)?;
+        let modified = DateTime::<Utc>::from(stamp.modified?);
+        (cached.size == stamp.size && cached.modified == modified).then_some(cached.hash)
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        path: RelPath,
+        stamp: Stamp,
+        hash: ContentHash,
+        scan_started: SystemTime,
+    ) {
+        let Some(modified) = stamp.modified else {
+            return;
+        };
+        let settled = scan_started
+            .duration_since(modified)
+            .is_ok_and(|age| age >= SETTLE_TIME);
+        if settled {
+            self.0.insert(
+                path,
+                CachedHash {
+                    size: stamp.size,
+                    modified: modified.into(),
+                    hash,
+                },
+            );
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn contains(&self, path: &RelPath) -> bool {
+        self.0.contains_key(path)
+    }
+}
+
+pub(super) enum HashError {
+    Io(io::Error),
+    Changed,
+}
+
+impl From<io::Error> for HashError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+const BUFFER_SIZE: usize = 256 * 1024;
+
+/// Hashes the file and confirms it still matches `expected`, the stamp taken before reading,
+/// so a file another app is writing is reported rather than recorded half-written.
+pub(super) fn hash_file(path: &Path, expected: Stamp) -> Result<ContentHash, HashError> {
+    let mut file = File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0; BUFFER_SIZE];
+    let mut read = 0u64;
+    loop {
+        let n = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        hasher.update(&buffer[..n]);
+        read += n as u64;
+    }
+    if read != expected.size || Stamp::of(&file.metadata()?) != expected {
+        return Err(HashError::Changed);
+    }
+    Ok(hasher.finalize().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_that_changes_after_its_stamp_was_taken_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Song.als");
+        std::fs::write(&path, b"first save").unwrap();
+        let stamp = Stamp::of(&std::fs::metadata(&path).unwrap());
+
+        std::fs::write(&path, b"second save, still being written").unwrap();
+
+        assert!(matches!(hash_file(&path, stamp), Err(HashError::Changed)));
+    }
+}

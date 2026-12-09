@@ -285,12 +285,21 @@ async fn history_lists_each_version_with_its_changes() {
     let summary: Vec<_> = history
         .iter()
         .map(|entry| {
+            let HistoryEntry::Version {
+                version,
+                published_at,
+                changes,
+            } = entry
+            else {
+                panic!("{entry:?}");
+            };
+            assert!(*published_at >= started && version.author == *alex.author());
             (
-                entry.version.number,
-                entry.version.message.as_str(),
-                paths(&entry.changes.added),
-                paths(&entry.changes.modified),
-                paths(&entry.changes.removed),
+                version.number,
+                version.message.as_str(),
+                paths(&changes.added),
+                paths(&changes.modified),
+                paths(&changes.removed),
             )
         })
         .collect();
@@ -313,10 +322,66 @@ async fn history_lists_each_version_with_its_changes() {
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn history_marks_unreadable_versions_and_keeps_the_others() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    let damaged = keys::version(v1.project, 2);
+    store.create_json(&damaged, &"not a version").await.unwrap();
+    let mut files = v1.files.clone();
+    files.retain(|file| file.path.as_str() != "Song.als");
+    let v3 = alex.new_version(v1.project, 3, "Song".into(), "", files);
+    alex.create_version(&v3).await.unwrap();
+
+    let history = alex.history(v1.project).await.unwrap();
+
+    let [
+        HistoryEntry::Version { .. },
+        HistoryEntry::Unreadable {
+            number: 2,
+            reason: VersionsError::DamagedVersion { .. },
+            ..
+        },
+        HistoryEntry::Version { changes, .. },
+    ] = &history[..]
+    else {
+        panic!("{history:?}");
+    };
+    assert_eq!(paths(&changes.removed), ["Song.als"]);
+    assert!(changes.added.is_empty() && changes.modified.is_empty());
+}
+
+#[tokio::test]
+async fn project_with_an_unreadable_latest_version_is_listed_apart() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    add_song(&alex).await;
+    write(&alex, "Demo/Demo.als", "demo");
+    let demo = alex
+        .add_project("Demo", "", &IgnoreRules::default(), &no_progress)
+        .await
+        .unwrap()
+        .project;
+    let damaged = keys::version(demo, 2);
+    store.create_json(&damaged, &"not a version").await.unwrap();
+
+    let list = alex.projects().await.unwrap();
+
+    let names: Vec<_> = list.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Song"]);
     assert!(
-        history
-            .iter()
-            .all(|entry| entry.published_at >= started && entry.version.author == *alex.author())
+        matches!(
+            &list.unreadable[..],
+            [UnreadableProject {
+                id,
+                latest: 2,
+                reason: VersionsError::DamagedVersion { .. }
+            }] if *id == demo
+        ),
+        "{list:?}"
     );
 }
 
@@ -338,7 +403,7 @@ async fn trashed_project_can_be_brought_back_by_any_member() {
         latest,
         trashed,
     };
-    assert_eq!(bo.projects().await.unwrap(), [listed(2, true)]);
+    assert_eq!(bo.projects().await.unwrap().projects, [listed(2, true)]);
     assert!(matches!(
         alex.trash(project, "").await,
         Err(VersionsError::AlreadyInTrash)
@@ -349,7 +414,7 @@ async fn trashed_project_can_be_brought_back_by_any_member() {
     };
     assert_eq!((back.restored_from, back.deleted), (Some(1), false));
     assert_eq!(back.files, v1.files);
-    assert_eq!(alex.projects().await.unwrap(), [listed(3, false)]);
+    assert_eq!(alex.projects().await.unwrap().projects, [listed(3, false)]);
     assert!(matches!(
         bo.bring_back(project, "").await,
         Err(VersionsError::NotInTrash)

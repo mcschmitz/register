@@ -18,31 +18,74 @@ pub struct ProjectSummary {
     pub trashed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HistoryEntry {
-    pub version: Version,
-    /// When the storage received the version. Unlike `version.created_at`, this does not
-    /// depend on the author's clock.
-    pub published_at: DateTime<Utc>,
-    /// Against the previous entry; for the first, every file is added.
-    pub changes: Diff,
+/// The projects whose latest version could be read, sorted by name, and those whose latest
+/// version is damaged or from a newer app.
+#[derive(Debug, Default)]
+pub struct ProjectList {
+    pub projects: Vec<ProjectSummary>,
+    pub unreadable: Vec<UnreadableProject>,
+}
+
+#[derive(Debug)]
+pub struct UnreadableProject {
+    pub id: ProjectId,
+    pub latest: u64,
+    /// [`VersionsError::DamagedVersion`] or [`VersionsError::UnsupportedFormat`].
+    pub reason: VersionsError,
+}
+
+/// `published_at` is when the storage received the version; unlike `created_at` it does not
+/// depend on the author's clock.
+#[derive(Debug)]
+pub enum HistoryEntry {
+    Version {
+        version: Version,
+        published_at: DateTime<Utc>,
+        /// Against the previous readable version; for the first, every file is added.
+        changes: Diff,
+    },
+    Unreadable {
+        number: u64,
+        published_at: DateTime<Utc>,
+        /// [`VersionsError::DamagedVersion`] or [`VersionsError::UnsupportedFormat`].
+        reason: VersionsError,
+    },
 }
 
 impl Register {
-    /// The register's projects, sorted by name.
-    pub async fn projects(&self) -> Result<Vec<ProjectSummary>> {
+    pub async fn projects(&self) -> Result<ProjectList> {
         let listing = self.store.list(&keys::projects()).await?;
         let ids: Vec<_> = (listing.common_prefixes.iter())
             .filter_map(keys::project_id)
             .collect();
-        let found: Vec<Option<ProjectSummary>> = stream::iter(ids)
-            .map(|id| self.summary(id))
+        let found: Vec<_> = stream::iter(ids)
+            .map(|id| async move {
+                let Some(latest) = self.latest(id).await? else {
+                    return Ok(None);
+                };
+                let version = readable(self.read_version(id, latest).await)?;
+                Ok::<_, VersionsError>(Some((id, latest, version)))
+            })
             .buffer_unordered(PARALLEL_TRANSFERS)
             .try_collect()
             .await?;
-        let mut projects: Vec<_> = found.into_iter().flatten().collect();
-        projects.sort_by_cached_key(|project| (project.name.to_lowercase(), project.id));
-        Ok(projects)
+        let mut list = ProjectList::default();
+        for (id, latest, version) in found.into_iter().flatten() {
+            match version {
+                Ok(version) => list.projects.push(ProjectSummary {
+                    id,
+                    name: version.name,
+                    latest,
+                    trashed: version.deleted,
+                }),
+                Err(reason) => list
+                    .unreadable
+                    .push(UnreadableProject { id, latest, reason }),
+            }
+        }
+        (list.projects).sort_by_cached_key(|project| (project.name.to_lowercase(), project.id));
+        list.unreadable.sort_by_key(|project| project.id);
+        Ok(list)
     }
 
     /// Every version of the project, oldest first.
@@ -50,18 +93,31 @@ impl Register {
         let listed = self.version_list(project).await?;
         let mut versions = stream::iter(listed)
             .map(|(number, published_at)| async move {
-                Ok::<_, VersionsError>((self.read_version(project, number).await?, published_at))
+                let version = readable(self.read_version(project, number).await)?;
+                Ok::<_, VersionsError>((number, published_at, version))
             })
             .buffered(PARALLEL_TRANSFERS);
-        let mut entries: Vec<HistoryEntry> = Vec::new();
-        while let Some((version, published_at)) = versions.try_next().await? {
-            let previous = entries.last().map_or(&[][..], |e| &e.version.files);
-            let changes = diff(previous, &version.files);
-            entries.push(HistoryEntry {
-                version,
-                published_at,
-                changes,
-            });
+        let mut entries = Vec::new();
+        while let Some((number, published_at, version)) = versions.try_next().await? {
+            let entry = match version {
+                Ok(version) => {
+                    let previous = entries.iter().rev().find_map(|entry| match entry {
+                        HistoryEntry::Version { version, .. } => Some(&version.files[..]),
+                        HistoryEntry::Unreadable { .. } => None,
+                    });
+                    HistoryEntry::Version {
+                        changes: diff(previous.unwrap_or_default(), &version.files),
+                        version,
+                        published_at,
+                    }
+                }
+                Err(reason) => HistoryEntry::Unreadable {
+                    number,
+                    published_at,
+                    reason,
+                },
+            };
+            entries.push(entry);
         }
         Ok(entries)
     }
@@ -81,6 +137,7 @@ impl Register {
         let version: Version = match self.store.read_json(&keys::version(project, number)).await {
             Ok(version) => version,
             Err(StoreError::InvalidJson { source, .. }) => return Err(damaged(source.to_string())),
+            Err(StoreError::TooLarge(_)) => return Err(damaged("it is too large".into())),
             Err(e) => return Err(e.into()),
         };
         if !(1..=FORMAT_VERSION).contains(&version.format) {
@@ -169,18 +226,18 @@ impl Register {
         versions.sort_unstable_by_key(|(number, _)| *number);
         Ok(versions)
     }
+}
 
-    async fn summary(&self, project: ProjectId) -> Result<Option<ProjectSummary>> {
-        let Some(latest) = self.latest(project).await? else {
-            return Ok(None);
-        };
-        let version = self.read_version(project, latest).await?;
-        Ok(Some(ProjectSummary {
-            id: project,
-            name: version.name,
-            latest,
-            trashed: version.deleted,
-        }))
+/// Separates a record this app cannot use, which another member may have written, from a
+/// failure to reach the storage.
+fn readable(read: Result<Version>) -> Result<Result<Version, VersionsError>> {
+    match read {
+        Ok(version) => Ok(Ok(version)),
+        Err(
+            reason @ (VersionsError::DamagedVersion { .. }
+            | VersionsError::UnsupportedFormat { .. }),
+        ) => Ok(Err(reason)),
+        Err(e) => Err(e),
     }
 }
 

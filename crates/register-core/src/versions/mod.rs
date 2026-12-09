@@ -22,7 +22,7 @@ use crate::model::{Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Versio
 use crate::scan::{IgnoreRules, Problem};
 use crate::store::{Progress, RemoteStore, StoreError};
 
-pub use remote::{HistoryEntry, ProjectSummary};
+pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
 pub use working_copy::{ProjectState, Status, WorkingCopy};
 
 const PARALLEL_TRANSFERS: usize = 8;
@@ -136,6 +136,7 @@ impl Register {
         if self
             .projects()
             .await?
+            .projects
             .iter()
             .any(|project| !project.trashed && same_name(&project.name, &name))
         {

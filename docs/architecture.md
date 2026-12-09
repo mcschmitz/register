@@ -43,7 +43,8 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
   retried request whose first attempt went through).
 - Apps check every version record they read, since another member wrote it: it must match its
   key, use a supported `format`, name a single valid folder, list sorted unique paths, and list
-  no files when `deleted`.
+  no files when `deleted`. A record that fails is shown as unreadable in the history and the
+  project list; it does not hide the other versions or projects.
 - Identical files are stored once across all versions and projects. A new version uploads only
   files whose hash is not in `blobs/` yet.
 - Wire types are in `crates/register-core/src/model.rs`.

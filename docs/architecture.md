@@ -96,6 +96,22 @@ seconds before the scan.
   activity event so others see "Alex is working on this since 19:00". Apps poll the bucket; there
   are no push notifications.
 
+## Profiles
+
+A project's profile is picked when it is added: the first one that recognises the folder, else
+the generic profile, which adds nothing. A profile supplies ignore patterns, a check that runs
+before publishing and returns warnings (they never block publishing), and a summary of a version
+for display.
+
+Ableton Live recognises a folder with an `Ableton Project Info` folder or a `.als` set directly
+inside it. It ignores only what Live recreates: analysis files (`*.asd`) and Live's automatic
+backups (`Backup/<name> [<timestamp>].als` at any depth). Its check reads every set and warns
+about samples others will not get: ones outside the project (with the Live Pack they came from,
+if any) and ones that are missing; relative paths are resolved against the nearest folder with
+`Ableton Project Info`. Its summary lists each set with the Live version that saved it, because
+Live cannot open a set saved by a newer version. Set files come from other machines: reading one
+is bounded in size and a reference that makes no sense is skipped.
+
 ## Safety invariants
 
 1. Members cannot overwrite or delete remote objects — enforced by their credential, not by the

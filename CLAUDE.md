@@ -1,0 +1,33 @@
+# Register
+
+Desktop app that versions shared project folders (Ableton first) in a cloud bucket the owner
+controls. `docs/architecture.md` is the spec: read it before changing behaviour and update it in
+the same change when behaviour moves.
+
+## Commands
+
+```
+pnpm install
+pnpm moon run :format :lint :test     # everything CI runs
+cargo fmt --all                        # fix formatting
+cargo test -p register-core <name>
+```
+
+moon runs with the system toolchains (`rust-toolchain.toml`, `packageManager`); do not add
+moon toolchain plugins.
+
+## Conventions
+
+- The safety invariants in `docs/architecture.md` are requirements. A change that weakens one
+  needs the owner's sign-off first.
+- Engine tests use `object_store`'s in-memory or local-filesystem backends and temp dirs. No
+  network, no real cloud accounts.
+- One test per behaviour. Do not test third-party libraries or repeat a cheaper test at a slower
+  level.
+- Comments and doc comments only where a name cannot say it. No header comments restating the
+  file or function name.
+- Pull request descriptions: a few lines on what changed and what was not verified.
+- User-facing text avoids Git vocabulary and cloud jargon.
+- Never log, print or serialize credentials or invite codes.
+- CI runs Linux on pull requests and Linux, macOS and Windows on `main`. Code touching paths,
+  file metadata or the keychain must be written for all three.

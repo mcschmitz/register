@@ -1,0 +1,22 @@
+inheritedBy:
+  language: "rust"
+
+fileGroups:
+  sources:
+    - "src/**/*"
+    - "tests/**/*"
+    - "Cargo.toml"
+    - "/Cargo.toml"
+    - "/Cargo.lock"
+    - "/rust-toolchain.toml"
+
+tasks:
+  format:
+    command: "cargo fmt --package $project --check"
+    inputs: ["@group(sources)"]
+  lint:
+    command: "cargo clippy --package $project --all-targets -- -D warnings"
+    inputs: ["@group(sources)"]
+  test:
+    command: "cargo test --package $project"
+    inputs: ["@group(sources)"]

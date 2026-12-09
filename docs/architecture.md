@@ -1,0 +1,138 @@
+# Architecture
+
+Register versions folders of files that belong together (an Ableton project, a video edit, a
+design package) and shares them through a cloud bucket the owner controls. Users are not
+technical: they never see Git, hashes or bucket concepts.
+
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| Register | A local folder linked to one bucket (plus optional key prefix). Holds projects. |
+| Project | One folder inside the register that is versioned as a unit. |
+| Version | Immutable snapshot of a project: a numbered list of files. `v1, v2, …` per project. |
+| Owner | Created the register; holds the admin credential for the bucket. |
+| Member | Joined with an invite code; holds a limited credential. |
+| Profile | Knowledge about one kind of project (Ableton: what to ignore, what to check). The engine itself knows nothing about file types. |
+
+User-facing text never uses Git words (commit, push, pull, merge, branch, checkout).
+
+## Why no Git, DVC or server
+
+The two ideas we need — content-addressed file storage and an ordered history — are small, and
+implementing them directly lets members run the app with nothing else installed and no account
+anywhere. Coordination uses one primitive every provider has: *create this object only if it
+does not exist*.
+
+## Remote layout
+
+All keys live under the register's prefix. **Members only ever create objects; nothing is
+overwritten.**
+
+```
+register.json                         written once by the owner: {format, id, name}
+blobs/<first 2 hex>/<hash>            file content, named by its BLAKE3 hash
+projects/<project id>/v/<number>.json one Version record; number is zero-padded to 8 digits
+activity/<project id>/<ulid>.json     "member has unpublished changes" events
+```
+
+- A project's history is the listing of `projects/<id>/v/`; the highest number is the latest.
+- Publishing version `n+1` is a create-if-absent of that key. If it already exists, somebody else
+  published first: that is the only conflict signal, and it needs no locks or server.
+- Identical files are stored once across all versions and projects. A new version uploads only
+  files whose hash is not in `blobs/` yet.
+- Wire types are in `crates/register-core/src/model.rs`.
+
+## Local layout
+
+```
+<register root>/
+  .register/
+    config.json             register id, remote location, member id and name — no secrets
+    projects/<id>.json      checked-out version number and its manifest, plus scan cache
+    backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
+  <project folder>/…
+```
+
+Credentials live in the OS keychain, keyed by register id.
+
+A project is in one of these local states: not downloaded, up to date, local changes, newer
+version available, or both of the last two.
+
+## Operations
+
+`B` = the checked-out version's manifest, `L` = the scanned folder, `R` = the latest remote
+version.
+
+- **Add project**: pick a folder in the register, assign an id, publish v1.
+- **Download**: fetch a version of a project that is not on disk yet.
+- **Publish**: only when `B` is the latest version. Upload missing blobs, then create version
+  `n+1` from `L`. If the create fails, run Update and let the user publish again.
+- **Update**: bring the folder to `R`, per path:
+  - `L == B` → take `R`'s file (or remove it).
+  - `R == B` → keep the local file; it stays an unpublished change.
+  - `L == R` → nothing to do.
+  - all three differ → conflict. Default resolution keeps both: `R`'s file takes the path, the
+    local file is renamed `name (conflict, <member>, <date>).ext`. The user may instead pick one.
+    Project files such as `.als` are opaque binaries; there is no content merge.
+- **Restore**: make the folder match an old version, then publish that as a new version with
+  `restored_from` set. History is never rewritten.
+- **Free up space**: remove a project's local files. Allowed without warning only when there are
+  no unpublished changes.
+- **Delete project**: any member publishes a version with `deleted: true`. The project leaves
+  everyone's list and sits in the trash, from where any member can bring it back.
+- **Erase** (owner's app only): remove a trashed project's versions and every blob no remaining
+  version references. Runs for projects that have been in the trash longer than the retention
+  period, or immediately on the owner's request. The same pass can prune old versions.
+- **Activity**: the app watches project folders; when one gains unpublished changes it creates an
+  activity event so others see "Alex is working on this since 19:00". Apps poll the bucket; there
+  are no push notifications.
+
+## Safety invariants
+
+1. Members cannot overwrite or delete remote objects — enforced by their credential, not by the
+   app.
+2. The app never destroys local content that is not stored remotely: before replacing or
+   removing such a file it moves it to `.register/backups/`.
+3. Every download is verified against its hash, written to a temporary file and renamed into
+   place.
+4. Paths from manifests are `RelPath`s: relative, no `..`, valid on macOS, Windows and Linux. A
+   file whose name cannot be a `RelPath` is reported to the user and blocks publishing; so do two
+   paths that differ only by case.
+5. Credentials never appear in logs, config files, error messages or version records.
+
+## Access
+
+There is no backend. The owner's app holds an admin credential and creates one limited
+credential per member:
+
+| Provider | Member credential | Create-only enforced by |
+| --- | --- | --- |
+| Google Cloud Storage | service account key | roles `objectViewer` + `objectCreator` on the bucket |
+| Amazon S3 | IAM user access key | bucket policy requiring `If-None-Match` on `PutObject` |
+| Azure Blob Storage | SAS token | permissions read, list, create (not write) |
+
+An invite code is the register's location plus that member's credential, encoded as one string
+and optionally protected by a passphrase. Whoever holds it has that member's access until the
+owner revokes it; revoking deletes the credential at the provider.
+
+Author names in versions are self-declared. The provider's audit log is the ground truth for who
+wrote an object.
+
+Owner setup must not require cloud knowledge: the app opens a pre-filled provider page or script
+that creates the bucket and admin credential, and the owner pastes one resulting code back.
+
+## Code layout
+
+```
+crates/register-core   engine: model, remote store, scanning, versions, working copy, access
+crates/register-cli    `register` command line, a thin wrapper used for end-to-end tests
+apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
+```
+
+The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
+and local-filesystem backends without network access.
+
+## Not in the first release
+
+Client-side encryption, block-level deduplication of large files, per-file locking, comments.

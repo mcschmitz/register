@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Run in Google Cloud Shell. Creates a project that holds only a Register bucket and the app's
+# admin service account, then prints the setup code to paste into the Register app.
+# The app embeds this file in the command it asks the owner to paste (provision::google).
+# Usage: bash setup.sh [region]
+#        bash setup.sh --setup-code BUCKET KEY_FILE   (only prints a code; used for test fixtures)
+set -euo pipefail
+umask 077
+
+# The app parses this in crates/register-core/src/provision/setup.rs.
+setup_code() {
+  python3 - "$1" "$2" <<'PY'
+import base64, json, sys, zlib
+with open(sys.argv[2]) as key:
+    payload = {"provider": "gcs", "bucket": sys.argv[1], "service_account_key": key.read()}
+packed = zlib.compress(json.dumps(payload, separators=(",", ":")).encode(), 9)
+print("register-setup1-" + base64.b32encode(packed).decode().rstrip("=").lower())
+PY
+}
+
+if [[ "${1:-}" == --setup-code ]]; then
+  setup_code "$2" "$3"
+  exit
+fi
+
+say() { printf '\n%s\n' "$*"; }
+fail() { printf '\n%s\n' "$*" >&2; exit 1; }
+
+region="${1:-}"
+if [[ -z "$region" ]]; then
+  say "Where should your files be stored? Pick the place closest to you and your band."
+  select _ in "Europe (Belgium)" "Europe (Frankfurt)" "North America (Iowa, includes a small free allowance)" "Asia (Tokyo)" "Australia (Sydney)"; do
+    case "$REPLY" in
+      1) region=europe-west1 ;;
+      2) region=europe-west3 ;;
+      3) region=us-central1 ;;
+      4) region=asia-northeast1 ;;
+      5) region=australia-southeast1 ;;
+      *) continue ;;
+    esac
+    break
+  done
+fi
+
+account=$(gcloud config get-value account 2>/dev/null || true)
+[[ -n "$account" ]] || fail "Cloud Shell is not signed in. Reload the page and allow Cloud Shell to use your account."
+
+suffix=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8 || true)
+project="register-$suffix"
+bucket="register-$suffix"
+admin="register-admin@$project.iam.gserviceaccount.com"
+
+billing=$(gcloud billing accounts list --filter=open=true --format='value(name)')
+if [[ -z "$billing" ]]; then
+  fail "Google needs a payment method before it stores files. Open https://console.cloud.google.com/billing/create, add one, then run this again."
+fi
+if [[ $(wc -l <<<"$billing") -gt 1 ]]; then
+  say "You have more than one billing account. Which one should pay for Register?"
+  mapfile -t accounts <<<"$billing"
+  select billing in "${accounts[@]}"; do [[ -n "$billing" ]] && break; done
+fi
+
+say "Creating project $project ..."
+gcloud projects create "$project" --name="Register" --quiet
+gcloud billing projects link "$project" --billing-account="$billing" --quiet >/dev/null
+gcloud services enable storage.googleapis.com iam.googleapis.com --project="$project" --quiet
+
+say "Creating storage $bucket in $region ..."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat >"$work/lifecycle.json" <<'JSON'
+{"rule": [{"action": {"type": "AbortIncompleteMultipartUpload"}, "condition": {"age": 7}}]}
+JSON
+gcloud storage buckets create "gs://$bucket" --project="$project" --location="$region" \
+  --default-storage-class=STANDARD --uniform-bucket-level-access --public-access-prevention \
+  --soft-delete-duration=7d --lifecycle-file="$work/lifecycle.json" --quiet
+
+say "Giving the Register app its own limited access ..."
+# Only on this project: create and delete member accounts and issue their keys.
+gcloud iam roles create registerMembers --project="$project" --stage=GA --quiet \
+  --title="Register: manage members" \
+  --permissions=iam.serviceAccounts.create,iam.serviceAccounts.delete,iam.serviceAccounts.list,iam.serviceAccountKeys.create >/dev/null
+# Only on the bucket: everything with files, and granting members access. Not deleting the bucket
+# or changing its settings.
+gcloud iam roles create registerBucket --project="$project" --stage=GA --quiet \
+  --title="Register: manage the bucket's files and members" \
+  --permissions=storage.buckets.get,storage.buckets.getIamPolicy,storage.buckets.setIamPolicy,storage.objects.create,storage.objects.delete,storage.objects.get,storage.objects.list,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts,storage.multipartUploads.list >/dev/null
+gcloud iam service-accounts create register-admin --project="$project" \
+  --display-name="Register owner app" --quiet
+for attempt in 1 2 3 4 5 6; do
+  if gcloud projects add-iam-policy-binding "$project" --member="serviceAccount:$admin" \
+      --role="projects/$project/roles/registerMembers" --condition=None --quiet >/dev/null 2>&1 &&
+    gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$admin" \
+      --role="projects/$project/roles/registerBucket" --quiet >/dev/null 2>&1; then
+    break
+  fi
+  # A new service account can take a minute to become visible.
+  [[ $attempt -lt 6 ]] || fail "Access for the Register app could not be set up. Run this again."
+  sleep $((attempt * 10))
+done
+
+if ! gcloud iam service-accounts keys create "$work/key.json" --iam-account="$admin" --quiet 2>/dev/null; then
+  fail "Your Google account does not allow app keys. If your account belongs to a company or school, ask its administrator to allow service account keys for project $project, then run this again."
+fi
+
+say "Done. Copy the whole setup code below into the Register app. Keep it to yourself: it gives full access to your Register storage. Close this window afterwards."
+echo
+setup_code "$bucket" "$work/key.json"
+echo

@@ -2524,6 +2524,7 @@ name = "register-core"
 version = "0.1.0"
 dependencies = [
  "age",
+ "async-trait",
  "blake3",
  "chrono",
  "data-encoding",

@@ -1,0 +1,210 @@
+//! The owner's side of access: turning a freshly set-up bucket into a register
+//! and giving each member a credential of their own. Provider calls go through
+//! a [`Provisioner`], so this logic is tested without a cloud account.
+
+pub mod google;
+mod setup;
+
+use std::fmt;
+use std::path::Path;
+
+use async_trait::async_trait;
+use ulid::Ulid;
+
+pub use setup::{OwnerSetup, SetupCodeError};
+
+use crate::access::{AccessError, Invite, Keychain, KeychainEntry, RegisterConfig, is_valid_name};
+use crate::model::{Author, FORMAT_VERSION, MemberId, RegisterId, RegisterRecord};
+use crate::store::{
+    Bucket, CreateOutcome, Credential, RemoteLocation, RemoteStore, StoreError, keys,
+};
+
+/// Manages one bucket's member credentials with the owner's admin credential.
+#[async_trait]
+pub trait Provisioner: Send + Sync {
+    /// Settings the setup should have made and that are missing.
+    async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError>;
+
+    /// A new credential that can read, list and create objects in the bucket
+    /// and nothing else.
+    async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError>;
+
+    async fn members(&self) -> Result<Vec<MemberAccess>, ProvisionError>;
+
+    /// Deletes the member's credential at the provider. Succeeds when the
+    /// member has none.
+    async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberAccess {
+    pub member: MemberId,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BucketProblem {
+    PerFileAccessRules,
+    PublicAccessPossible,
+    NoDeletedFileRetention,
+    NoCleanupOfInterruptedUploads,
+}
+
+impl fmt::Display for BucketProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::PerFileAccessRules => "access can be set file by file",
+            Self::PublicAccessPossible => "files could be made public",
+            Self::NoDeletedFileRetention => "deleted files are not kept for a while",
+            Self::NoCleanupOfInterruptedUploads => "interrupted uploads are never cleaned up",
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProvisionError {
+    #[error("the name is empty, too long or contains control characters")]
+    InvalidName,
+    #[error("the storage is not set up safely: {}", list(.0))]
+    BucketNotReady(Vec<BucketProblem>),
+    #[error("this storage already holds a register")]
+    BucketInUse,
+    #[error("members cannot be managed from the app for this kind of storage yet")]
+    Unsupported,
+    #[error("the saved access details cannot manage members")]
+    InvalidCredential,
+    #[error("the owner's access to the storage was refused")]
+    PermissionDenied,
+    #[error("the storage provider could not be reached")]
+    Unreachable(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("the storage provider refused the request")]
+    Provider(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error(transparent)]
+    Access(#[from] AccessError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+fn list(problems: &[BucketProblem]) -> String {
+    let parts: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    parts.join(", ")
+}
+
+/// A provisioner for the bucket at `location`, acting with the admin credential.
+pub fn provisioner(
+    location: &RemoteLocation,
+    admin: &Credential,
+) -> Result<Box<dyn Provisioner>, ProvisionError> {
+    match (&location.bucket, admin) {
+        (Bucket::Gcs { bucket }, Credential::GcsServiceAccountKey(key)) => {
+            Ok(Box::new(google::GoogleProvisioner::connect(bucket, key)?))
+        }
+        _ => Err(ProvisionError::Unsupported),
+    }
+}
+
+/// The owner's provisioner, with the admin credential [`create_register`] saved.
+pub fn connect(
+    config: &RegisterConfig,
+    keychain: &dyn Keychain,
+) -> Result<Box<dyn Provisioner>, ProvisionError> {
+    let entry = keychain
+        .get(config.register)?
+        .ok_or(AccessError::NotJoined)?;
+    provisioner(&config.location, &entry.credential()?)
+}
+
+/// Writes `register.json` into the bucket from `setup`, saves the admin
+/// credential in the keychain and the config into `root`. `store` and
+/// `provisioner` act with the setup's credential. Leaves nothing behind when
+/// it fails.
+pub async fn create_register(
+    setup: &OwnerSetup,
+    name: &str,
+    owner_name: &str,
+    root: &Path,
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<RegisterConfig, ProvisionError> {
+    if !is_valid_name(name) || !is_valid_name(owner_name) {
+        return Err(ProvisionError::InvalidName);
+    }
+    if RegisterConfig::path(root)
+        .try_exists()
+        .map_err(AccessError::from)?
+    {
+        return Err(AccessError::AlreadyARegister(root.to_path_buf()).into());
+    }
+    let problems = provisioner.bucket_problems().await?;
+    if !problems.is_empty() {
+        return Err(ProvisionError::BucketNotReady(problems));
+    }
+    let record = RegisterRecord {
+        format: FORMAT_VERSION,
+        id: RegisterId(Ulid::new()),
+        name: name.trim().to_owned(),
+    };
+    let config = RegisterConfig {
+        format: FORMAT_VERSION,
+        register: record.id,
+        name: record.name.clone(),
+        location: setup.location.clone(),
+        member: Author {
+            id: MemberId(Ulid::new()),
+            name: owner_name.trim().to_owned(),
+        },
+    };
+    keychain.set(record.id, &KeychainEntry::of(&setup.credential))?;
+    let written = match config.save(root) {
+        Ok(()) => store.create_json(&keys::register(), &record).await,
+        Err(e) => {
+            keychain.delete(record.id)?;
+            return Err(e.into());
+        }
+    };
+    let failure = match written {
+        Ok(CreateOutcome::Created) => return Ok(config),
+        Ok(CreateOutcome::AlreadyExists) => ProvisionError::BucketInUse,
+        Err(e) => e.into(),
+    };
+    remove_config(root)?;
+    keychain.delete(record.id)?;
+    Err(failure)
+}
+
+fn remove_config(root: &Path) -> Result<(), AccessError> {
+    let path = RegisterConfig::path(root);
+    std::fs::remove_file(&path)?;
+    if let Some(dir) = path.parent() {
+        // Only succeeds if the setup left nothing else in it.
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(())
+}
+
+/// Creates a credential for a new member and returns their invite.
+pub async fn invite(
+    config: &RegisterConfig,
+    member_name: &str,
+    provisioner: &dyn Provisioner,
+) -> Result<Invite, ProvisionError> {
+    if !is_valid_name(member_name) {
+        return Err(ProvisionError::InvalidName);
+    }
+    let member = Author {
+        id: MemberId(Ulid::new()),
+        name: member_name.trim().to_owned(),
+    };
+    let credential = provisioner.add_member(&member).await?;
+    Ok(Invite {
+        register: config.register,
+        register_name: config.name.clone(),
+        location: config.location.clone(),
+        member,
+        credential,
+    })
+}
+
+#[cfg(test)]
+mod tests;

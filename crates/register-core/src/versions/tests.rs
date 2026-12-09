@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use ulid::Ulid;
 
 use super::*;
+use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, MemberId, TrashRetention};
 use crate::scan::{Scan, ScanCache};
 use crate::store::{Transferred, keys};
@@ -468,7 +469,7 @@ async fn version_records_are_checked_against_their_key() {
     let (_dir, alex) = member("Alex", &store);
     let files = vec![entry("a.wav", "a"), entry("b.wav", "b")];
     type Change = fn(&mut Version);
-    let cases: [(&str, Change); 8] = [
+    let cases: [(&str, Change); 11] = [
         ("valid", |_| {}),
         ("other number", |v| v.number = 2),
         ("other project", |v| v.project = ProjectId(Ulid::new())),
@@ -477,6 +478,15 @@ async fn version_records_are_checked_against_their_key() {
             v.files[1].path = v.files[0].path.clone()
         }),
         ("name outside the register", |v| v.name = "..".into()),
+        ("Windows short name of .register", |v| {
+            v.name = "REGIST~1".into()
+        }),
+        ("HFS+ ignores a character of", |v| {
+            v.name = ".reg\u{200c}ister".into()
+        }),
+        ("letter that folds to .register", |v| {
+            v.name = ".regi\u{17f}ter".into()
+        }),
         ("deleted with files", |v| v.deleted = true),
         ("newer format", |v| v.format = FORMAT_VERSION + 1),
     ];
@@ -500,4 +510,25 @@ async fn version_records_are_checked_against_their_key() {
             Err(other) => panic!("{case}: {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn a_local_record_pointing_outside_the_register_is_damaged() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    let outside = tempfile::tempdir().unwrap();
+    let record =
+        (alex.root().join(LOCAL_DIR).join("projects")).join(format!("{}.json", v1.project));
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    state["folder"] = outside.path().to_str().unwrap().into();
+    std::fs::write(&record, state.to_string()).unwrap();
+
+    let opened = alex.working_copy(v1.project).await;
+
+    assert!(
+        matches!(opened, Err(VersionsError::DamagedState(_))),
+        "{opened:?}"
+    );
 }

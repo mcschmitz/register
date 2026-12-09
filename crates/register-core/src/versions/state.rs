@@ -1,10 +1,11 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use ulid::Ulid;
 
-use super::{Result, VersionsError};
+use super::{Result, VersionsError, project_name};
 use crate::access::LOCAL_DIR;
 use crate::model::{ProjectId, Version};
 use crate::scan::ScanCache;
@@ -13,6 +14,7 @@ use crate::scan::ScanCache;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct StateFile {
     /// The project folder inside the register, spelled as on this computer.
+    #[serde(deserialize_with = "project_folder")]
     pub folder: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_out: Option<Version>,
@@ -27,6 +29,16 @@ pub(super) struct StateFile {
 impl StateFile {
     pub fn is_empty(&self) -> bool {
         self.checked_out.is_none() && self.publishing.is_none()
+    }
+}
+
+/// Every operation joins the folder onto the register's root, so a record that names anything
+/// else, whoever wrote it, would point the project at another place on this computer.
+fn project_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let folder = String::deserialize(deserializer)?;
+    match project_name(&folder) {
+        Ok(_) => Ok(folder),
+        Err(_) => Err(D::Error::custom("not a project folder in the register")),
     }
 }
 

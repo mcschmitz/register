@@ -24,7 +24,7 @@ use chrono::Utc;
 use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::access::LOCAL_DIR;
+use crate::access::names_local_dir;
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
@@ -277,7 +277,7 @@ fn project_name(folder: &str) -> Result<String> {
     if path.components().count() > 1 {
         return Err(invalid("it is not directly inside the register".into()));
     }
-    if path.as_str().eq_ignore_ascii_case(LOCAL_DIR) {
+    if names_local_dir(path.as_str()) {
         return Err(invalid("Register uses this name itself".into()));
     }
     Ok(path.into())

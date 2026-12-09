@@ -9,6 +9,33 @@ use crate::store::RemoteLocation;
 
 pub const LOCAL_DIR: &str = ".register";
 const CONFIG_FILE: &str = "config.json";
+/// Code points HFS+ leaves out when it compares names.
+const HFS_IGNORED: [char; 16] = [
+    '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
+    '\u{202e}', '\u{206a}', '\u{206b}', '\u{206c}', '\u{206d}', '\u{206e}', '\u{206f}', '\u{feff}',
+];
+
+/// Whether a file system may take `name` for [`LOCAL_DIR`]: in any letter case, with code
+/// points HFS+ ignores, or as the short name Windows gives it (its first six letters, or its
+/// first two and a hash once those are taken, then `~` and a number).
+pub(crate) fn names_local_dir(name: &str) -> bool {
+    let visible: String = name.chars().filter(|c| !HFS_IGNORED.contains(c)).collect();
+    let upper = visible.to_uppercase();
+    let local = LOCAL_DIR.to_uppercase();
+    if upper == local {
+        return true;
+    }
+    let Some((stem, number)) = upper.split_once('~') else {
+        return false;
+    };
+    let letters = &local[1..];
+    let numbered = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let hashed = stem.len() == 6
+        && stem.is_ascii()
+        && stem.starts_with(&letters[..2])
+        && stem[2..].bytes().all(|b| b.is_ascii_hexdigit());
+    numbered && (stem == &letters[..6] || hashed)
+}
 
 /// `.register/config.json` in a register's root folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

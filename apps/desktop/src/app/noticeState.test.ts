@@ -77,4 +77,9 @@ describe("notices", () => {
       { kind: "new-versions", versions: [version("beat", 4)] },
     ]);
   });
+
+  it("forgets what a clicked system notification was about", () => {
+    const clicked: EngineEvent = { type: "show", target: { register, project: "song" } };
+    expect(after(warning("song"), warning("beat"), clicked).map((n) => n.id)).toEqual([1]);
+  });
 });

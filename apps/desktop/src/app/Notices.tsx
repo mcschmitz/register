@@ -22,7 +22,6 @@ export function Notices() {
               ? { screen: "registers" }
               : { screen: "register", registerId: register, projectId: project ?? undefined },
           );
-          return;
         }
         const id = nextId.current++;
         setShown((all) => nextNotices(all, event, id));

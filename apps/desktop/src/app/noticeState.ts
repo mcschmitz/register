@@ -10,9 +10,17 @@ export interface ShownNotice {
 const MOST_SHOWN = 4;
 
 /** The notices to show after `event`; `id` names a notice it adds. A warning goes once the
- * person's changes are gone or nobody else is working on the project anymore, and a newer
- * version of a project replaces what was shown about an older one. */
+ * person's changes are gone or nobody else is working on the project anymore, a newer version
+ * of a project replaces what was shown about an older one, and a clicked system notification
+ * has told what it shows about its project. */
 export function nextNotices(shown: ShownNotice[], event: EngineEvent, id: number): ShownNotice[] {
+  if (event.type === "show") {
+    const { register, project } = event.target;
+    if (project === null) return shown;
+    return shown.flatMap((n) =>
+      n.register === register ? withoutProject([n], n.id, project) : [n],
+    );
+  }
   if (event.type === "notice") {
     const { register, notice } = event;
     const kept = shown.flatMap((old): ShownNotice[] => {
@@ -48,7 +56,7 @@ export function nextNotices(shown: ShownNotice[], event: EngineEvent, id: number
 export function withoutProject(shown: ShownNotice[], id: number, project: string): ShownNotice[] {
   return shown.flatMap((n): ShownNotice[] => {
     if (n.id !== id) return [n];
-    if (n.notice.kind === "both-changing") return [];
+    if (n.notice.kind === "both-changing") return n.notice.project === project ? [] : [n];
     const versions = n.notice.versions.filter((v) => v.project !== project);
     return versions.length > 0 ? [{ ...n, notice: { ...n.notice, versions } }] : [];
   });

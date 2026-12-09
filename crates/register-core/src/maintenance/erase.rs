@@ -73,7 +73,7 @@ impl Maintenance {
             .collect();
         let mut done = Erased::default();
         for (&project, listed) in &listed {
-            let known = self.known_erased(project) == Some(listed.latest);
+            let known = self.known_erased(project) == Some((listed.latest, listed.latest_at));
             let latest = match known {
                 true => None,
                 false => match self.register.read_record(project, listed.latest).await {
@@ -85,7 +85,7 @@ impl Maintenance {
             };
             if known || latest.as_ref().is_some_and(|version| version.erased) {
                 if !known {
-                    self.remember_erased(project, listed.latest);
+                    self.remember_erased(project, listed.latest, listed.latest_at);
                     self.forget(project).await;
                 }
                 let leftovers = listed.versions > 1 || with_content.contains(&project);
@@ -217,7 +217,6 @@ impl Maintenance {
             }
         };
         if erased {
-            self.remember_erased(project, record.number);
             self.sweep(project, record.number).await?;
             self.forget(project).await;
         }
@@ -290,14 +289,14 @@ impl Maintenance {
         }
     }
 
-    fn known_erased(&self, project: ProjectId) -> Option<u64> {
+    fn known_erased(&self, project: ProjectId) -> Option<(u64, DateTime<Utc>)> {
         let erased = self.erased.lock().unwrap_or_else(PoisonError::into_inner);
         erased.get(&project).copied()
     }
 
-    fn remember_erased(&self, project: ProjectId, number: u64) {
+    fn remember_erased(&self, project: ProjectId, number: u64, stored_at: DateTime<Utc>) {
         let mut erased = self.erased.lock().unwrap_or_else(PoisonError::into_inner);
-        erased.insert(project, number);
+        erased.insert(project, (number, stored_at));
     }
 }
 

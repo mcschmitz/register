@@ -115,11 +115,13 @@ impl RemoteStore {
     }
 
     /// Writes the blob to `dest` only after its content has been verified;
-    /// an existing file at `dest` is replaced.
+    /// an existing file at `dest` is replaced. Stops as soon as more than `size` bytes
+    /// arrive, so a replaced blob cannot fill the disk before its hash is checked.
     pub async fn download_blob(
         &self,
         project: ProjectId,
         hash: ContentHash,
+        size: u64,
         dest: &FsPath,
         progress: Progress<'_>,
     ) -> Result<()> {
@@ -143,7 +145,12 @@ impl RemoteStore {
         let temp = builder.tempfile_in(dir)?;
         let mut writer = tokio::fs::File::from_std(temp.as_file().try_clone()?);
         let mut hasher = blake3::Hasher::new();
+        let mut received = 0;
         while let Some(chunk) = body.try_next().await.map_err(remote(&key))? {
+            received += chunk.len() as u64;
+            if received > size {
+                return Err(StoreError::Integrity(key));
+            }
             hasher.update(&chunk);
             writer.write_all(&chunk).await?;
             progress(Transferred {
@@ -178,17 +185,19 @@ impl RemoteStore {
             .await
     }
 
-    /// Downloads up to `parallel` blobs at a time and stops at the first error.
+    /// Downloads up to `parallel` blobs, given by hash and size, at a time and stops at the
+    /// first error.
     pub async fn download_blobs(
         &self,
         project: ProjectId,
-        blobs: impl IntoIterator<Item = (ContentHash, PathBuf)>,
+        blobs: impl IntoIterator<Item = (ContentHash, u64, PathBuf)>,
         parallel: usize,
         progress: Progress<'_>,
     ) -> Result<()> {
         stream::iter(blobs)
-            .map(|(hash, dest)| async move {
-                self.download_blob(project, hash, &dest, progress).await
+            .map(|(hash, size, dest)| async move {
+                self.download_blob(project, hash, size, &dest, progress)
+                    .await
             })
             .buffer_unordered(parallel.max(1))
             .try_collect()

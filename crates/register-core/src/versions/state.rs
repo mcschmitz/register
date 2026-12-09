@@ -1,11 +1,12 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use ulid::Ulid;
 
-use super::{Result, VersionsError};
-use crate::access::LOCAL_DIR;
+use super::{Result, VersionsError, project_name};
+use crate::access::{LOCAL_DIR, resolves_into_local_dir};
 use crate::model::{ProjectId, Version};
 use crate::scan::ScanCache;
 
@@ -13,6 +14,7 @@ use crate::scan::ScanCache;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct StateFile {
     /// The project folder inside the register, spelled as on this computer.
+    #[serde(deserialize_with = "project_folder")]
     pub folder: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_out: Option<Version>,
@@ -30,6 +32,16 @@ impl StateFile {
     }
 }
 
+/// Every operation joins the folder onto the register's root, so a record that names anything
+/// else, whoever wrote it, would point the project at another place on this computer.
+fn project_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let folder = String::deserialize(deserializer)?;
+    match project_name(&folder) {
+        Ok(_) => Ok(folder),
+        Err(_) => Err(D::Error::custom("not a project folder in the register")),
+    }
+}
+
 fn projects_dir(root: &Path) -> PathBuf {
     root.join(LOCAL_DIR).join("projects")
 }
@@ -44,9 +56,12 @@ pub(super) async fn load(root: &Path, project: ProjectId) -> Result<Option<State
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(VersionsError::DamagedState)
+    let state: StateFile = serde_json::from_slice(&bytes).map_err(VersionsError::DamagedState)?;
+    if resolves_into_local_dir(root, &root.join(&state.folder)) {
+        let error = serde_json::Error::custom("the project folder is Register's own folder");
+        return Err(VersionsError::DamagedState(error));
+    }
+    Ok(Some(state))
 }
 
 /// Replaces the file atomically, or removes it for `None`.

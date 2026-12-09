@@ -64,7 +64,7 @@ impl Register {
         Ok(backups.await.map_err(io::Error::other)??)
     }
 
-    /// Projects with staged content that no operation of this app is using.
+    /// Projects with staged content that no operation is using.
     pub async fn staged(&self) -> Result<Vec<Staged>> {
         let mut entries = match tokio::fs::read_dir(self.root.join(LOCAL_DIR).join(STAGING)).await {
             Ok(entries) => entries,
@@ -79,8 +79,7 @@ impl Register {
             else {
                 continue;
             };
-            let lock = self.project_lock(project);
-            let Ok(_unused) = lock.try_lock() else {
+            let Some(_unused) = self.try_lock_project(project) else {
                 continue;
             };
             let folder = entry.path();
@@ -94,10 +93,10 @@ impl Register {
         Ok(staged)
     }
 
-    /// Deletes a project's staged content, after waiting for any operation of this app on the
-    /// project to finish.
+    /// Deletes a project's staged content, after waiting for any operation on the project to
+    /// finish.
     pub async fn remove_staged(&self, project: ProjectId) -> Result<()> {
-        let _unused = self.project_lock(project).lock_owned().await;
+        let _unused = self.lock_project(project).await;
         remove_staging(&self.root, project).await
     }
 

@@ -104,6 +104,27 @@ for attempt in 1 2 3 4 5 6; do
   sleep $((attempt * 10))
 done
 
+say "Keeping a record of which access changes files ..."
+# Cloud Storage logs who creates and deletes files only when data-write audit logs are on. They
+# go to the project's own log, kept 30 days.
+gcloud projects get-iam-policy "$project" --format=json >"$work/policy.json"
+python3 - "$work/policy.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as file:
+    policy = json.load(file)
+configs = policy.setdefault("auditConfigs", [])
+storage = next((c for c in configs if c.get("service") == "storage.googleapis.com"), None)
+if storage is None:
+    storage = {"service": "storage.googleapis.com", "auditLogConfigs": []}
+    configs.append(storage)
+logs = storage.setdefault("auditLogConfigs", [])
+if not any(log.get("logType") == "DATA_WRITE" for log in logs):
+    logs.append({"logType": "DATA_WRITE"})
+with open(sys.argv[1], "w") as file:
+    json.dump(policy, file)
+PY
+gcloud projects set-iam-policy "$project" "$work/policy.json" --quiet >/dev/null
+
 if ! gcloud iam service-accounts keys create "$work/key.json" --iam-account="$admin" --quiet 2>/dev/null; then
   fail "Your Google account does not allow app keys. If your account belongs to a company or school, ask its administrator to allow service account keys for project $project, then run this again."
 fi

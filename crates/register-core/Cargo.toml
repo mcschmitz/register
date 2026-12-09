@@ -21,6 +21,7 @@ object_store.workspace = true
 quick-xml.workspace = true
 rayon.workspace = true
 reqwest.workspace = true
+same-file.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -28,6 +29,9 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 ulid.workspace = true
 unicode-normalization.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

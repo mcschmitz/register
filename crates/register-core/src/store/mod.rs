@@ -1,5 +1,5 @@
-//! Everything that talks to a bucket. Members hold create-only credentials, so
-//! the only write this module offers is create-if-absent.
+//! Everything that talks to a bucket. Apps never overwrite: every write this module offers is
+//! create-if-absent. Deleting is for erasing only (`maintenance`).
 
 mod blob;
 pub mod keys;
@@ -152,10 +152,38 @@ impl RemoteStore {
     }
 
     pub async fn exists(&self, key: &Path) -> Result<bool> {
+        Ok(self.head(key).await?.is_some())
+    }
+
+    pub async fn head(&self, key: &Path) -> Result<Option<ObjectMeta>> {
         match self.inner.head(key).await {
-            Ok(_) => Ok(true),
-            Err(object_store::Error::NotFound { .. }) => Ok(false),
+            Ok(meta) => Ok(Some(meta)),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
             Err(e) => Err(remote(key)(e)),
+        }
+    }
+
+    /// A key that is already gone counts as deleted, so a repeated or concurrent erase succeeds.
+    pub async fn delete(&self, key: &Path) -> Result<()> {
+        match self.inner.delete(key).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+            Err(e) => Err(remote(key)(e)),
+        }
+    }
+
+    /// Copies inside the storage, only if `to` does not exist yet. Fails with
+    /// [`StoreError::NotFound`] when `from` is gone.
+    pub async fn copy_new(&self, from: &Path, to: &Path) -> Result<CreateOutcome> {
+        match self.inner.copy_if_not_exists(from, to).await {
+            Ok(()) => Ok(CreateOutcome::Created),
+            Err(object_store::Error::NotFound { .. }) => Err(StoreError::NotFound(from.clone())),
+            Err(e) => match remote(to)(e) {
+                StoreError::AlreadyExists(_) => Ok(CreateOutcome::AlreadyExists),
+                StoreError::PermissionDenied(_) if self.exists(to).await? => {
+                    Ok(CreateOutcome::AlreadyExists)
+                }
+                other => Err(other),
+            },
         }
     }
 

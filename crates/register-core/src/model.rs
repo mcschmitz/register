@@ -214,6 +214,18 @@ pub struct RegisterRecord {
     pub format: u32,
     pub id: RegisterId,
     pub name: String,
+    /// How long a project stays in the trash before every member's app erases it. Registers
+    /// made before this existed have none, and get the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash_days: Option<u32>,
+}
+
+impl RegisterRecord {
+    pub const DEFAULT_TRASH_DAYS: u32 = 30;
+
+    pub fn trash_days(&self) -> u32 {
+        self.trash_days.unwrap_or(Self::DEFAULT_TRASH_DAYS)
+    }
 }
 
 /// Self-declared by each member's app; not proof of identity.

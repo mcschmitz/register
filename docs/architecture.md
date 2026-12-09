@@ -38,7 +38,13 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 
 - A project's history is the listing of `projects/<id>/v/`; the highest number is the latest.
 - Publishing version `n+1` is a create-if-absent of that key. If it already exists, somebody else
-  published first: that is the only conflict signal, and it needs no locks or server.
+  published first: that is the only conflict signal, and it needs no locks or server. A create
+  reported as existing still succeeded when the stored record is identical to the one sent (a
+  retried request whose first attempt went through).
+- Apps check every version record they read, since another member wrote it: it must match its
+  key, use a supported `format`, name a single valid folder, list sorted unique paths, and list
+  no files when `deleted`. A record that fails is shown as unreadable in the history and the
+  project list; it does not hide the other versions or projects.
 - Identical files are stored once across all versions and projects. A new version uploads only
   files whose hash is not in `blobs/` yet.
 - Wire types are in `crates/register-core/src/model.rs`.
@@ -49,7 +55,7 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 <register root>/
   .register/
     config.json             register id and name, remote location, member id and name — no secrets
-    projects/<id>.json      checked-out version number and its manifest, plus scan cache
+    projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/…   files the app replaced or removed while they held unpublished content
   <project folder>/…
 ```
@@ -57,7 +63,11 @@ activity/<project id>/<ulid>.json     "member has unpublished changes" events
 Credentials live in the OS keychain, keyed by register id.
 
 A project is in one of these local states: not downloaded, up to date, local changes, newer
-version available, or both of the last two.
+version available, or both of the last two. Scan problems count as local changes.
+
+A version being published is recorded locally before it is created. The next operation on the
+project reads that key back: if the identical record is there it becomes the checked-out
+version, otherwise the record is dropped.
 
 ## Operations
 
@@ -72,7 +82,8 @@ reported and left out of `L`; names that clash by case are reported and kept. Ha
 while a file's size and modification time are unchanged, except for files modified in the few
 seconds before the scan.
 
-- **Add project**: pick a folder in the register, assign an id, publish v1.
+- **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
+  folder is already a project or a project in the register has the same name, ignoring case.
 - **Download**: fetch a version of a project that is not on disk yet.
 - **Publish**: only when `B` is the latest version. Upload missing blobs, then create version
   `n+1` from `L`. If the create fails, run Update and let the user publish again.
@@ -88,7 +99,9 @@ seconds before the scan.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
-  everyone's list and sits in the trash, from where any member can bring it back.
+  everyone's list and sits in the trash, from where any member can bring it back: that
+  publishes the last version before the trash again, with `restored_from` set, once its blobs
+  are confirmed to still exist.
 - **Erase** (owner's app only): remove a trashed project's versions and every blob no remaining
   version references. Runs for projects that have been in the trash longer than the retention
   period, or immediately on the owner's request. The same pass can prune old versions.

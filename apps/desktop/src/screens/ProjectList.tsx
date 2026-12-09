@@ -10,7 +10,7 @@ import type {
 } from "../engine/types";
 import { formatClock, formatDay, formatWhen } from "../format";
 import { ProgressBar, StatusBadge } from "../ui/ui";
-import { primaryAction } from "./primaryAction";
+import { changingToo, primaryAction } from "./primaryAction";
 import type { Actions } from "./RegisterScreen";
 
 const groups: { title: string; statuses: ProjectStatus[] }[] = [
@@ -194,6 +194,7 @@ function ProjectRow({
             {activity.member.name} has been working on this since {formatClock(activity.since)}
           </p>
         ))}
+        {changingToo(project) && <p className="activity-overlap">You’re changing it too.</p>}
       </div>
       <div className={task ? "project-row-action is-running" : "project-row-action"}>
         {task ? (

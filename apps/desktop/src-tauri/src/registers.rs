@@ -5,18 +5,26 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chrono::Utc;
 use register_core::engine::{
-    ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
-    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, Storage,
-    TrashRetention, local,
+    Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
+    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion,
+    Storage, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::notices::{
+    self, Announcement, Next, Notice, Target, Tracker, announce_both_changing, announce_versions,
+};
 use crate::passphrase;
 use crate::problem::Problem;
 
 const LIST_FILE: &str = "registers.json";
+const PREFERENCES_FILE: &str = "preferences.json";
 const POLL_IN_BACKGROUND: Duration = Duration::from_secs(5 * 60);
+/// New versions that arrive this close together, also from different registers, share one
+/// system notification.
+const GROUP_FOR: Duration = Duration::from_secs(3);
 
 /// What the window hears about without asking.
 #[derive(Clone, Debug, Serialize)]
@@ -31,9 +39,20 @@ pub enum Event {
         register: RegisterId,
         update: ActivityUpdate,
     },
+    /// Also shown by the system while the window is in the background, if the person allows.
+    Notice {
+        register: RegisterId,
+        notice: Notice,
+    },
+    /// A system notification was clicked: the window shows what it was about.
+    Show {
+        target: Target,
+    },
 }
 
 pub type Listener = Box<dyn Fn(Event) + Send + Sync>;
+/// Shows a system notification.
+pub type Announcer = Box<dyn Fn(Announcement) + Send + Sync>;
 
 /// A register in the app's list, as the window shows it.
 #[derive(Clone, Debug, Serialize)]
@@ -67,6 +86,21 @@ pub enum Unavailable {
 #[derive(Default, Serialize, Deserialize)]
 struct SavedList {
     folders: Vec<PathBuf>,
+}
+
+/// Choices that hold for every register on this computer.
+#[derive(Serialize, Deserialize)]
+struct Preferences {
+    /// System notifications while the window is in the background.
+    notifications: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            notifications: true,
+        }
+    }
 }
 
 enum State {
@@ -125,8 +159,19 @@ pub struct Registers {
     /// Kept between checking a setup code and creating the register, for the same reason.
     setup: Mutex<Option<OwnerSetup>>,
     created: Mutex<Option<CreatedInvite>>,
-    listener: Arc<Mutex<Option<Listener>>>,
+    preferences_file: PathBuf,
+    outlets: Arc<Outlets>,
+}
+
+/// Where what the monitors report goes: the window, and the system's notifications.
+#[derive(Default)]
+struct Outlets {
+    listener: Mutex<Option<Listener>>,
+    announcer: Mutex<Option<Announcer>>,
     background: Mutex<bool>,
+    notifications: Mutex<bool>,
+    /// New versions waiting to be announced together.
+    pending: Mutex<Vec<(RegisterId, SharedVersion)>>,
 }
 
 impl Registers {
@@ -135,10 +180,12 @@ impl Registers {
     pub fn start(engine: Engine, trial: bool, state_folder: &Path) -> io::Result<Self> {
         fs::create_dir_all(state_folder)?;
         let list_file = state_folder.join(LIST_FILE);
-        let saved: SavedList = match fs::read(&list_file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => SavedList::default(),
-            Err(e) => return Err(e),
+        let saved: SavedList = read_or_default(&list_file)?;
+        let preferences_file = state_folder.join(PREFERENCES_FILE);
+        let preferences: Preferences = read_or_default(&preferences_file)?;
+        let outlets = Outlets {
+            notifications: Mutex::new(preferences.notifications),
+            ..Outlets::default()
         };
         let registers = Self {
             engine,
@@ -149,8 +196,8 @@ impl Registers {
             invite: Mutex::default(),
             setup: Mutex::default(),
             created: Mutex::default(),
-            listener: Arc::default(),
-            background: Mutex::new(false),
+            preferences_file,
+            outlets: Arc::new(outlets),
         };
         let entries: Vec<Entry> = (saved.folders.into_iter())
             .map(|folder| registers.entry(folder))
@@ -164,7 +211,34 @@ impl Registers {
     }
 
     pub fn subscribe(&self, listener: Listener) {
-        *lock(&self.listener) = Some(listener);
+        *lock(&self.outlets.listener) = Some(listener);
+    }
+
+    pub fn set_announcer(&self, announcer: Announcer) {
+        *lock(&self.outlets.announcer) = Some(announcer);
+    }
+
+    /// Whether the system notifies while the window is in the background. Kept on this
+    /// computer, for all its registers.
+    pub fn notifications(&self) -> bool {
+        *lock(&self.outlets.notifications)
+    }
+
+    pub fn set_notifications(&self, on: bool) -> Result<(), Problem> {
+        let preferences = Preferences { notifications: on };
+        write_atomically(&self.preferences_file, &preferences).map_err(|e| {
+            Problem::new(
+                "file-problem",
+                format!("The setting couldn’t be saved on this computer ({e})."),
+            )
+        })?;
+        *lock(&self.outlets.notifications) = on;
+        Ok(())
+    }
+
+    /// After a system notification was clicked.
+    pub fn show(&self, target: Target) {
+        self.outlets.send(Event::Show { target });
     }
 
     pub fn list(&self) -> Vec<RegisterEntry> {
@@ -206,7 +280,7 @@ impl Registers {
 
     /// In the background the register is polled less often; coming back polls at once.
     pub fn set_background(&self, background: bool) {
-        *lock(&self.background) = background;
+        *lock(&self.outlets.background) = background;
         for entry in lock(&self.entries).iter() {
             if let State::Open { control, .. } = &entry.state {
                 apply_background(control, background);
@@ -492,15 +566,30 @@ impl Registers {
     /// The monitor stops when its [`Control`] is dropped with the entry.
     fn start_monitor(&self, register: &Register) -> Control {
         let (monitor, control) = register.monitor(Settings::default());
-        apply_background(&control, *lock(&self.background));
+        apply_background(&control, *lock(&self.outlets.background));
         let id = register.info().id;
-        let listener = self.listener.clone();
+        let outlets = self.outlets.clone();
+        let register = register.clone();
+        let tracker = Mutex::new(Tracker::default());
         tauri::async_runtime::spawn(monitor.run(move |update| {
-            if let Some(listener) = &*lock(&listener) {
-                listener(Event::Activity {
-                    register: id,
-                    update,
-                });
+            let next = lock(&tracker).update(&update);
+            outlets.send(Event::Activity {
+                register: id,
+                update,
+            });
+            let (outlets, register) = (outlets.clone(), register.clone());
+            match next {
+                Next::Nothing => {}
+                Next::Warn { project, others } => {
+                    tauri::async_runtime::spawn(async move {
+                        outlets.both_changing(&register, project, others).await;
+                    });
+                }
+                Next::Read(versions) => {
+                    tauri::async_runtime::spawn(async move {
+                        outlets.new_versions(&register, versions).await;
+                    });
+                }
             }
         }));
         control
@@ -514,9 +603,7 @@ impl Registers {
         // The registers stay open when the list cannot be written; they are only missing from
         // it at the next start.
         let _ = write_atomically(&self.list_file, &SavedList { folders });
-        if let Some(listener) = &*lock(&self.listener) {
-            listener(Event::RegistersChanged);
-        }
+        self.outlets.send(Event::RegistersChanged);
     }
 
     fn picked(&self, folder: &Path) -> Result<PathBuf, Problem> {
@@ -574,6 +661,88 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     io::Write::write_all(&mut options.open(path)?, bytes)
 }
 
+impl Outlets {
+    fn send(&self, event: Event) {
+        if let Some(listener) = &*lock(&self.listener) {
+            listener(event);
+        }
+    }
+
+    /// The window shows every notice; the system only while the window is in the background,
+    /// so the person sees each one once where they are looking.
+    fn announce(&self, announcement: Announcement) {
+        if !(*lock(&self.notifications) && *lock(&self.background)) {
+            return;
+        }
+        if let Some(announcer) = &*lock(&self.announcer) {
+            announcer(announcement);
+        }
+    }
+
+    async fn both_changing(&self, register: &Register, project: ProjectId, others: Vec<Activity>) {
+        let Ok(Some(name)) = register.local_name(project).await else {
+            return;
+        };
+        let id = register.info().id;
+        self.announce(announce_both_changing(
+            id,
+            project,
+            &name,
+            &others,
+            Utc::now(),
+        ));
+        let notice = Notice::BothChanging {
+            project,
+            name,
+            others,
+        };
+        self.send(Event::Notice {
+            register: id,
+            notice,
+        });
+    }
+
+    /// A version that cannot be read now is left to the project list.
+    async fn new_versions(self: Arc<Self>, register: &Register, versions: Vec<(ProjectId, u64)>) {
+        let mut read = Vec::new();
+        for (project, number) in versions {
+            if let Ok(Some(version)) = register.shared_version(project, number).await {
+                read.push(version);
+            }
+        }
+        let info = register.info();
+        let versions = notices::worth_telling(read, info.me.id);
+        if versions.is_empty() {
+            return;
+        }
+        let first = {
+            let mut pending = lock(&self.pending);
+            let first = pending.is_empty();
+            pending.extend(versions.iter().map(|version| (info.id, version.clone())));
+            first
+        };
+        self.send(Event::Notice {
+            register: info.id,
+            notice: Notice::NewVersions { versions },
+        });
+        if first {
+            tokio::time::sleep(GROUP_FOR).await;
+            let together = std::mem::take(&mut *lock(&self.pending));
+            if let Some(announcement) = announce_versions(&together) {
+                self.announce(announcement);
+            }
+        }
+    }
+}
+
+fn read_or_default<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e),
+    }
+}
+
 fn apply_background(control: &Control, background: bool) {
     let every = match background {
         true => POLL_IN_BACKGROUND,
@@ -582,8 +751,8 @@ fn apply_background(control: &Control, background: bool) {
     control.set_poll_every(every);
 }
 
-fn write_atomically(path: &Path, list: &SavedList) -> io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(list).map_err(io::Error::from)?;
+fn write_atomically(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::from)?;
     let temporary = path.with_extension("json.tmp");
     fs::write(&temporary, bytes)?;
     fs::rename(&temporary, path)

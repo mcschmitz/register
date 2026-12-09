@@ -44,6 +44,8 @@ const COMMANDS: &[&str] = &[
     "storage_usage",
     "preview_erase",
     "erase",
+    "notification_settings",
+    "set_notifications",
 ];
 
 fn main() {

@@ -29,7 +29,7 @@ import {
   totalCount,
 } from "../format";
 import { Avatar, FileList, ProgressBar, Skeleton, StatusBadge, errorMessage } from "../ui/ui";
-import { primaryAction } from "./primaryAction";
+import { changingToo, primaryAction } from "./primaryAction";
 import type { Actions } from "./RegisterScreen";
 
 export function ProjectDetail({
@@ -103,6 +103,11 @@ function Loaded({
             hasn’t shared it yet.
           </p>
         ))}
+        {changingToo(project) && (
+          <p className="activity-overlap">
+            You’re changing it too. Whoever shares second will be asked what to keep.
+          </p>
+        )}
         {task ? (
           <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />
         ) : (

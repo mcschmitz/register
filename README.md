@@ -19,7 +19,8 @@ pnpm moon run :format :lint :test
 ```
 
 `pnpm --filter @register/desktop dev` serves the app's screens in a browser with made-up projects
-(add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start).
+(add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start,
+`?others` for other members starting and sharing work a few seconds in).
 
 ## Trying the app without a cloud account
 
@@ -43,3 +44,10 @@ someone: copy the invite code or save it as a file. Start a second window as the
 
 and paste the code into "Join with an invite code" there. Removing someone's access in a trial
 only takes them off the list: a local folder cannot turn anyone away.
+
+To see who is working on what, download a project in both windows and change a file in it in
+one member's folder. Within a minute the other window shows them working on it; change a file in
+that member's folder too and their window says both of you are changing it. Share from one
+window and the other tells about the new version. While a window is in the background, it also
+uses the system's notifications (each trial window looks in every minute while in front, every
+five minutes behind).

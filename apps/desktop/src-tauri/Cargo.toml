@@ -13,17 +13,21 @@ tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 register-core.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13", features = [] }
 getrandom = "0.3"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2.8"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+ulid.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]

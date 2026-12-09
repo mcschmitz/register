@@ -16,6 +16,7 @@ import {
   type Member,
   type LeftOver,
   type NewFolder,
+  type NotificationSettings,
   type OnProgress,
   type Progress,
   type ProjectDetail,
@@ -254,6 +255,14 @@ export class TauriEngine implements Engine {
 
   erase(register: RegisterId, project: string) {
     return this.change<ErasePreview>(register, "erase", { register, project });
+  }
+
+  notificationSettings() {
+    return call<NotificationSettings>("notification_settings");
+  }
+
+  setNotifications(enabled: boolean) {
+    return call<NotificationSettings>("set_notifications", { enabled });
   }
 
   subscribe(listener: (event: EngineEvent) => void) {

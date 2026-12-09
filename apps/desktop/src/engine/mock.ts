@@ -18,6 +18,7 @@ import {
   type LiveSetInfo,
   type Member,
   type NewFolder,
+  type NotificationSettings,
   type OnProgress,
   type ProjectDetail,
   type ProjectList,
@@ -26,6 +27,7 @@ import {
   type RegisterEntry,
   type RegisterInfo,
   type Restored,
+  type SharedVersion,
   type SetupDetails,
   type SharePreview,
   type StagedContent,
@@ -93,6 +95,8 @@ export interface MockOptions {
   /** Multiplies simulated transfer time; 0 finishes at once. */
   delayScale?: number;
   trial?: boolean;
+  /** Others start and share work a few seconds after the start, as the monitor would report. */
+  simulateOthers?: boolean;
 }
 
 const INVITED_REGISTER = "Spring Catalogue";
@@ -106,6 +110,7 @@ export class MockEngine implements Engine {
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private created: InviteMade | null = null;
+  private notifications: NotificationSettings = { enabled: true, blocked: false };
   private nextId = 1;
 
   constructor(options: MockOptions = {}) {
@@ -113,6 +118,7 @@ export class MockEngine implements Engine {
     this.trial = options.trial ?? false;
     const demo = options.scenario !== "empty";
     this.registers = demo ? demoRegisters() : [];
+    if (demo && options.simulateOthers) this.simulateOthers();
     this.unavailable = demo
       ? [
           {
@@ -718,6 +724,15 @@ export class MockEngine implements Engine {
     return preview;
   }
 
+  notificationSettings(): Promise<NotificationSettings> {
+    return this.settle(this.notifications);
+  }
+
+  setNotifications(enabled: boolean): Promise<NotificationSettings> {
+    this.notifications = { ...this.notifications, enabled };
+    return this.settle(this.notifications);
+  }
+
   subscribe(listener: (event: EngineEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -726,6 +741,72 @@ export class MockEngine implements Engine {
   /** Sends what a register's background monitor would, for tests. */
   report(event: EngineEvent) {
     this.emit(event);
+  }
+
+  /** You start changing a project Sam is changing, then Alex and Sam share new versions. */
+  private simulateOthers() {
+    const studio = this.registers[0];
+    if (!studio) return;
+    const named = (name: string) => studio.projects.find((p) => p.name === name);
+    setTimeout(() => {
+      const midnight = named("Midnight Drive");
+      if (!midnight?.local) return;
+      midnight.local.files.set("Midnight Drive.als", file(2_300_000, "mine"));
+      const project = midnight.id;
+      const others = structuredClone(midnight.activity);
+      this.emit({
+        type: "activity",
+        register: studio.info.id,
+        update: { type: "local-changes", project, hasChanges: true, others },
+      });
+      this.emit({
+        type: "notice",
+        register: studio.info.id,
+        notice: { kind: "both-changing", project, name: midnight.name, others },
+      });
+    }, 1500 * this.delayScale);
+    setTimeout(() => {
+      const shared: SharedVersion[] = [];
+      for (const [name, author, message] of [
+        ["Northern Lights", ALEX, "Warmer pads in the chorus"],
+        ["Velvet Hour", SAM, ""],
+      ] as const) {
+        const p = named(name);
+        if (!p) continue;
+        const latest = latestVersion(p);
+        const files = new Map(latest.files);
+        files.set(`${name}.als`, file(1_200_000, `${author.id}-${latest.number + 1}`));
+        p.versions.push(version(latest.number + 1, author, now(), message, files));
+        shared.push({
+          project: p.id,
+          name,
+          number: latest.number + 1,
+          author,
+          message,
+          deleted: false,
+        });
+      }
+      const local = (id: string) => studio.projects.find((p) => p.id === id)?.local?.base ?? 0;
+      this.emit({
+        type: "activity",
+        register: studio.info.id,
+        update: {
+          type: "polled",
+          latestChanged: shared.map((v) => ({ project: v.project, latest: v.number })),
+          newerVersions: shared.map((v) => ({
+            project: v.project,
+            localVersion: local(v.project),
+            latest: v.number,
+          })),
+          activityChanged: [],
+        },
+      });
+      this.emit({
+        type: "notice",
+        register: studio.info.id,
+        notice: { kind: "new-versions", versions: shared },
+      });
+    }, 4000 * this.delayScale);
   }
 
   private backup(register: MockRegister, p: MockProject, paths: string[]): BackupInfo | null {

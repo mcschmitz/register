@@ -53,6 +53,9 @@ export function changesProjects(event: EngineEvent, register: RegisterId): boole
             0)
       );
     }
+    case "notice":
+    case "show":
+      return false;
   }
 }
 

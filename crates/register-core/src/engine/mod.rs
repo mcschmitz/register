@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use activity::{
-    Activity, ActivityUpdate, LatestVersion, Monitor, NewerVersion, ProjectActivity,
+    Activity, ActivityUpdate, LatestVersion, Monitor, NewerVersion, ProjectActivity, SharedVersion,
 };
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::fs::{File, Metadata};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -26,6 +26,10 @@ struct CachedHash {
 /// (FAT-formatted drives store times in 2-second steps), so its hash is not cached.
 const SETTLE_TIME: Duration = Duration::from_secs(3);
 
+/// How far [`backdate`] moves a time back: [`SETTLE_TIME`] plus room for the time being rounded
+/// to 2 seconds when it is set and when the file was written.
+const BACKDATE: Duration = Duration::from_secs(10);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Stamp {
     pub size: u64,
@@ -48,17 +52,18 @@ impl ScanCache {
         (cached.size == stamp.size && cached.modified == modified).then_some(cached.hash)
     }
 
+    /// No change made to the file after `hash` was taken can give it a time before `known_at`.
     pub(super) fn insert(
         &mut self,
         path: RelPath,
         stamp: Stamp,
         hash: ContentHash,
-        scan_started: SystemTime,
+        known_at: SystemTime,
     ) {
         let Some(modified) = stamp.modified else {
             return;
         };
-        let settled = scan_started
+        let settled = known_at
             .duration_since(modified)
             .is_ok_and(|age| age >= SETTLE_TIME);
         if settled {
@@ -73,10 +78,43 @@ impl ScanCache {
         }
     }
 
+    /// `file` holds `hash` and has only been moved to `path` since it was backdated.
+    pub(crate) fn insert_backdated(&mut self, path: RelPath, file: Backdated, hash: ContentHash) {
+        self.insert(path, file.stamp, hash, file.written);
+    }
+
+    pub(crate) fn extend(&mut self, other: ScanCache) {
+        self.0.extend(other.0);
+    }
+
     #[cfg(test)]
     pub(super) fn contains(&self, path: &RelPath) -> bool {
         self.0.contains_key(path)
     }
+}
+
+/// A file whose time [`backdate`] moved back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Backdated {
+    stamp: Stamp,
+    written: SystemTime,
+}
+
+/// Moves the modification time of `file`, which the app has written and nothing else writes to
+/// yet, back to before it was written, so that its hash can be cached without reading it: any
+/// later change gives it a time after it was written.
+pub(crate) fn backdate(file: &Path) -> io::Result<Backdated> {
+    let handle = File::options().write(true).open(file)?;
+    let written = handle.metadata()?.modified()?;
+    let earlier = written
+        .checked_sub(BACKDATE)
+        .ok_or_else(|| io::Error::other("modification time out of range"))?;
+    handle.set_modified(earlier)?;
+    drop(handle);
+    Ok(Backdated {
+        stamp: Stamp::of(&fs::symlink_metadata(file)?),
+        written,
+    })
 }
 
 pub(super) enum HashError {

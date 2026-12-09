@@ -9,7 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::access::LOCAL_DIR;
 use crate::model::ProjectId;
 use crate::profile;
-use crate::scan::{self, Glance, IgnoreRules, ScanCache};
+use crate::scan::{self, Glance, IgnoreRules};
 use crate::versions::{Register, VersionsError};
 
 /// A project on this computer as found by its last check.
@@ -25,8 +25,6 @@ pub(super) struct Inspection {
     /// without reading them. A later check settles it.
     pub settled: bool,
     pub rules: IgnoreRules,
-    /// Hashes from the last full scan, against which the next check compares file metadata.
-    pub cache: ScanCache,
 }
 
 /// `None` when the project is not on this computer. Waits while another operation uses the
@@ -34,11 +32,10 @@ pub(super) struct Inspection {
 ///
 /// Reads no file content while a changed file was modified less than `settle` before `now`,
 /// as during a recording: such a folder counts as changed. Otherwise files whose metadata
-/// differs from `cache` are hashed once.
+/// differs from the project's scan cache are hashed once.
 pub(super) async fn inspect(
     register: &Register,
     project: ProjectId,
-    cache: ScanCache,
     now: SystemTime,
     settle: Duration,
 ) -> Result<Option<Inspection>, VersionsError> {
@@ -47,47 +44,47 @@ pub(super) async fn inspect(
         return Ok(None);
     };
     let base = checked_out.clone();
+    let cache = copy.cache();
     let folder = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (rules, glance) = tokio::task::spawn_blocking(move || {
         let rules = profile::detect(&path).ignore_rules();
-        let glance = scan::glance(&path, &rules, &cache).map(|glance| (glance, cache));
+        let glance = scan::glance(&path, &rules, &cache);
         (rules, glance)
     })
     .await
     .map_err(io::Error::other)?;
-    let (glance, cache) = match glance {
+    let glance = match glance {
         Ok(glance) => glance,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Err(VersionsError::FolderNotFound(folder));
         }
         Err(e) => return Err(e.into()),
     };
-    let inspection = |has_changes, settled, cache| Inspection {
+    let inspection = |has_changes, settled| Inspection {
         folder: folder.clone(),
         checked_out: base.number,
         has_changes,
         settled,
         rules: rules.clone(),
-        cache,
     };
     match glance {
-        Glance::Known(files) => return Ok(Some(inspection(files != base.files, true, cache))),
+        Glance::Known(files) => return Ok(Some(inspection(files != base.files, true))),
         Glance::Unknown { last_modified }
             if last_modified.is_some_and(|modified| {
                 now.duration_since(modified)
                     .map_or(true, |age| age < settle)
             }) =>
         {
-            return Ok(Some(inspection(true, false, cache)));
+            return Ok(Some(inspection(true, false)));
         }
         Glance::Unknown { .. } => {}
     }
     let scan = copy.scan(&rules).await?;
     let has_changes = scan.files != base.files || !scan.problems.is_empty();
-    Ok(Some(inspection(has_changes, true, scan.cache)))
+    Ok(Some(inspection(has_changes, true)))
 }
 
 /// The projects with local state, from the names of `.register/projects/<id>.json`.

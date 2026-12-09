@@ -83,7 +83,10 @@ any depth, a `/` anchors to the project folder, a trailing `/` matches folders o
 not followed. Invalid names, links, unreadable files and files that change while being read are
 reported and left out of `L`; names that clash by case are reported and kept. Hashes are reused
 while a file's size and modification time are unchanged, except for files modified in the few
-seconds before the scan.
+seconds before the scan. Download, update and restore set the modification time of each file
+they write to ten seconds before it was written, just before moving it into the project folder,
+and keep its hash: the folder is known to match the version without reading the files again, the
+app's own writes do not count as changes, and any later change still gives the file a new time.
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.

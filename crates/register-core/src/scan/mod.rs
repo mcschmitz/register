@@ -14,6 +14,7 @@ use crate::model::{ContentHash, FileEntry, InvalidPath, RelPath};
 use cache::{HashError, Stamp, hash_file};
 
 pub use cache::ScanCache;
+pub(crate) use cache::backdate;
 pub use compare::{Diff, Resolution, classify, diff, three_way};
 pub use ignore::{IgnoreRules, InvalidPattern};
 

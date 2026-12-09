@@ -93,8 +93,9 @@ impl SampleRef {
                 Location::Missing
             };
         }
-        let exists = absolute.is_some_and(|a| a.is_absolute() && a.is_file());
-        if exists || self.pack.is_some() {
+        let network = self.absolute.as_deref().is_some_and(is_network_path);
+        let exists = absolute.is_some_and(|a| a.is_absolute() && !network && a.is_file());
+        if network || exists || self.pack.is_some() {
             Location::Outside
         } else {
             Location::Missing
@@ -107,6 +108,12 @@ impl SampleRef {
             .or_else(|| self.relative.clone())
             .unwrap_or_default()
     }
+}
+
+/// `\\host\share\…`, or with `/`. On Windows, asking whether such a file exists connects to that
+/// host and offers it the user's network login, and sets come from other members.
+fn is_network_path(path: &str) -> bool {
+    path.starts_with(r"\\") || path.starts_with("//")
 }
 
 /// `None` if `relative` leaves the project.
@@ -435,6 +442,16 @@ mod tests {
                 None
             )]
         );
+    }
+
+    #[test]
+    fn samples_on_network_shares_are_outside_without_being_looked_for() {
+        let project = tempfile::tempdir().unwrap();
+        let share = sample(None, Some(r"\\attacker.example\share\kick.wav"), None);
+
+        let located = share.locate(project.path(), "", &BTreeSet::new());
+
+        assert_eq!(located, Location::Outside);
     }
 
     #[test]

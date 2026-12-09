@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use object_store::memory::InMemory;
 use object_store::path::Path;
 use object_store::{ObjectMeta, ObjectStore, PutPayload};
@@ -17,8 +18,11 @@ use crate::scan::IgnoreRules;
 use crate::store::RemoteStore;
 use crate::versions::PublishOutcome;
 
+type Hook = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
+
 /// An in-memory bucket with a clock tests move forward, which stamps what is written. It can
-/// stop accepting changes part-way and refuse deletes.
+/// stop accepting changes part-way, refuse deletes, and run a hook before writing one key, as
+/// while an app writing it sleeps.
 #[derive(Default)]
 struct State {
     inner: InMemory,
@@ -27,6 +31,7 @@ struct State {
     changes: AtomicUsize,
     changes_allowed: Mutex<Option<usize>>,
     refuse_delete: bool,
+    before_put: Mutex<Option<(Path, Hook)>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,6 +87,19 @@ impl ObjectStore for Bucket {
         opts: object_store::PutOptions,
     ) -> object_store::Result<object_store::PutResult> {
         self.0.change(location)?;
+        let hook = {
+            let mut before_put = locked(&self.0.before_put);
+            match before_put.take() {
+                Some((key, hook)) if key == *location => Some(hook),
+                other => {
+                    *before_put = other;
+                    None
+                }
+            }
+        };
+        if let Some(hook) = hook {
+            hook().await;
+        }
         let put = self.0.inner.put_opts(location, payload, opts).await?;
         let now = Utc::now() + *locked(&self.0.ahead);
         locked(&self.0.written).insert(location.clone(), now);
@@ -405,6 +423,48 @@ async fn what_arrives_after_the_erase_is_deleted_by_the_next_pass() {
 
     assert_eq!(swept.swept, [project]);
     f.assert_erased(project).await;
+}
+
+#[tokio::test]
+async fn a_member_sharing_through_the_erase_keeps_their_files_and_sees_the_project_gone() {
+    let f = Fixture::new();
+    let kim = Arc::new(App::new(&f.store, "Kim"));
+    let sam = App::new(&f.store, "Sam");
+    let project = kim.add("Song", SONG).await.project;
+    let mut copy = sam.register.working_copy(project).await.unwrap();
+    copy.download(&IgnoreRules::default(), &|_| {})
+        .await
+        .unwrap();
+    let edited = sam.root().join("Song").join("Song.als");
+    std::fs::write(&edited, "set by Sam").unwrap();
+    // Sam's app sleeps after checking the project and before uploading; meanwhile Kim trashes
+    // and erases it, which frees the number Sam's version takes.
+    let upload = keys::blob(project, &ContentHash::of(b"set by Sam"));
+    let erase: Hook = Box::new(move || {
+        async move {
+            kim.trash(project, TrashRetention::DEFAULT).await;
+            kim.erase_now(project).await;
+        }
+        .boxed()
+    });
+    *locked(&f.bucket.before_put) = Some((upload, erase));
+
+    let rules = IgnoreRules::default();
+    let shared = copy.publish("", None, &rules, &|_| {});
+
+    let PublishOutcome::Published(late) = shared.await.unwrap() else {
+        panic!("Sam's app was told someone shared first");
+    };
+    drop(copy);
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "set by Sam");
+    let latest = sam.register.latest(project).await.unwrap().unwrap();
+    assert!(late.number < latest);
+    let read = sam.register.read_version(project, latest).await;
+    assert!(matches!(read, Err(VersionsError::ProjectNotFound)));
+    assert!(sam.register.projects().await.unwrap().projects.is_empty());
+    sam.pass().await;
+    f.assert_erased(project).await;
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "set by Sam");
 }
 
 #[tokio::test]

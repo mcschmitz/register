@@ -2,6 +2,7 @@ use std::fmt;
 
 use age::secrecy::SecretString;
 use data_encoding::BASE32_NOPAD;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -179,13 +180,18 @@ impl Payload {
         let names_valid = [&self.register_name, &self.member.name]
             .into_iter()
             .all(|name| is_valid_name(name));
-        let provider_matches = matches!(
-            (&self.location.bucket, &self.credential),
-            (Bucket::Gcs { .. }, CredentialForm::Gcs { .. })
-                | (Bucket::S3 { .. }, CredentialForm::S3 { .. })
-                | (Bucket::Azure { .. }, CredentialForm::Azure { .. })
-        );
-        if !names_valid || !provider_matches {
+        let credential_valid = match (&self.location.bucket, &self.credential) {
+            (
+                Bucket::Gcs { .. },
+                CredentialForm::Gcs {
+                    service_account_key,
+                },
+            ) => is_google_issued_key(service_account_key),
+            (Bucket::S3 { .. }, CredentialForm::S3 { .. })
+            | (Bucket::Azure { .. }, CredentialForm::Azure { .. }) => true,
+            _ => false,
+        };
+        if !names_valid || !credential_valid {
             return Err(InviteError::Damaged);
         }
         Ok(Invite {
@@ -202,6 +208,42 @@ fn is_valid_name(name: &str) -> bool {
     !name.trim().is_empty()
         && name.chars().count() <= MAX_NAME_CHARS
         && !name.chars().any(char::is_control)
+}
+
+/// The fields of a key file as Google issues it. `object_store` also honours
+/// `gcs_base_url` and `disable_oauth`, which would redirect storage requests
+/// or switch authentication off, so any field not listed here is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "most fields are listed only to be allowed")]
+struct GoogleServiceAccountKey {
+    #[serde(rename = "type")]
+    kind: String,
+    token_uri: String,
+    universe_domain: Option<String>,
+    private_key: IgnoredAny,
+    private_key_id: IgnoredAny,
+    client_email: IgnoredAny,
+    project_id: Option<IgnoredAny>,
+    client_id: Option<IgnoredAny>,
+    auth_uri: Option<IgnoredAny>,
+    auth_provider_x509_cert_url: Option<IgnoredAny>,
+    client_x509_cert_url: Option<IgnoredAny>,
+}
+
+fn is_google_issued_key(key: &str) -> bool {
+    const GOOGLE_TOKEN_URIS: [&str; 2] = [
+        "https://oauth2.googleapis.com/token",
+        "https://accounts.google.com/o/oauth2/token",
+    ];
+    let Ok(key) = serde_json::from_str::<GoogleServiceAccountKey>(key) else {
+        return false;
+    };
+    key.kind == "service_account"
+        && GOOGLE_TOKEN_URIS.contains(&key.token_uri.as_str())
+        && key
+            .universe_domain
+            .is_none_or(|domain| domain == "googleapis.com")
 }
 
 /// The same passphrase typed on another system, or pasted with a trailing

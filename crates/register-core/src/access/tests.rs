@@ -185,7 +185,7 @@ fn crafted_code_with_valid_checksum_is_still_validated() {
             "credential": credential
         })
     };
-    let gcs = serde_json::json!({"provider": "gcs", "service_account_key": "{}"});
+    let gcs = serde_json::json!({"provider": "gcs", "service_account_key": *SERVICE_ACCOUNT_KEY});
     let azure = serde_json::json!({"provider": "azure", "sas": "sv=2026&sig=x"});
     let other_provider = wire::pack(&payload("Band", azure));
     let control_character = wire::pack(&payload("Band\u{1b}[2J", gcs.clone()));
@@ -195,6 +195,35 @@ fn crafted_code_with_valid_checksum_is_still_validated() {
     for crafted in [other_provider, control_character, oversized] {
         let code = InviteCode::parse(&invite::render(false, &crafted)).unwrap();
         assert_eq!(code.open(None).unwrap_err(), InviteError::Damaged);
+    }
+}
+
+#[test]
+fn service_account_key_that_redirects_requests_is_refused() {
+    let genuine: serde_json::Value = serde_json::from_str(&SERVICE_ACCOUNT_KEY).unwrap();
+    let crafted = [
+        (
+            "gcs_base_url",
+            serde_json::json!("https://storage.example.com"),
+        ),
+        ("disable_oauth", serde_json::json!(true)),
+        (
+            "token_uri",
+            serde_json::json!("https://tokens.example.com/token"),
+        ),
+        ("universe_domain", serde_json::json!("example.com")),
+    ];
+    for (field, value) in crafted {
+        let mut key = genuine.clone();
+        key[field] = value;
+        let mut invite = invite();
+        invite.credential = Credential::GcsServiceAccountKey(Secret::new(key.to_string()));
+        let code = InviteCode::parse(invite.encode(None).unwrap().expose()).unwrap();
+        assert_eq!(
+            code.open(None).unwrap_err(),
+            InviteError::Damaged,
+            "{field}"
+        );
     }
 }
 

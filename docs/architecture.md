@@ -129,7 +129,10 @@ The code is `register1-` followed by base32 of the register's id and name, its l
 member's id and name and the credential, with a checksum against copy mistakes; letter case and
 line breaks are ignored. A passphrase encrypts the content with `age` (scrypt). A code without a
 passphrase is not authenticated: anyone can craft one that points at their own bucket, so the app
-shows the register's name and where it is stored before joining. Joining checks that the bucket's
+shows the register's name and where it is stored before joining. A Google key in a code is
+accepted only with the fields Google issues and Google's token endpoint, so it cannot redirect
+requests or switch authentication off. Custom S3 and Azure endpoints stay allowed for
+S3-compatible services; the join screen shows their host. Joining checks that the bucket's
 `register.json` has the invited register id and refuses a register this computer has already
 joined, then stores the credential in the keychain and writes `.register/config.json`.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Activity, ActivityUpdate, EngineEvent, Notice, SharedVersion } from "../engine/types";
-import { nextNotices, type ShownNotice } from "./noticeState";
+import { nextNotices, withoutProject, type ShownNotice } from "./noticeState";
 
 const register = "reg-band";
 const sam: Activity = { member: { id: "mem-sam", name: "Sam" }, since: "2026-12-09T18:00:00Z" };
@@ -66,5 +66,15 @@ describe("notices", () => {
   it("keeps the four latest", () => {
     const shown = after(...["a", "b", "c", "d", "e"].map((project) => warning(project)));
     expect(shown.map((n) => n.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("forgets a version once the person followed it", () => {
+    const shown = after(
+      notice({ kind: "new-versions", versions: [version("song", 2), version("beat", 4)] }),
+    );
+    const [first] = shown;
+    expect(withoutProject(shown, first?.id ?? -1, "song").map((n) => n.notice)).toEqual([
+      { kind: "new-versions", versions: [version("beat", 4)] },
+    ]);
   });
 });

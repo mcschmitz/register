@@ -1668,6 +1668,7 @@ select:focus-visible {
 .check-option {
   display: grid;
   grid-template-columns: 18px 1fr;
+  align-items: start;
   gap: 10px;
   margin-top: 16px;
   cursor: pointer;

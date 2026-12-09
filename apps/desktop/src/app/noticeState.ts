@@ -44,6 +44,16 @@ export function nextNotices(shown: ShownNotice[], event: EngineEvent, id: number
   );
 }
 
+/** Notice `id` without what it says about `project`; gone when nothing is left. */
+export function withoutProject(shown: ShownNotice[], id: number, project: string): ShownNotice[] {
+  return shown.flatMap((n): ShownNotice[] => {
+    if (n.id !== id) return [n];
+    if (n.notice.kind === "both-changing") return [];
+    const versions = n.notice.versions.filter((v) => v.project !== project);
+    return versions.length > 0 ? [{ ...n, notice: { ...n.notice, versions } }] : [];
+  });
+}
+
 export function listed(items: string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;

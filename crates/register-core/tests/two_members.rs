@@ -117,7 +117,7 @@ fn quick() -> Settings {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
+async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
     let bucket = tempfile::tempdir().unwrap();
     let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
         bucket: bucket.path().to_owned(),
@@ -219,4 +219,33 @@ async fn two_members_add_edit_conflict_restore_and_trash_a_project() {
     assert_eq!(read(kims, "Song/Song.als"), "kim 1");
     assert!(!kims.join("Song/Samples/snare.wav").exists());
     assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
+
+    kim.trash(song, "").await.unwrap();
+    let preview = kim.preview_erase(song).await.unwrap();
+    assert!(preview.projects[0].whole_project && preview.frees_bytes > 0);
+    assert!(matches!(alex.erase(song).await, Err(Error::NotOwner)));
+    // As if the owner had made the register keep nothing in the trash.
+    let register_json = bucket.path().join("register.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&register_json).unwrap()).unwrap();
+    record["trash_days"] = 0.into();
+    std::fs::write(&register_json, record.to_string()).unwrap();
+    let (monitor, control) = alex.monitor(quick());
+    let monitoring = tokio::spawn(monitor.run(|_| {}));
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !kim
+        .projects()
+        .await
+        .is_ok_and(|list| list.projects.is_empty())
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the trash was not erased"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(control);
+    monitoring.await.unwrap();
+    let usage = kim.storage_usage().await.unwrap();
+    assert!(usage.projects.is_empty() && usage.erasing_bytes > 0);
 }

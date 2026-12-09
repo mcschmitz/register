@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::activity::Activity;
+use crate::maintenance::{self, Unreadable};
 use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, Version};
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
@@ -494,6 +495,109 @@ pub struct StagedContent {
 pub struct Member {
     pub id: MemberId,
     pub name: String,
+}
+
+/// How much the register takes in its storage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    /// Sorted by name.
+    pub projects: Vec<ProjectStorage>,
+    /// Files no version refers to, such as those of a share that was interrupted.
+    pub unfinished_bytes: u64,
+    /// Erased files, kept for a week in case a member's app still needs them.
+    pub erasing_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectStorage {
+    pub id: ProjectId,
+    pub name: String,
+    pub in_trash: bool,
+    pub versions: usize,
+    /// All its versions; files other projects also use are counted in each.
+    pub size_bytes: u64,
+    /// What erasing the project frees: the part no other project uses.
+    pub own_bytes: u64,
+}
+
+impl From<maintenance::Usage> for StorageUsage {
+    fn from(usage: maintenance::Usage) -> Self {
+        Self {
+            projects: (usage.projects.into_iter())
+                .map(|project| ProjectStorage {
+                    id: project.project,
+                    name: project.name,
+                    in_trash: project.in_trash,
+                    versions: project.versions,
+                    size_bytes: project.bytes,
+                    own_bytes: project.own_bytes,
+                })
+                .collect(),
+            unfinished_bytes: usage.unreferenced_bytes,
+            erasing_bytes: usage.erasing_bytes,
+            total_bytes: usage.total_bytes,
+        }
+    }
+}
+
+/// What erasing removes for good, or removed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErasePreview {
+    pub projects: Vec<ErasedVersions>,
+    pub frees_bytes: u64,
+    /// Versions this app cannot read. Nothing is erased while there are any.
+    pub unreadable: Vec<BlockingVersion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErasedVersions {
+    pub project: ProjectId,
+    pub name: String,
+    /// Oldest first.
+    pub versions: Vec<u64>,
+    /// All of them: the project leaves the register.
+    pub whole_project: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockingVersion {
+    pub project: ProjectId,
+    pub number: u64,
+    pub reason: String,
+}
+
+impl From<maintenance::Plan> for ErasePreview {
+    fn from(plan: maintenance::Plan) -> Self {
+        Self {
+            frees_bytes: plan.frees_bytes(),
+            projects: (plan.erasures.into_iter())
+                .map(|erasure| ErasedVersions {
+                    project: erasure.project,
+                    name: erasure.name,
+                    versions: erasure.numbers,
+                    whole_project: erasure.whole,
+                })
+                .collect(),
+            unreadable: (plan.blocked.into_iter())
+                .map(|blocked| BlockingVersion {
+                    project: blocked.project,
+                    number: blocked.number,
+                    reason: match blocked.reason {
+                        Unreadable::Damaged(reason) => reason,
+                        Unreadable::NewerFormat(_) => {
+                            "it was shared by a newer version of Register".into()
+                        }
+                    },
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Bytes and files of distinct content among `entries`.

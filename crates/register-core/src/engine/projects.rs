@@ -19,6 +19,7 @@ use crate::access::LOCAL_DIR;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile;
 use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
+use crate::store::StoreError;
 use crate::versions::{
     Choices, HistoryEntry, ProjectState, PublishOutcome, RestoreOutcome, Status, UpdatePlan,
     VersionsError, WorkingCopy,
@@ -450,7 +451,8 @@ impl Register {
         Ok((summary, status))
     }
 
-    /// Compared with the version before it, or with nothing when that one cannot be read.
+    /// Compared with the version before it, or with nothing when that one cannot be read or
+    /// was erased.
     async fn version_info(&self, version: &Version) -> Result<VersionInfo> {
         let previous = match version.number {
             0 | 1 => Vec::new(),
@@ -461,7 +463,9 @@ impl Register {
             {
                 Ok(previous) => previous.files,
                 Err(
-                    VersionsError::DamagedVersion { .. } | VersionsError::UnsupportedFormat { .. },
+                    VersionsError::DamagedVersion { .. }
+                    | VersionsError::UnsupportedFormat { .. }
+                    | VersionsError::Store(StoreError::NotFound(_)),
                 ) => Vec::new(),
                 Err(e) => return Err(e.into()),
             },

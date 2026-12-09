@@ -1,9 +1,13 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
 use super::{Register, Result};
 use crate::activity::{self, Control, Settings, Update, Working};
+use crate::maintenance::{Maintenance, Request};
 use crate::model::{Author, MemberId, ProjectId};
 
 /// Another member with unshared changes in a project.
@@ -123,32 +127,66 @@ impl ActivityUpdate {
     }
 }
 
+/// How often each app erases projects whose time in the trash has run out.
+const ERASE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// Watches the register folder, tells other members while this one has unshared changes and
-/// polls the register. Steered through its [`Control`].
+/// polls the register. Also erases projects whose time in the trash has run out, as every
+/// member's app does. Steered through its [`Control`].
 pub struct Monitor {
     inner: activity::Monitor,
     me: MemberId,
+    maintenance: Arc<Maintenance>,
+    first_erase: Duration,
 }
 
 impl Monitor {
     /// Runs until every [`Control`] is dropped. Spawn it as one background task.
     pub async fn run(self, on_update: impl Fn(ActivityUpdate) + Send) {
+        let Self {
+            inner,
+            me,
+            maintenance,
+            first_erase,
+        } = self;
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let forward = async move {
             while let Some(update) = receiver.recv().await {
-                on_update(ActivityUpdate::new(update, self.me));
+                on_update(ActivityUpdate::new(update, me));
             }
         };
-        tokio::join!(self.inner.run(sender), forward);
+        // Stopping in the middle of erasing is safe: the next pass finishes it.
+        tokio::select! {
+            ((), ()) = async { tokio::join!(inner.run(sender), forward) } => {}
+            () = erase_expired(&maintenance, first_erase) => {}
+        }
+    }
+}
+
+/// Failures, such as being offline, are left for the next pass.
+async fn erase_expired(maintenance: &Maintenance, first: Duration) {
+    tokio::time::sleep(first).await;
+    loop {
+        if let Ok(time) = maintenance.storage_time().await {
+            let _ = maintenance.run(Request::Expired, time).await;
+        }
+        tokio::time::sleep(ERASE_EVERY).await;
     }
 }
 
 impl Register {
-    /// `Settings::default()` suits an app; tests shorten the intervals.
+    /// `Settings::default()` suits an app; tests shorten the intervals. The first erase pass
+    /// runs after the first poll interval.
     pub fn monitor(&self, settings: Settings) -> (Monitor, Control) {
+        let first_erase = settings.poll_every;
         let (inner, control) = activity::Monitor::new(self.versions.clone(), settings);
-        let me = self.config.member.id;
-        (Monitor { inner, me }, control)
+        let monitor = Monitor {
+            inner,
+            me: self.config.member.id,
+            maintenance: self.maintenance.clone(),
+            first_erase,
+        };
+        (monitor, control)
     }
 
     /// Who else is working on which project now.

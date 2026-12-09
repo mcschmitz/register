@@ -57,7 +57,8 @@ impl Maintenance {
                 ..Plan::default()
             });
         }
-        stream::iter(&second.quarantine)
+        // Owned items keep the future `Send`, so applications can run it on any thread.
+        stream::iter(second.quarantine.clone())
             .map(|content| self.move_to_erasing(content))
             .buffer_unordered(PARALLEL_CHANGES)
             .try_collect::<()>()
@@ -128,7 +129,7 @@ impl Maintenance {
 
     /// The original is deleted only once this pass's own copy of it is in place, and the
     /// copy's quarantine starts after the deletion.
-    async fn move_to_erasing(&self, content: &Content) -> Result<()> {
+    async fn move_to_erasing(&self, content: Content) -> Result<()> {
         let store = self.register.store();
         let original = keys::blob(&content.hash);
         let id = Ulid::new();

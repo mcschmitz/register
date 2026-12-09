@@ -1,0 +1,203 @@
+use std::path::{Path as FsPath, PathBuf};
+
+use futures::{StreamExt, TryStreamExt, stream};
+use object_store::{ObjectStoreExt, WriteMultipart};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+
+use super::{RemoteStore, Result, StoreError, keys, remote};
+use crate::model::ContentHash;
+
+const MULTIPART_THRESHOLD: u64 = 32 * 1024 * 1024;
+const PART_SIZE: usize = 8 * 1024 * 1024;
+const PARTS_IN_FLIGHT: usize = 4;
+const READ_CHUNK: usize = 1024 * 1024;
+/// Downloads land in a temporary file with this prefix next to their destination.
+pub const DOWNLOAD_TEMP_PREFIX: &str = ".register-download-";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Uploaded {
+    Stored,
+    AlreadyPresent,
+}
+
+/// Receives the number of bytes moved since the previous call.
+pub type Progress<'a> = &'a (dyn Fn(u64) + Send + Sync);
+
+impl RemoteStore {
+    /// Uploads `file`, whose content the caller hashed as `hash`. Fails with
+    /// [`StoreError::FileChanged`] if the content read now hashes differently.
+    pub async fn upload_blob(
+        &self,
+        file: &FsPath,
+        hash: ContentHash,
+        progress: Progress<'_>,
+    ) -> Result<Uploaded> {
+        let key = keys::blob(&hash);
+        if self.exists(&key).await? {
+            return Ok(Uploaded::AlreadyPresent);
+        }
+        let mut reader = tokio::fs::File::open(file).await?;
+        let size = reader.metadata().await?.len();
+        let uploaded = if size <= MULTIPART_THRESHOLD {
+            self.upload_whole(&mut reader, file, hash, progress).await
+        } else {
+            self.upload_parts(&mut reader, file, hash, progress).await
+        };
+        match uploaded {
+            Ok(()) => Ok(Uploaded::Stored),
+            Err(StoreError::AlreadyExists(_)) => Ok(Uploaded::AlreadyPresent),
+            // A member may not overwrite, so a blob someone else stored in the
+            // meantime is refused rather than reported as existing.
+            Err(StoreError::PermissionDenied(_)) if self.exists(&key).await? => {
+                Ok(Uploaded::AlreadyPresent)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn upload_whole(
+        &self,
+        reader: &mut tokio::fs::File,
+        file: &FsPath,
+        hash: ContentHash,
+        progress: Progress<'_>,
+    ) -> Result<()> {
+        let mut content = Vec::new();
+        reader.read_to_end(&mut content).await?;
+        if ContentHash::of(&content) != hash {
+            return Err(StoreError::FileChanged(file.to_owned()));
+        }
+        let size = content.len() as u64;
+        self.create(&keys::blob(&hash), content.into()).await?;
+        progress(size);
+        Ok(())
+    }
+
+    async fn upload_parts(
+        &self,
+        reader: &mut tokio::fs::File,
+        file: &FsPath,
+        hash: ContentHash,
+        progress: Progress<'_>,
+    ) -> Result<()> {
+        let key = keys::blob(&hash);
+        let upload = self.inner.put_multipart(&key).await.map_err(remote(&key))?;
+        let mut writer = WriteMultipart::new_with_chunk_size(upload, PART_SIZE);
+        match stream_parts(reader, &mut writer, progress).await {
+            Ok(actual) if actual == hash => {
+                writer.finish().await.map_err(remote(&key))?;
+                Ok(())
+            }
+            Ok(_) => {
+                let _ = writer.abort().await;
+                Err(StoreError::FileChanged(file.to_owned()))
+            }
+            Err(e) => {
+                let _ = writer.abort().await;
+                Err(e.into_store_error(&key))
+            }
+        }
+    }
+
+    /// Writes the blob to `dest` only after its content has been verified;
+    /// an existing file at `dest` is replaced.
+    pub async fn download_blob(
+        &self,
+        hash: ContentHash,
+        dest: &FsPath,
+        progress: Progress<'_>,
+    ) -> Result<()> {
+        let key = keys::blob(&hash);
+        let dir = dest
+            .parent()
+            .ok_or_else(|| std::io::Error::other("download destination has no parent folder"))?;
+        tokio::fs::create_dir_all(dir).await?;
+        let mut body = self
+            .inner
+            .get(&key)
+            .await
+            .map_err(remote(&key))?
+            .into_stream();
+        let temp = tempfile::Builder::new()
+            .prefix(DOWNLOAD_TEMP_PREFIX)
+            .tempfile_in(dir)?;
+        let mut writer = tokio::fs::File::from_std(temp.as_file().try_clone()?);
+        let mut hasher = blake3::Hasher::new();
+        while let Some(chunk) = body.try_next().await.map_err(remote(&key))? {
+            hasher.update(&chunk);
+            writer.write_all(&chunk).await?;
+            progress(chunk.len() as u64);
+        }
+        writer.sync_all().await?;
+        drop(writer);
+        if ContentHash::from(hasher.finalize()) != hash {
+            return Err(StoreError::Integrity(key));
+        }
+        temp.persist(dest).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    /// Uploads up to `parallel` files at a time and stops at the first error.
+    pub async fn upload_blobs(
+        &self,
+        files: impl IntoIterator<Item = (PathBuf, ContentHash)>,
+        parallel: usize,
+        progress: Progress<'_>,
+    ) -> Result<Vec<Uploaded>> {
+        stream::iter(files)
+            .map(|(file, hash)| async move { self.upload_blob(&file, hash, progress).await })
+            .buffered(parallel.max(1))
+            .try_collect()
+            .await
+    }
+
+    /// Downloads up to `parallel` blobs at a time and stops at the first error.
+    pub async fn download_blobs(
+        &self,
+        blobs: impl IntoIterator<Item = (ContentHash, PathBuf)>,
+        parallel: usize,
+        progress: Progress<'_>,
+    ) -> Result<()> {
+        stream::iter(blobs)
+            .map(|(hash, dest)| async move { self.download_blob(hash, &dest, progress).await })
+            .buffer_unordered(parallel.max(1))
+            .try_collect()
+            .await
+    }
+}
+
+enum PartError {
+    Read(std::io::Error),
+    Upload(object_store::Error),
+}
+
+impl PartError {
+    fn into_store_error(self, key: &object_store::path::Path) -> StoreError {
+        match self {
+            Self::Read(e) => e.into(),
+            Self::Upload(e) => remote(key)(e),
+        }
+    }
+}
+
+async fn stream_parts(
+    reader: &mut (impl AsyncRead + Unpin),
+    writer: &mut WriteMultipart,
+    progress: Progress<'_>,
+) -> Result<ContentHash, PartError> {
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0; READ_CHUNK];
+    loop {
+        let read = reader.read(&mut buffer).await.map_err(PartError::Read)?;
+        if read == 0 {
+            return Ok(hasher.finalize().into());
+        }
+        hasher.update(&buffer[..read]);
+        writer
+            .wait_for_capacity(PARTS_IN_FLIGHT)
+            .await
+            .map_err(PartError::Upload)?;
+        writer.write(&buffer[..read]);
+        progress(read as u64);
+    }
+}

@@ -1,0 +1,167 @@
+//! Everything that talks to a bucket. Members hold create-only credentials, so
+//! the only write this module offers is create-if-absent.
+
+mod blob;
+pub mod keys;
+mod location;
+
+use std::sync::Arc;
+use std::{fmt, io};
+
+use object_store::local::LocalFileSystem;
+use object_store::memory::InMemory;
+use object_store::path::Path;
+use object_store::prefix::PrefixStore;
+use object_store::{ListResult, ObjectStore, ObjectStoreExt, PutMode, PutPayload};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub use blob::{DOWNLOAD_TEMP_PREFIX, Progress, Uploaded};
+pub use location::{Bucket, Credential, RemoteLocation, Secret};
+
+/// A register's bucket, scoped to its prefix: every key is relative to it.
+#[derive(Clone)]
+pub struct RemoteStore {
+    inner: Arc<dyn ObjectStore>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreateOutcome {
+    Created,
+    AlreadyExists,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("{0} was not found")]
+    NotFound(Path),
+    #[error("{0} already exists")]
+    AlreadyExists(Path),
+    #[error("access to {0} was refused")]
+    PermissionDenied(Path),
+    #[error("the storage could not be reached")]
+    Network(#[source] object_store::Error),
+    #[error("the downloaded content of {0} is damaged")]
+    Integrity(Path),
+    #[error("{} changed while it was being uploaded", .0.display())]
+    FileChanged(std::path::PathBuf),
+    #[error("{key} could not be read")]
+    InvalidJson {
+        key: Path,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("the storage location is not valid: {0}")]
+    InvalidLocation(String),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+impl RemoteStore {
+    pub fn connect(location: &RemoteLocation, credential: &Credential) -> Result<Self> {
+        Self::new(
+            location::build(&location.bucket, credential)?,
+            &location.prefix,
+        )
+    }
+
+    pub fn new(store: Arc<dyn ObjectStore>, prefix: &str) -> Result<Self> {
+        if prefix.is_empty() {
+            return Ok(Self { inner: store });
+        }
+        let prefix = Path::parse(prefix).map_err(|e| StoreError::InvalidLocation(e.to_string()))?;
+        Ok(Self {
+            inner: Arc::new(PrefixStore::new(store, prefix)),
+        })
+    }
+
+    pub fn in_memory() -> Self {
+        Self {
+            inner: Arc::new(InMemory::new()),
+        }
+    }
+
+    /// `dir` must exist.
+    pub fn local(dir: &std::path::Path) -> Result<Self> {
+        let store = LocalFileSystem::new_with_prefix(dir)
+            .map_err(|e| StoreError::InvalidLocation(e.to_string()))?;
+        Ok(Self {
+            inner: Arc::new(store),
+        })
+    }
+
+    pub async fn create_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<CreateOutcome> {
+        let body = serde_json::to_vec(value).map_err(|source| StoreError::InvalidJson {
+            key: key.clone(),
+            source,
+        })?;
+        match self.create(key, body.into()).await {
+            Ok(()) => Ok(CreateOutcome::Created),
+            Err(StoreError::AlreadyExists(_)) => Ok(CreateOutcome::AlreadyExists),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn read_json<T: DeserializeOwned>(&self, key: &Path) -> Result<T> {
+        let bytes = self
+            .inner
+            .get(key)
+            .await
+            .map_err(remote(key))?
+            .bytes()
+            .await
+            .map_err(remote(key))?;
+        serde_json::from_slice(&bytes).map_err(|source| StoreError::InvalidJson {
+            key: key.clone(),
+            source,
+        })
+    }
+
+    /// One level below `prefix`: the objects directly in it and the
+    /// sub-prefixes that contain more.
+    pub async fn list(&self, prefix: &Path) -> Result<ListResult> {
+        self.inner
+            .list_with_delimiter(Some(prefix))
+            .await
+            .map_err(remote(prefix))
+    }
+
+    pub async fn exists(&self, key: &Path) -> Result<bool> {
+        match self.inner.head(key).await {
+            Ok(_) => Ok(true),
+            Err(object_store::Error::NotFound { .. }) => Ok(false),
+            Err(e) => Err(remote(key)(e)),
+        }
+    }
+
+    async fn create(&self, key: &Path, payload: PutPayload) -> Result<()> {
+        self.inner
+            .put_opts(key, payload, PutMode::Create.into())
+            .await
+            .map(drop)
+            .map_err(remote(key))
+    }
+}
+
+impl fmt::Debug for RemoteStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "RemoteStore({})", self.inner)
+    }
+}
+
+fn remote(key: &Path) -> impl FnOnce(object_store::Error) -> StoreError + '_ {
+    move |error| match error {
+        object_store::Error::NotFound { .. } => StoreError::NotFound(key.clone()),
+        object_store::Error::AlreadyExists { .. } | object_store::Error::Precondition { .. } => {
+            StoreError::AlreadyExists(key.clone())
+        }
+        object_store::Error::PermissionDenied { .. }
+        | object_store::Error::Unauthenticated { .. } => StoreError::PermissionDenied(key.clone()),
+        other => StoreError::Network(other),
+    }
+}
+
+#[cfg(test)]
+mod tests;

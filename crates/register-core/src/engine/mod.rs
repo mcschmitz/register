@@ -5,6 +5,7 @@
 mod activity;
 mod error;
 pub mod local;
+mod maintenance;
 mod progress;
 mod projects;
 mod view;
@@ -18,21 +19,22 @@ pub use activity::{
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
-    Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice, FileChange,
-    FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member, NewFolder, ProblemReason,
-    ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, RegisterInfo, Restored,
-    SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, UnreadableProject,
-    UnreadableVersion, VersionInfo,
+    Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice, ErasePreview,
+    FileChange, FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member, NewFolder,
+    ProblemReason, ProjectDetail, ProjectList, ProjectStatus, ProjectStorage, ProjectSummary,
+    RegisterInfo, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
+    StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
 };
 
 pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};
 pub use crate::activity::{Control, Settings};
-pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath};
+pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath, TrashRetention};
 pub use crate::profile::{LiveVersion, Warning};
 pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner, SetupCodeError};
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
 
 use crate::access::{self, RegisterConfig, Role};
+use crate::maintenance::Maintenance;
 use crate::provision::{self, ProvisionError, google};
 use crate::store::StoreError;
 use crate::versions;
@@ -108,8 +110,10 @@ impl Engine {
         let config = RegisterConfig::load(folder)?;
         let credential = self.credential(&config)?;
         let store = self.provider.store(&config.location, &credential)?;
+        let versions = versions::Register::new(folder, store, config.member.clone());
         Ok(Register {
-            versions: versions::Register::new(folder, store, config.member.clone()),
+            maintenance: Arc::new(Maintenance::new(versions.clone())),
+            versions,
             config,
             engine: self.clone(),
         })
@@ -177,6 +181,7 @@ impl Engine {
 pub struct Register {
     config: RegisterConfig,
     versions: versions::Register,
+    maintenance: Arc<Maintenance>,
     engine: Engine,
 }
 

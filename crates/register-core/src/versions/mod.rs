@@ -15,7 +15,7 @@ mod operation_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -25,7 +25,9 @@ use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::access::LOCAL_DIR;
-use crate::model::{Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
+use crate::model::{
+    Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
+};
 use crate::scan::{IgnoreRules, Problem};
 use crate::store::{Progress, RemoteStore, StoreError};
 
@@ -46,6 +48,8 @@ pub struct Register {
     store: RemoteStore,
     author: Author,
     locks: Arc<Mutex<ProjectLocks>>,
+    /// Projects seen erased, which stays so for good; listing projects skips them unread.
+    erased: Arc<Mutex<HashSet<ProjectId>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,6 +129,7 @@ impl Register {
             store,
             author,
             locks: Arc::default(),
+            erased: Arc::default(),
         }
     }
 
@@ -177,8 +182,13 @@ impl Register {
     }
 
     /// Publishes a version marked as deleted. The project's files stay stored, so any member
-    /// can bring it back.
-    pub async fn trash(&self, project: ProjectId, message: &str) -> Result<PublishOutcome> {
+    /// can bring it back until its time in the trash, `retention`, has run out.
+    pub async fn trash(
+        &self,
+        project: ProjectId,
+        message: &str,
+        retention: TrashRetention,
+    ) -> Result<PublishOutcome> {
         let latest = self
             .latest(project)
             .await?
@@ -189,6 +199,7 @@ impl Register {
         }
         let mut version = self.new_version(project, latest + 1, current.name, message, Vec::new());
         version.deleted = true;
+        version.trash_retention = Some(retention);
         self.publish_record(version).await
     }
 
@@ -209,7 +220,7 @@ impl Register {
             }
         }
         let restored = restored.ok_or(VersionsError::MissingContent)?;
-        if !self.all_stored(&restored.files).await? {
+        if !self.all_stored(project, &restored.files).await? {
             return Err(VersionsError::MissingContent);
         }
         let mut version =
@@ -244,6 +255,8 @@ impl Register {
             message: message.to_owned(),
             restored_from: None,
             deleted: false,
+            trash_retention: None,
+            erased: false,
             files,
         }
     }

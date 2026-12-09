@@ -63,7 +63,7 @@ impl Target<'_> {
         let tidied = tidied.await.map_err(io::Error::other)?;
         tidied.map_err(|(path, source)| self.cannot_change(&path, source))?;
         step();
-        let backup = backup.settle(self.register, self.known, self.cache).await?;
+        let backup = (backup.settle(self.register, self.project, self.known, self.cache)).await?;
         Ok((backup, placed))
     }
 
@@ -105,7 +105,7 @@ impl Target<'_> {
             }
         }
         (self.register.store)
-            .download_blobs(downloads, PARALLEL_TRANSFERS, progress)
+            .download_blobs(self.project, downloads, PARALLEL_TRANSFERS, progress)
             .await?;
         step();
         Ok(staging)

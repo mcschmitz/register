@@ -7,12 +7,12 @@ mod contract;
 use std::sync::Arc;
 
 use contract::*;
-use object_store::ObjectStore;
 use object_store::aws::AmazonS3Builder;
 use object_store::azure::MicrosoftAzureBuilder;
 use object_store::client::ClientOptions;
 use object_store::gcp::GoogleCloudStorageBuilder;
 use object_store::path::Path;
+use object_store::{ObjectStore, ObjectStoreExt};
 use register_core::model::{ContentHash, ProjectId};
 use register_core::store::{StoreError, keys};
 use ulid::Ulid;
@@ -144,16 +144,20 @@ mod fake_gcs_server {
         let content = b"stored by someone else";
         let hash = ContentHash::of(content);
         seed_gcs(&prefix.clone().join(keys::register().as_ref()), "\"first\"").await;
-        seed_gcs(&prefix.join(keys::blob(&hash).as_ref()), content.as_slice()).await;
+        seed_gcs(
+            &prefix.join(keys::blob(SONG, &hash).as_ref()),
+            content.as_slice(),
+        )
+        .await;
 
         assert_eq!(
             store.read_json::<String>(&keys::register()).await.unwrap(),
             "first"
         );
-        assert!(store.exists(&keys::blob(&hash)).await.unwrap());
+        assert!(store.exists(&keys::blob(SONG, &hash)).await.unwrap());
         assert!(
             !store
-                .exists(&keys::blob(&ContentHash::of(b"absent")))
+                .exists(&keys::blob(SONG, &ContentHash::of(b"absent")))
                 .await
                 .unwrap()
         );
@@ -165,7 +169,10 @@ mod fake_gcs_server {
         ));
         let work = tempfile::tempdir().unwrap();
         let dest = work.path().join("copy");
-        store.download_blob(hash, &dest, &|_| {}).await.unwrap();
+        store
+            .download_blob(SONG, hash, &dest, &|_| {})
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(dest).unwrap(), content);
     }
 
@@ -186,9 +193,23 @@ mod fake_gcs_server {
 mod minio_members {
     #[tokio::test]
     #[ignore = "needs a running emulator"]
-    async fn member_cannot_delete() {
-        super::member_cannot_delete(super::s3_owner(), super::s3_member()).await;
+    async fn member_can_delete() {
+        super::member_can_delete(super::s3_owner(), super::s3_member()).await;
     }
+}
+
+/// Azure keeps refusing it to a SAS without write permission.
+async fn member_cannot_overwrite(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
+    let (owner_store, _, key) = register_shared_with_member(owner, &member).await;
+
+    assert!(member.put(&key, "member".into()).await.is_err());
+    assert_eq!(
+        owner_store
+            .read_json::<String>(&keys::register())
+            .await
+            .unwrap(),
+        "owner"
+    );
 }
 
 mod azurite_members {
@@ -200,7 +221,7 @@ mod azurite_members {
 
     #[tokio::test]
     #[ignore = "needs a running emulator"]
-    async fn member_cannot_delete() {
-        super::member_cannot_delete(super::azure_owner(), super::azure_member()).await;
+    async fn member_can_delete() {
+        super::member_can_delete(super::azure_owner(), super::azure_member()).await;
     }
 }

@@ -1,11 +1,12 @@
 use std::path::{Path as FsPath, PathBuf};
 
 use futures::{StreamExt, TryStreamExt, stream};
+use object_store::path::Path;
 use object_store::{ObjectStoreExt, WriteMultipart};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use super::{RemoteStore, Result, StoreError, keys, remote};
-use crate::model::ContentHash;
+use crate::model::{ContentHash, ProjectId};
 
 const MULTIPART_THRESHOLD: u64 = 32 * 1024 * 1024;
 const PART_SIZE: usize = 8 * 1024 * 1024;
@@ -34,20 +35,23 @@ impl RemoteStore {
     /// [`StoreError::FileChanged`] if the content read now hashes differently.
     pub async fn upload_blob(
         &self,
+        project: ProjectId,
         file: &FsPath,
         hash: ContentHash,
         progress: Progress<'_>,
     ) -> Result<Uploaded> {
-        let key = keys::blob(&hash);
+        let key = keys::blob(project, &hash);
         if self.exists(&key).await? {
             return Ok(Uploaded::AlreadyPresent);
         }
         let mut reader = tokio::fs::File::open(file).await?;
         let size = reader.metadata().await?.len();
         let uploaded = if size <= MULTIPART_THRESHOLD {
-            self.upload_whole(&mut reader, file, hash, progress).await
+            self.upload_whole(&key, &mut reader, file, hash, progress)
+                .await
         } else {
-            self.upload_parts(&mut reader, file, hash, progress).await
+            self.upload_parts(&key, &mut reader, file, hash, progress)
+                .await
         };
         match uploaded {
             Ok(()) => Ok(Uploaded::Stored),
@@ -63,6 +67,7 @@ impl RemoteStore {
 
     async fn upload_whole(
         &self,
+        key: &Path,
         reader: &mut tokio::fs::File,
         file: &FsPath,
         hash: ContentHash,
@@ -74,7 +79,7 @@ impl RemoteStore {
             return Err(StoreError::FileChanged(file.to_owned()));
         }
         let size = content.len() as u64;
-        self.create(&keys::blob(&hash), content.into()).await?;
+        self.create(key, content.into()).await?;
         progress(Transferred {
             bytes: size,
             files: 1,
@@ -84,17 +89,17 @@ impl RemoteStore {
 
     async fn upload_parts(
         &self,
+        key: &Path,
         reader: &mut tokio::fs::File,
         file: &FsPath,
         hash: ContentHash,
         progress: Progress<'_>,
     ) -> Result<()> {
-        let key = keys::blob(&hash);
-        let upload = self.inner.put_multipart(&key).await.map_err(remote(&key))?;
+        let upload = self.inner.put_multipart(key).await.map_err(remote(key))?;
         let mut writer = WriteMultipart::new_with_chunk_size(upload, PART_SIZE);
         match stream_parts(reader, &mut writer, progress).await {
             Ok(actual) if actual == hash => {
-                writer.finish().await.map_err(remote(&key))?;
+                writer.finish().await.map_err(remote(key))?;
                 progress(Transferred { bytes: 0, files: 1 });
                 Ok(())
             }
@@ -104,7 +109,7 @@ impl RemoteStore {
             }
             Err(e) => {
                 let _ = writer.abort().await;
-                Err(e.into_store_error(&key))
+                Err(e.into_store_error(key))
             }
         }
     }
@@ -113,11 +118,12 @@ impl RemoteStore {
     /// an existing file at `dest` is replaced.
     pub async fn download_blob(
         &self,
+        project: ProjectId,
         hash: ContentHash,
         dest: &FsPath,
         progress: Progress<'_>,
     ) -> Result<()> {
-        let key = keys::blob(&hash);
+        let key = keys::blob(project, &hash);
         let dir = dest
             .parent()
             .ok_or_else(|| std::io::Error::other("download destination has no parent folder"))?;
@@ -158,12 +164,15 @@ impl RemoteStore {
     /// Uploads up to `parallel` files at a time and stops at the first error.
     pub async fn upload_blobs(
         &self,
+        project: ProjectId,
         files: impl IntoIterator<Item = (PathBuf, ContentHash)>,
         parallel: usize,
         progress: Progress<'_>,
     ) -> Result<Vec<Uploaded>> {
         stream::iter(files)
-            .map(|(file, hash)| async move { self.upload_blob(&file, hash, progress).await })
+            .map(|(file, hash)| async move {
+                self.upload_blob(project, &file, hash, progress).await
+            })
             .buffered(parallel.max(1))
             .try_collect()
             .await
@@ -172,12 +181,15 @@ impl RemoteStore {
     /// Downloads up to `parallel` blobs at a time and stops at the first error.
     pub async fn download_blobs(
         &self,
+        project: ProjectId,
         blobs: impl IntoIterator<Item = (ContentHash, PathBuf)>,
         parallel: usize,
         progress: Progress<'_>,
     ) -> Result<()> {
         stream::iter(blobs)
-            .map(|(hash, dest)| async move { self.download_blob(hash, &dest, progress).await })
+            .map(|(hash, dest)| async move {
+                self.download_blob(project, hash, &dest, progress).await
+            })
             .buffer_unordered(parallel.max(1))
             .try_collect()
             .await

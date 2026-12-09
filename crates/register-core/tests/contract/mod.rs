@@ -3,13 +3,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use object_store::ObjectStore;
 use object_store::path::Path;
-use object_store::{ObjectStore, ObjectStoreExt};
 use register_core::model::{ContentHash, ProjectId};
 use register_core::store::{CreateOutcome, RemoteStore, StoreError, Transferred, Uploaded, keys};
 use ulid::Ulid;
 
 const ABOVE_MULTIPART_THRESHOLD: usize = 40 * 1024 * 1024;
+pub const SONG: ProjectId = ProjectId(Ulid::nil());
 
 pub fn fresh_register(bucket: &Arc<dyn ObjectStore>) -> (RemoteStore, Path) {
     let prefix = Ulid::new().to_string();
@@ -92,15 +93,24 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
         moved.fetch_add(n.bytes, Ordering::Relaxed);
     };
     assert_eq!(
-        store.upload_blob(&source, hash, &count).await.unwrap(),
+        store
+            .upload_blob(SONG, &source, hash, &count)
+            .await
+            .unwrap(),
         Uploaded::Stored
     );
     assert_eq!(
-        store.upload_blob(&source, hash, &count).await.unwrap(),
+        store
+            .upload_blob(SONG, &source, hash, &count)
+            .await
+            .unwrap(),
         Uploaded::AlreadyPresent
     );
     let dest = work.path().join("copy").join("take.wav");
-    store.download_blob(hash, &dest, &count).await.unwrap();
+    store
+        .download_blob(SONG, hash, &dest, &count)
+        .await
+        .unwrap();
 
     assert_eq!(std::fs::read(&dest).unwrap(), content);
     assert_eq!(moved.into_inner(), 2 * content.len() as u64);
@@ -110,7 +120,7 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
 pub async fn register_shared_with_member(
     owner: Arc<dyn ObjectStore>,
     member: &Arc<dyn ObjectStore>,
-) -> (RemoteStore, Path) {
+) -> (RemoteStore, RemoteStore, Path) {
     let (owner_store, prefix) = fresh_register(&owner);
     let member_store = RemoteStore::new(member.clone(), prefix.as_ref()).unwrap();
     let key = keys::register();
@@ -125,25 +135,14 @@ pub async fn register_shared_with_member(
         member_store.create_json(&added, &1).await.unwrap(),
         CreateOutcome::Created
     );
-    (owner_store, prefix.join(key.as_ref()))
+    (owner_store, member_store, prefix.join(key.as_ref()))
 }
 
-pub async fn member_cannot_overwrite(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
-    let (owner_store, key) = register_shared_with_member(owner, &member).await;
+/// Members' apps erase what nobody needs any more, including what others wrote.
+pub async fn member_can_delete(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
+    let (owner_store, member_store, _) = register_shared_with_member(owner, &member).await;
 
-    assert!(member.put(&key, "member".into()).await.is_err());
-    assert_eq!(
-        owner_store
-            .read_json::<String>(&keys::register())
-            .await
-            .unwrap(),
-        "owner"
-    );
-}
-
-pub async fn member_cannot_delete(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
-    let (owner_store, key) = register_shared_with_member(owner, &member).await;
-
-    assert!(member.delete(&key).await.is_err());
-    assert!(owner_store.exists(&keys::register()).await.unwrap());
+    member_store.delete(&keys::register()).await.unwrap();
+    member_store.delete(&keys::register()).await.unwrap();
+    assert!(!owner_store.exists(&keys::register()).await.unwrap());
 }

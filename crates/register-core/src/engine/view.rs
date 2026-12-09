@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::activity::Activity;
+use crate::maintenance;
 use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, Version};
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
@@ -182,6 +183,9 @@ pub struct ProjectSummary {
     pub local_changes: Option<ChangeCounts>,
     /// Present for projects in the trash.
     pub trashed_at: Option<DateTime<Utc>>,
+    /// When every member's app erases the project for good: present for projects in the trash,
+    /// unless the register kept them until erased by hand when they were moved there.
+    pub erased_on: Option<DateTime<Utc>>,
     /// The project folder, when the project is on this computer.
     pub folder: Option<PathBuf>,
     /// Other members with unshared changes in the project.
@@ -494,6 +498,64 @@ pub struct StagedContent {
 pub struct Member {
     pub id: MemberId,
     pub name: String,
+}
+
+/// How much the register takes in its storage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    /// Sorted by name.
+    pub projects: Vec<ProjectStorage>,
+    pub total_bytes: u64,
+}
+
+/// Everything a project has stored: all its versions and their files. Erasing it frees this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectStorage {
+    pub id: ProjectId,
+    pub name: String,
+    pub in_trash: bool,
+    pub versions: usize,
+    pub size_bytes: u64,
+}
+
+impl From<maintenance::Usage> for StorageUsage {
+    fn from(usage: maintenance::Usage) -> Self {
+        Self {
+            projects: (usage.projects.into_iter())
+                .map(|project| ProjectStorage {
+                    id: project.project,
+                    name: project.name,
+                    in_trash: project.in_trash,
+                    versions: project.versions,
+                    size_bytes: project.bytes,
+                })
+                .collect(),
+            total_bytes: usage.total_bytes,
+        }
+    }
+}
+
+/// What erasing a project in the trash removes for good.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErasePreview {
+    pub project: ProjectId,
+    pub name: String,
+    pub versions: usize,
+    pub frees_bytes: u64,
+}
+
+impl From<maintenance::Erasure> for ErasePreview {
+    fn from(erasure: maintenance::Erasure) -> Self {
+        Self {
+            project: erasure.project,
+            name: erasure.name,
+            versions: erasure.versions,
+            frees_bytes: erasure.bytes,
+        }
+    }
 }
 
 /// Bytes and files of distinct content among `entries`.

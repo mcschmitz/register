@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use super::view::FileProblem;
 use crate::access::{AccessError, InviteError};
+use crate::maintenance::MaintenanceError;
 use crate::provision::{BucketProblem, ProvisionError, SetupCodeError};
 use crate::store::StoreError;
 use crate::versions::VersionsError;
@@ -201,6 +202,18 @@ impl From<VersionsError> for Error {
             E::DamagedState(_) => Self::LocalRecordDamaged,
             E::Store(e) => e.into(),
             E::Io(e) => Self::Io(e),
+        }
+    }
+}
+
+impl From<MaintenanceError> for Error {
+    fn from(error: MaintenanceError) -> Self {
+        match error {
+            MaintenanceError::ProjectNotFound => Self::ProjectNotFound,
+            MaintenanceError::NotInTrash => Self::NotInTrash,
+            MaintenanceError::CannotDelete => Self::AccessDenied,
+            MaintenanceError::Unreadable(e) | MaintenanceError::Local(e) => e.into(),
+            MaintenanceError::Store(e) => e.into(),
         }
     }
 }

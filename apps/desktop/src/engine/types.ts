@@ -98,6 +98,9 @@ export interface ProjectSummary {
   localChanges: ChangeCounts | null;
   /** Present for "in-trash". */
   trashedAt: string | null;
+  /** When a project in the trash will be erased for good; null when it is kept until the
+   * owner erases it. */
+  erasedOn: string | null;
   /** The project folder, when the project is on this computer. */
   folder: string | null;
   /** Other members with unshared changes. */
@@ -262,6 +265,54 @@ export interface InviteDetails {
   storage: Storage;
 }
 
+/** Where a checked setup code leads. The engine keeps the code for `createRegister`. */
+export interface SetupDetails {
+  storage: Storage;
+}
+
+/** How long projects stay in the trash before they are erased for good. */
+export type TrashRetention = { days: number } | "never";
+
+/** An invite the owner just made. The code stays in the engine for `copyInvite` and
+ * `saveInvite`. */
+export interface InviteMade {
+  member: string;
+  /** Made up by the engine; shown once, to be sent separately from the code. */
+  passphrase: string | null;
+  codeLength: number;
+}
+
+export type InvitePart = "code" | "passphrase";
+
+export interface ProjectStorage {
+  id: ProjectId;
+  name: string;
+  inTrash: boolean;
+  versions: number;
+  /** All its versions; files other projects also use are counted in each. */
+  sizeBytes: number;
+  /** What erasing the project frees. */
+  ownBytes: number;
+}
+
+/** How much the register takes in its online storage. */
+export interface StorageUsage {
+  projects: ProjectStorage[];
+  /** Files of shares that were interrupted. */
+  unfinishedBytes: number;
+  /** Erased files, kept for a week in case someone's app still needs them. */
+  erasingBytes: number;
+  totalBytes: number;
+}
+
+/** What erasing removes for good. */
+export interface ErasePreview {
+  projects: { project: ProjectId; name: string; versions: number[]; wholeProject: boolean }[];
+  freesBytes: number;
+  /** Versions this app cannot read; nothing is erased while there are any. */
+  unreadable: { project: ProjectId; number: number; reason: string }[];
+}
+
 export interface StorageSetup {
   url: string;
   /** To run on the page at `url`. */
@@ -282,8 +333,7 @@ export interface CreateRegisterInput {
   name: string;
   myName: string;
   folder: string;
-  /** Empty in a trial. */
-  setupCode: string;
+  trashRetention: TrashRetention;
 }
 
 /** What a register's background monitor reports. */
@@ -319,6 +369,9 @@ export type EngineErrorKind =
   | "unshared-changes"
   | "choose-folder"
   | "trial-mode"
+  | "storage-not-ready"
+  | "storage-in-use"
+  | "not-owner"
   | (string & {});
 
 export class EngineError extends Error {
@@ -339,6 +392,11 @@ export interface Engine {
   /** Native folder picker; `null` when cancelled. Only folders chosen here can become
    * registers. */
   chooseFolder(): Promise<string | null>;
+  /** Where a setup code leads. The engine keeps the code for `createRegister`, so the UI can
+   * let go of it. Refused with "trial-mode" in a trial, which needs no code. */
+  checkSetupCode(setupCode: string): Promise<SetupDetails>;
+  forgetSetupCode(): Promise<void>;
+  /** Creates a register in the storage of the setup code last checked. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
   /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
    * let go of it. */
@@ -415,6 +473,28 @@ export interface Engine {
   listLeftOver(register: RegisterId): Promise<LeftOver>;
   removeBackup(register: RegisterId, id: string): Promise<void>;
   removeStaged(register: RegisterId, project: ProjectId): Promise<void>;
+
+  /** For the owner: everyone else who has access. */
+  listMembers(register: RegisterId): Promise<Member[]>;
+  /** For the owner: gives `name` access. With `withPassphrase` the engine makes up a passphrase
+   * the code needs. */
+  invite(register: RegisterId, name: string, withPassphrase: boolean): Promise<InviteMade>;
+  /** Puts part of the invite last made on the clipboard. */
+  copyInvite(part: InvitePart): Promise<void>;
+  /** Saves the invite code last made where the person chooses; the file, or `null` when
+   * cancelled. */
+  saveInvite(): Promise<string | null>;
+  forgetCreatedInvite(): Promise<void>;
+  /** For the owner: the member's invite code stops working. Their files stay. */
+  removeAccess(register: RegisterId, member: MemberId): Promise<void>;
+
+  trashRetention(register: RegisterId): Promise<TrashRetention>;
+  /** For the owner. */
+  setTrashRetention(register: RegisterId, retention: TrashRetention): Promise<void>;
+  storageUsage(register: RegisterId): Promise<StorageUsage>;
+  previewErase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
+  /** For the owner: erases a project in the trash for good. */
+  erase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
 
   subscribe(listener: (event: EngineEvent) => void): () => void;
 }

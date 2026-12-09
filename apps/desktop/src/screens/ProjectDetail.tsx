@@ -1,4 +1,12 @@
-import { FileWarning, FolderOpen, HardDriveDownload, History, Trash2, Undo2 } from "lucide-react";
+import {
+  Eraser,
+  FileWarning,
+  FolderOpen,
+  HardDriveDownload,
+  History,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { href } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useLive } from "../engine/context";
@@ -13,6 +21,7 @@ import {
   describeCounts,
   fileManagerName,
   formatClock,
+  formatDay,
   formatFull,
   formatSize,
   formatWhen,
@@ -148,7 +157,7 @@ function Loaded({
         </ol>
       </section>
 
-      {(!trashed || folder) && (
+      {(!trashed || folder || register.isOwner) && (
         <section className="detail-section manage">
           <h3>More</h3>
           <div className="button-row">
@@ -188,6 +197,19 @@ function Loaded({
               >
                 <Trash2 aria-hidden size={18} />
                 Move to trash
+              </button>
+            )}
+            {trashed && register.isOwner && (
+              <button
+                type="button"
+                className="button button-quiet button-danger"
+                disabled={Boolean(task)}
+                onClick={() => {
+                  actions.open({ kind: "erase", project });
+                }}
+              >
+                <Eraser aria-hidden size={18} />
+                Erase now…
               </button>
             )}
           </div>
@@ -239,7 +261,14 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
     case "in-trash":
       return (
         <p>
-          {who} moved this to the trash {when}. Anyone in the register can put it back.
+          {who} moved this to the trash {when}. Anyone in the register can put it back{" "}
+          {project.erasedOn ? (
+            <>
+              until it’s erased for good on <strong>{formatDay(project.erasedOn)}</strong>.
+            </>
+          ) : (
+            `until ${register.isOwner ? "you erase" : "the owner erases"} it.`
+          )}
           {project.folder && " Your copy stays on this computer until you free up the space."}
         </p>
       );

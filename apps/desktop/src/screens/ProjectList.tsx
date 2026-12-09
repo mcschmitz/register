@@ -8,7 +8,7 @@ import type {
   RegisterInfo,
   UnreadableProject,
 } from "../engine/types";
-import { formatClock, formatWhen } from "../format";
+import { formatClock, formatDay, formatWhen } from "../format";
 import { ProgressBar, StatusBadge } from "../ui/ui";
 import { primaryAction } from "./primaryAction";
 import type { Actions } from "./RegisterScreen";
@@ -41,8 +41,8 @@ export function ProjectList({
     return (
       <main className="list-pane" aria-label="Trash">
         <p className="muted pane-intro">
-          Anyone in the register can put these projects back. Files on each computer stay until that
-          person frees up the space.
+          Anyone in the register can put these projects back until they’re erased for good. Files on
+          each computer stay until that person frees up the space.
         </p>
         {trashed.length === 0 ? (
           <p className="empty-note">The trash is empty.</p>
@@ -181,6 +181,13 @@ function ProjectRow({
             ? `Moved to the trash ${formatWhen(project.trashedAt)} by ${latestByOther ? project.latest.author.name : "you"}`
             : `Version ${project.latest.number} · ${latestByOther ? project.latest.author.name : "You"} · ${formatWhen(project.latest.publishedAt ?? project.latest.createdAt)}`}
         </p>
+        {project.status === "in-trash" && (
+          <p className="project-meta erase-date">
+            {project.erasedOn
+              ? `Erased for good on ${formatDay(project.erasedOn)}`
+              : `Kept until ${register.isOwner ? "you erase" : "the owner erases"} it`}
+          </p>
+        )}
         {project.activity.map((activity) => (
           <p key={activity.member.id} className="activity">
             <span className="activity-dot" aria-hidden />

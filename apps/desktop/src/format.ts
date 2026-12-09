@@ -39,6 +39,14 @@ export function formatWhen(iso: string, now = Date.now()): string {
     : dayWithYear.format(then);
 }
 
+/** "8 Jan", or "8 Jan 2027" outside the current year. */
+export function formatDay(iso: string, now = Date.now()): string {
+  const then = new Date(iso);
+  return new Date(now).getFullYear() === then.getFullYear()
+    ? day.format(then)
+    : dayWithYear.format(then);
+}
+
 export function formatClock(iso: string): string {
   return clock.format(new Date(iso));
 }

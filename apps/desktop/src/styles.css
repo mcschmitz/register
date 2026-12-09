@@ -1482,3 +1482,317 @@ form.steps > .notice {
 form.steps > .field + .field {
   margin-top: 12px;
 }
+
+/* Creating a register */
+
+.wizard-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 24px 0 16px;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.wizard-progress li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wizard-dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.wizard-progress .current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wizard-progress .current .wizard-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.wizard-progress .done .wizard-dot {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.wizard-card {
+  padding: 22px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.wizard-card h2 {
+  margin-bottom: 10px;
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.wizard-card h3 {
+  margin: 20px 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.wizard-card > p + p,
+.wizard-card form > .notice,
+.wizard-card > .notice {
+  margin-top: 12px;
+}
+
+.wizard-card select {
+  justify-self: start;
+}
+
+.wizard-footer {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.fact-list,
+.price-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.fact-list li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+}
+
+.fact-list svg {
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.price-list {
+  margin: 10px 0 12px;
+}
+
+.price-list li {
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.price-list strong {
+  font-size: 17px;
+}
+
+.expect-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding-left: 22px;
+}
+
+select {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+@media (max-width: 480px) {
+  .wizard-progress .wizard-label {
+    display: none;
+  }
+
+  .wizard-progress .current .wizard-label {
+    display: inline;
+  }
+
+  .wizard-card {
+    padding: 18px 16px 20px;
+  }
+}
+
+/* People */
+
+.people-list {
+  display: grid;
+  margin: 20px 0 12px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.person + .person {
+  border-top: 1px solid var(--border);
+}
+
+.person-name {
+  flex: 1;
+  min-width: 8em;
+  font-weight: 600;
+}
+
+.check-option {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  margin-top: 16px;
+  cursor: pointer;
+}
+
+.check-option input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.check-option > span {
+  display: grid;
+  gap: 2px;
+}
+
+.passphrase {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--changes);
+  border-radius: 10px;
+  background: var(--changes-soft);
+}
+
+.passphrase h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.passphrase-text {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 22px;
+  letter-spacing: 0.04em;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+/* Settings */
+
+.settings-section + .settings-section {
+  margin-top: 32px;
+}
+
+.settings-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.inline-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.usage-total {
+  margin: 12px 0 8px;
+  font-size: 16px;
+}
+
+.usage-list {
+  display: grid;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 6em;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.usage-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-size {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-2);
+}
+
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.usage-extra {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.erase-date {
+  color: var(--danger);
+}
+
+.wizard-card > .fact-list {
+  margin: 12px 0;
+}
+
+.wizard-card > .button-row:not(.wizard-footer) {
+  margin-top: 16px;
+}

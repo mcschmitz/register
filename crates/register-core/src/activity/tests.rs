@@ -428,12 +428,14 @@ async fn the_monitor_reports_changes_made_in_a_project_folder() {
     let settings = Settings {
         quiet: fast,
         max_delay: fast,
-        rescan_unwatched: fast,
         ..Settings::default()
     };
     let (monitor, control) = Monitor::new(alex.clone(), settings);
     let (sender, mut updates) = tokio::sync::mpsc::unbounded_channel();
     let running = tokio::spawn(monitor.run(sender));
+    // Folders are rescanned only every few minutes, so the change below has to be noticed by
+    // watching.
+    assert!(matches!(updates.recv().await, Some(Update::Watching(true))));
 
     let mut next_local_change = async || loop {
         match updates.recv().await.unwrap() {

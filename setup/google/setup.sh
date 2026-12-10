@@ -59,7 +59,7 @@ replace_owner_key() {
     removed=$((removed + 1))
   done
   local turned_on=false
-  if [[ "${disabled,,}" == true ]]; then
+  if [[ "$disabled" == [Tt]rue ]]; then
     say "Turning Register's owner access back on ..."
     gcloud iam service-accounts enable "$admin" --project="$project" --quiet
     turned_on=true
@@ -117,7 +117,8 @@ if [[ -z "$billing" ]]; then
 fi
 if [[ $(wc -l <<<"$billing") -gt 1 ]]; then
   say "You have more than one billing account. Which one should pay for Register?"
-  mapfile -t accounts <<<"$billing"
+  accounts=()
+  while IFS= read -r account; do accounts+=("$account"); done <<<"$billing"
   select billing in "${accounts[@]}"; do [[ -n "$billing" ]] && break; done
 fi
 

@@ -16,7 +16,12 @@ import { changingToo } from "./primaryAction";
 const groups: { title: string; statuses: ProjectStatus[] }[] = [
   {
     title: "Needs a look",
-    statuses: ["local-changes-and-update", "update-available", "local-changes"],
+    statuses: [
+      "local-changes-and-update",
+      "update-available",
+      "local-changes",
+      "folder-unavailable",
+    ],
   },
   { title: "Up to date", statuses: ["up-to-date"] },
   { title: "Not on this computer", statuses: ["not-downloaded"] },
@@ -66,7 +71,7 @@ export function ProjectList({
   const shown = live.filter((p) => p.name.toLowerCase().includes(needle));
   return (
     <main className="list-pane" aria-label="Projects">
-      {live.length > 0 && (
+      {(live.length > 0 || needle) && (
         <label className="search">
           <Search aria-hidden size={16} />
           <input
@@ -80,7 +85,7 @@ export function ProjectList({
           />
         </label>
       )}
-      {needle && shown.length === 0 && (
+      {needle && live.length > 0 && shown.length === 0 && (
         <p className="empty-note muted">No project matches “{query.trim()}”.</p>
       )}
       {live.length === 0 && list.unreadable.length === 0 && (

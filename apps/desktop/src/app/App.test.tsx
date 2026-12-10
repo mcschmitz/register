@@ -55,6 +55,37 @@ describe("App", () => {
     expect(list.getByText(/No project matches/)).toBeInTheDocument();
   });
 
+  it("lists a project whose folder is unavailable, also when searching for it", async () => {
+    const engine = new MockEngine({ delayScale: 0 });
+    const original = engine.listProjects.bind(engine);
+    vi.spyOn(engine, "listProjects").mockImplementation(async (register) => {
+      const list = await original(register);
+      return {
+        ...list,
+        projects: list.projects.map((p) =>
+          p.name === "Velvet Hour" ? { ...p, status: "folder-unavailable", link: "Samples" } : p,
+        ),
+      };
+    });
+    const { user } = renderApp(studio, engine);
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    expect(await list.findByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
+    await user.type(list.getByRole("searchbox"), "Velvet Hour");
+    expect(list.getByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
+  });
+
+  it("shows unshared edits on a project that was moved to the trash", async () => {
+    const { user } = renderApp(`${studio}/p/prj-4`);
+    await user.click(await (await projectPane()).findByRole("button", { name: "Move to trash" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Move to trash" }));
+    await user.click(await screen.findByRole("link", { name: /Trash · 2/ }));
+    const trash = await screen.findByRole("main", { name: "Trash" });
+    await user.click(within(trash).getByRole("link", { name: "Velvet Hour" }));
+    const panel = within(await screen.findByRole("region", { name: "Project" }));
+    expect(await panel.findByText(/\+ your changes/)).toBeInTheDocument();
+  });
+
   it("keeps actions out of the list and offers one main action in the panel", async () => {
     const { user } = renderApp(`${studio}/p/prj-3`);
     const list = within(await screen.findByRole("main", { name: "Projects" }));

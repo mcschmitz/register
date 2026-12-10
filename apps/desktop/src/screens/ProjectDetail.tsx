@@ -255,9 +255,13 @@ function Facts({ register, project }: { register: RegisterInfo; project: Detail 
       case "folder-unavailable":
         return { value: "Folder unavailable", note: "Register won’t change it" };
       case "in-trash":
-        return project.folder
-          ? { value: `Version ${project.localVersion}`, note: "Stays until you free up the space" }
-          : { value: "Not downloaded", note: undefined };
+        if (!project.folder) return { value: "Not downloaded", note: undefined };
+        return changed > 0
+          ? {
+              value: `Version ${project.localVersion} + your changes`,
+              note: `${plural(changed, "changed file")} only on this computer`,
+            }
+          : { value: `Version ${project.localVersion}`, note: "Stays until you free up the space" };
     }
   })();
   return (

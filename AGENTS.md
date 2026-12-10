@@ -8,7 +8,7 @@ the same change when behaviour moves.
 
 ```
 pnpm install
-pnpm moon run :format :lint :test     # everything CI runs
+pnpm moon run :format :lint :test     # platform checks
 cargo fmt --all                        # fix formatting
 cargo test -p register-core <name>
 ```
@@ -29,6 +29,8 @@ moon toolchain plugins.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
 - User-facing text avoids Git vocabulary and cloud jargon.
 - Never log, print or serialize credentials or invite codes.
-- CI runs Linux on pull requests and on `main`. macOS and Windows run on pull requests labelled
-  `all-platforms`, and nightly (checks and desktop bundles) when `main` changed outside docs.
-  Code touching paths, file metadata or the keychain must be written for all three.
+- Feature pull requests target `development` and run Linux checks and the emulator suite.
+  Label a feature pull request `all-platforms` for macOS and Windows checks too. Promotions
+  from this repository's `development` to `main` always run all three platforms and the emulators.
+  Code touching paths, file metadata or the keychain must work on all three.
+- The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch.

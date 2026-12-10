@@ -1,0 +1,157 @@
+name: Checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.scope.outputs.platforms }}
+    steps:
+      - id: scope
+        env:
+          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
+          ALL_PLATFORMS: ${{ contains(github.event.pull_request.labels.*.name, 'all-platforms') }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            platforms=all
+          elif [[ "$GITHUB_BASE_REF" == development ]]; then
+            platforms=linux
+            if [[ "$ALL_PLATFORMS" == true ]]; then platforms=all; fi
+          elif [[ "$GITHUB_BASE_REF" == main && "$GITHUB_HEAD_REF" == development && "$SAME_REPOSITORY" == true ]]; then
+            platforms=all
+          else
+            echo "Promote this repository's development branch into main."
+            exit 1
+          fi
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: scope
+    outputs:
+      linux: ${{ steps.passed.outputs.Linux }}
+      macos: ${{ steps.passed.outputs.macOS }}
+      windows: ${{ steps.passed.outputs.Windows }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.scope.outputs.platforms == 'all' && '["ubuntu-latest", "macos-15-intel", "windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # moon compares against the base branch even with --force.
+          fetch-depth: 0
+      - name: Install webview libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm moon run :format :lint :test --force
+      - id: passed
+        shell: bash
+        run: echo "$RUNNER_OS=success" >> "$GITHUB_OUTPUT"
+
+  emulators:
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REGISTER_TEST_GCS_URL: http://127.0.0.1:4443
+      REGISTER_TEST_S3_URL: http://127.0.0.1:9000
+      REGISTER_TEST_S3_OWNER_KEY: minioadmin
+      REGISTER_TEST_S3_OWNER_SECRET: minioadmin
+      REGISTER_TEST_S3_MEMBER_KEY: member
+      REGISTER_TEST_S3_MEMBER_SECRET: member-secret-1234
+      REGISTER_TEST_AZURE_URL: http://127.0.0.1:10000/devstoreaccount1
+      # The fixed key every Azurite instance ships with.
+      REGISTER_TEST_AZURE_OWNER_KEY: Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # MinIO no longer publishes container images, so it is built from source.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: minio
+        with:
+          path: ~/minio-bin
+          key: minio-v0.0.0-20260212201848-7aac2a2c5b7c-mc-v0.0.0-20251106162529-77f82e18b540
+      - if: steps.minio.outputs.cache-hit != 'true'
+        run: |
+          export GOBIN=$HOME/minio-bin
+          go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c
+          go install github.com/minio/mc@v0.0.0-20251106162529-77f82e18b540
+      - name: Start emulators
+        run: |
+          docker run -d -p 4443:4443 fsouza/fake-gcs-server:1.56.1 \
+            -scheme http -port 4443 -backend memory -public-host 127.0.0.1:4443
+          docker run -d -p 10000:10000 mcr.microsoft.com/azure-storage/azurite:3.38.0 \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin \
+            nohup ~/minio-bin/minio server "$RUNNER_TEMP/minio" --address 127.0.0.1:9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
+          for url in http://127.0.0.1:4443/storage/v1/b http://127.0.0.1:9000/minio/health/live http://127.0.0.1:10000/; do
+            curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors "$url"
+          done
+      - name: Create buckets and member credentials
+        run: |
+          curl --silent --fail -X POST -H 'content-type: application/json' \
+            -d '{"name":"register-test"}' "$REGISTER_TEST_GCS_URL/storage/v1/b"
+
+          cat > "$RUNNER_TEMP/member-policy.json" <<'POLICY'
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {"Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"],
+               "Resource": ["arn:aws:s3:::register-test", "arn:aws:s3:::register-test/*"]},
+              {"Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject"],
+               "Resource": ["arn:aws:s3:::register-test/*"]}
+            ]
+          }
+          POLICY
+          export MC_CONFIG_DIR="$RUNNER_TEMP/mc"
+          mc=~/minio-bin/mc
+          $mc alias set local "$REGISTER_TEST_S3_URL" minioadmin minioadmin
+          $mc mb local/register-test
+          $mc admin policy create local register-member "$RUNNER_TEMP/member-policy.json"
+          $mc admin user add local "$REGISTER_TEST_S3_MEMBER_KEY" "$REGISTER_TEST_S3_MEMBER_SECRET"
+          $mc admin policy attach local register-member --user "$REGISTER_TEST_S3_MEMBER_KEY"
+
+          connection="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$REGISTER_TEST_AZURE_OWNER_KEY;BlobEndpoint=$REGISTER_TEST_AZURE_URL;"
+          az storage container create --connection-string "$connection" --name register-test
+          sas=$(az storage container generate-sas --connection-string "$connection" --name register-test \
+            --permissions rcld --expiry "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)" --output tsv)
+          echo "::add-mask::$sas"
+          echo "REGISTER_TEST_AZURE_MEMBER_SAS=$sas" >> "$GITHUB_ENV"
+      - run: cargo test -p register-core --test emulators -- --ignored
+
+  required:
+    name: Required CI
+    if: always()
+    needs: [scope, check, emulators]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every selected check and the emulator suite
+        env:
+          CHECKS: ${{ needs.check.result }}
+          EMULATORS: ${{ needs.emulators.result }}
+          LINUX: ${{ needs.check.outputs.linux }}
+          MACOS: ${{ needs.check.outputs.macos }}
+          WINDOWS: ${{ needs.check.outputs.windows }}
+          PLATFORMS: ${{ needs.scope.outputs.platforms }}
+          SCOPE: ${{ needs.scope.result }}
+        run: |
+          echo "Scope=$SCOPE ($PLATFORMS) checks=$CHECKS Linux=$LINUX macOS=$MACOS Windows=$WINDOWS emulators=$EMULATORS"
+          [[ "$SCOPE" == success && "$CHECKS" == success && "$EMULATORS" == success && "$LINUX" == success &&
+             ( "$PLATFORMS" == linux || ( "$PLATFORMS" == all && "$MACOS" == success && "$WINDOWS" == success ) ) ]]

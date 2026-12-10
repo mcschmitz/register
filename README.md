@@ -22,6 +22,14 @@ pnpm moon run :format :lint :test
 (add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start,
 `?others` for other members starting and sharing work a few seconds in).
 
+Feature pull requests target `development`. Promote a release batch by opening a pull request
+from `development` into `main`. The `checks / Required CI` check covers the selected platforms
+and the emulator suite. See the [pull request guidelines](.agents/rules/pull-requests.md).
+
+To build installers, tag the release commit on `main` (for example, `v0.1.0`) and push the tag,
+or run **Desktop app** manually for a selected ref. Download the macOS disk image and Windows
+installer from the workflow run's artifacts within 14 days.
+
 ## Trying the app without a cloud account
 
 Started with `--local-storage` and `--local-keychain`, the app keeps registers in a folder on this

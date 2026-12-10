@@ -2,138 +2,20 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
-  push:
-    branches: [main]
-  schedule:
-    - cron: "17 2 * * *"
+    branches: [development, main]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
   workflow_dispatch:
-
-concurrency:
-  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  changes:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      changed: ${{ steps.changes.outputs.changed }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: .github/scripts
-      - id: changes
-        run: .github/scripts/changed-since-last-nightly.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.changed == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # macOS and Windows cost several times Linux on a private repository. They run nightly
-        # when main has changed (Linux already checked every merge), on pull requests labelled
-        # "all-platforms", and on request. Those use an Intel Mac, because Apple silicon runners
-        # are often unavailable for hours; the nightly run covers Apple silicon.
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest", "windows-latest"]' || (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'all-platforms')) && '["ubuntu-latest", "macos-15-intel", "windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          # moon compares against the base branch even with --force.
-          fetch-depth: 0
-      - name: Install webview libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm moon run :format :lint :test --force
-
-  emulators:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      REGISTER_TEST_GCS_URL: http://127.0.0.1:4443
-      REGISTER_TEST_S3_URL: http://127.0.0.1:9000
-      REGISTER_TEST_S3_OWNER_KEY: minioadmin
-      REGISTER_TEST_S3_OWNER_SECRET: minioadmin
-      REGISTER_TEST_S3_MEMBER_KEY: member
-      REGISTER_TEST_S3_MEMBER_SECRET: member-secret-1234
-      REGISTER_TEST_AZURE_URL: http://127.0.0.1:10000/devstoreaccount1
-      # The fixed key every Azurite instance ships with.
-      REGISTER_TEST_AZURE_OWNER_KEY: Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # MinIO no longer publishes container images, so it is built from source.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        id: minio
-        with:
-          path: ~/minio-bin
-          key: minio-v0.0.0-20260212201848-7aac2a2c5b7c-mc-v0.0.0-20251106162529-77f82e18b540
-      - if: steps.minio.outputs.cache-hit != 'true'
-        run: |
-          export GOBIN=$HOME/minio-bin
-          go install github.com/minio/minio@v0.0.0-20260212201848-7aac2a2c5b7c
-          go install github.com/minio/mc@v0.0.0-20251106162529-77f82e18b540
-      - name: Start emulators
-        run: |
-          docker run -d -p 4443:4443 fsouza/fake-gcs-server:1.56.1 \
-            -scheme http -port 4443 -backend memory -public-host 127.0.0.1:4443
-          docker run -d -p 10000:10000 mcr.microsoft.com/azure-storage/azurite:3.38.0 \
-            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
-          MINIO_ROOT_USER=minioadmin MINIO_ROOT_PASSWORD=minioadmin \
-            nohup ~/minio-bin/minio server "$RUNNER_TEMP/minio" --address 127.0.0.1:9000 > "$RUNNER_TEMP/minio.log" 2>&1 &
-          for url in http://127.0.0.1:4443/storage/v1/b http://127.0.0.1:9000/minio/health/live http://127.0.0.1:10000/; do
-            curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors "$url"
-          done
-      - name: Create buckets and member credentials
-        run: |
-          curl --silent --fail -X POST -H 'content-type: application/json' \
-            -d '{"name":"register-test"}' "$REGISTER_TEST_GCS_URL/storage/v1/b"
-
-          cat > "$RUNNER_TEMP/member-policy.json" <<'POLICY'
-          {
-            "Version": "2012-10-17",
-            "Statement": [
-              {"Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"],
-               "Resource": ["arn:aws:s3:::register-test", "arn:aws:s3:::register-test/*"]},
-              {"Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject"],
-               "Resource": ["arn:aws:s3:::register-test/*"]}
-            ]
-          }
-          POLICY
-          export MC_CONFIG_DIR="$RUNNER_TEMP/mc"
-          mc=~/minio-bin/mc
-          $mc alias set local "$REGISTER_TEST_S3_URL" minioadmin minioadmin
-          $mc mb local/register-test
-          $mc admin policy create local register-member "$RUNNER_TEMP/member-policy.json"
-          $mc admin user add local "$REGISTER_TEST_S3_MEMBER_KEY" "$REGISTER_TEST_S3_MEMBER_SECRET"
-          $mc admin policy attach local register-member --user "$REGISTER_TEST_S3_MEMBER_KEY"
-
-          connection="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=$REGISTER_TEST_AZURE_OWNER_KEY;BlobEndpoint=$REGISTER_TEST_AZURE_URL;"
-          az storage container create --connection-string "$connection" --name register-test
-          sas=$(az storage container generate-sas --connection-string "$connection" --name register-test \
-            --permissions rcld --expiry "$(date -u -d '+1 hour' +%Y-%m-%dT%H:%MZ)" --output tsv)
-          echo "::add-mask::$sas"
-          echo "REGISTER_TEST_AZURE_MEMBER_SAS=$sas" >> "$GITHUB_ENV"
-      - run: cargo test -p register-core --test emulators -- --ignored
+  checks:
+    if: >-
+      (github.event.action != 'edited' || github.event.changes.base.ref) &&
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+       (github.base_ref == 'development' && github.event.label.name == 'all-platforms'))
+    concurrency:
+      group: ci-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: true
+    uses: ./.github/workflows/checks.yml

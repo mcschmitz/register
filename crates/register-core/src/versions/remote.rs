@@ -177,10 +177,18 @@ impl Register {
     /// this very record, as after a retried request whose first attempt had succeeded.
     pub(super) async fn create_version(&self, version: &Version) -> Result<bool> {
         let key = keys::version(version.project, version.number);
-        match self.store.create_json(&key, version).await? {
+        let created = (self.store.create_json(&key, version).await)
+            .map_err(|e| too_many_files(e, version))?;
+        match created {
             CreateOutcome::Created => Ok(true),
             CreateOutcome::AlreadyExists => self.is_stored(version).await,
         }
+    }
+
+    /// Refuses a version whose record readers would reject, before its files are uploaded.
+    pub(super) fn check_record_size(&self, version: &Version) -> Result<()> {
+        let key = keys::version(version.project, version.number);
+        (self.store.check_json_size(&key, version)).map_err(|e| too_many_files(e, version))
     }
 
     pub(super) async fn is_stored(&self, version: &Version) -> Result<bool> {
@@ -270,6 +278,15 @@ impl Register {
             .collect();
         versions.sort_unstable_by_key(|(number, _)| *number);
         Ok(versions)
+    }
+}
+
+fn too_many_files(error: StoreError, version: &Version) -> VersionsError {
+    match error {
+        StoreError::TooLarge(_) => VersionsError::TooManyFiles {
+            files: version.files.len(),
+        },
+        other => other.into(),
     }
 }
 

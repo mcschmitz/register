@@ -471,6 +471,38 @@ async fn restore_publishes_an_old_version_as_previewed_and_keeps_unpublished_con
 }
 
 #[tokio::test]
+async fn restore_whose_record_would_be_too_large_changes_nothing_in_the_folder() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    write(&alex, "Song/Song.als", "set 2");
+    publish(&alex, v1.project, "second").await;
+    let v1_size = serde_json::to_vec(&v1).unwrap().len() as u64;
+    let tight = Register::new(
+        alex.root(),
+        store.clone().with_max_json_size(v1_size),
+        alex.author().clone(),
+    );
+    write(&alex, "Song/Song.als", "set 3 draft");
+    let mut copy = tight.working_copy(v1.project).await.unwrap();
+
+    let error = (copy.restore(1, "back", &IgnoreRules::default(), &no_progress))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, VersionsError::TooManyFiles { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        project_files(&alex),
+        expect(&[("Samples/kick.wav", "kick 1"), ("Song.als", "set 3 draft")])
+    );
+    assert!(backed_up(&alex).is_empty());
+    assert_eq!(copy.checked_out().map(|v| v.number), Some(2));
+}
+
+#[tokio::test]
 async fn older_version_is_restored_on_top_of_a_damaged_latest_version() {
     let store = RemoteStore::in_memory();
     let (_alex_dir, alex) = member("Alex", &store);

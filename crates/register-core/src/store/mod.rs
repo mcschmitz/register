@@ -25,6 +25,7 @@ pub use location::{Bucket, Credential, RemoteLocation, Secret};
 #[derive(Clone)]
 pub struct RemoteStore {
     inner: Arc<dyn ObjectStore>,
+    max_json_size: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,7 +64,8 @@ pub enum StoreError {
     Io(#[from] io::Error),
 }
 
-/// Records are written by other members, so their size is not trusted.
+/// Records are written by other members, so their size is not trusted. Writing refuses what
+/// reading refuses.
 const MAX_JSON_SIZE: u64 = 32 * 1024 * 1024;
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
@@ -78,17 +80,28 @@ impl RemoteStore {
 
     pub fn new(store: Arc<dyn ObjectStore>, prefix: &str) -> Result<Self> {
         if prefix.is_empty() {
-            return Ok(Self { inner: store });
+            return Ok(Self::with(store));
         }
         let prefix = Path::parse(prefix).map_err(|e| StoreError::InvalidLocation(e.to_string()))?;
-        Ok(Self {
-            inner: Arc::new(PrefixStore::new(store, prefix)),
-        })
+        Ok(Self::with(Arc::new(PrefixStore::new(store, prefix))))
+    }
+
+    fn with(inner: Arc<dyn ObjectStore>) -> Self {
+        Self {
+            inner,
+            max_json_size: MAX_JSON_SIZE,
+        }
     }
 
     pub fn in_memory() -> Self {
+        Self::with(Arc::new(InMemory::new()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_max_json_size(self, max_json_size: u64) -> Self {
         Self {
-            inner: Arc::new(InMemory::new()),
+            max_json_size,
+            ..self
         }
     }
 
@@ -96,16 +109,28 @@ impl RemoteStore {
     pub fn local(dir: &std::path::Path) -> Result<Self> {
         let store = LocalFileSystem::new_with_prefix(dir)
             .map_err(|e| StoreError::InvalidLocation(e.to_string()))?;
-        Ok(Self {
-            inner: Arc::new(store),
-        })
+        Ok(Self::with(Arc::new(store)))
     }
 
-    pub async fn create_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<CreateOutcome> {
+    /// Fails with [`StoreError::TooLarge`] when readers would refuse the record, so a caller
+    /// can find out before doing work that depends on it.
+    pub fn check_json_size<T: Serialize>(&self, key: &Path, value: &T) -> Result<()> {
+        self.encode_json(key, value).map(drop)
+    }
+
+    fn encode_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<Vec<u8>> {
         let body = serde_json::to_vec(value).map_err(|source| StoreError::InvalidJson {
             key: key.clone(),
             source,
         })?;
+        if body.len() as u64 > self.max_json_size {
+            return Err(StoreError::TooLarge(key.clone()));
+        }
+        Ok(body)
+    }
+
+    pub async fn create_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<CreateOutcome> {
+        let body = self.encode_json(key, value)?;
         match self.create(key, body.into()).await {
             Ok(()) => Ok(CreateOutcome::Created),
             Err(StoreError::AlreadyExists(_)) => Ok(CreateOutcome::AlreadyExists),
@@ -115,13 +140,13 @@ impl RemoteStore {
 
     pub async fn read_json<T: DeserializeOwned>(&self, key: &Path) -> Result<T> {
         let object = self.inner.get(key).await.map_err(remote(key))?;
-        if object.meta.size > MAX_JSON_SIZE {
+        if object.meta.size > self.max_json_size {
             return Err(StoreError::TooLarge(key.clone()));
         }
         let mut body = object.into_stream();
         let mut bytes = Vec::new();
         while let Some(chunk) = body.try_next().await.map_err(remote(key))? {
-            if (bytes.len() + chunk.len()) as u64 > MAX_JSON_SIZE {
+            if (bytes.len() + chunk.len()) as u64 > self.max_json_size {
                 return Err(StoreError::TooLarge(key.clone()));
             }
             bytes.extend_from_slice(&chunk);

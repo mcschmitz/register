@@ -213,6 +213,14 @@ impl From<Error> for Problem {
                 "nothing-to-share",
                 "There are no changes to share.".to_owned(),
             ),
+            E::TooManyFiles { files } => (
+                "too-many-files",
+                format!(
+                    "This project has {files} files, more than Register can share as one \
+                     version. Nothing was shared. Split the folder into several projects, remove \
+                     files that don’t need to be shared, or shorten the note, then try again."
+                ),
+            ),
             E::NewerVersionExists => (
                 "newer-version-exists",
                 "Someone shared a newer version first. Get it, then try again.".to_owned(),

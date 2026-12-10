@@ -1,76 +1,4 @@
 :root {
-  --bg: #f4f6f3;
-  --side: #ebeeea;
-  --header: #eff2ee;
-  --surface: #fbfcfa;
-  --surface-2: #e4e9e3;
-  --text: #1a211c;
-  --muted: #4f5b54;
-  --dim: #5f6b64;
-  --border: #d2d9d1;
-  --border-strong: #b3bdb4;
-  --accent: #2b6a42;
-  --accent-hover: #22573a;
-  --accent-soft: #dcebdd;
-  --on-accent: #ffffff;
-  --focus: #2b6a42;
-  --primary: #25402f;
-  --primary-hover: #1b3023;
-  --on-primary: #f6f9f5;
-  --selected: #dfe8df;
-  --selected-border: #a9bfab;
-  --danger: #a1332b;
-  --danger-soft: #f8dedb;
-  --changes: #7a5000;
-  --changes-soft: #f6e8c3;
-  --ok: #2b6a42;
-  --ok-soft: #dcebdd;
-  --idle: #48575f;
-  --idle-soft: #e0e7ea;
-  --shadow: 0 1px 2px rgb(30 40 32 / 6%), 0 4px 16px rgb(30 40 32 / 6%);
-  --radius: 12px;
-  --font:
-    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #141716;
-    --side: #101211;
-    --header: #121513;
-    --surface: #1a1e1b;
-    --surface-2: #202521;
-    --text: #f2f2eb;
-    --muted: #a9afa9;
-    --dim: #8b958e;
-    --border: #343935;
-    --border-strong: #4a554c;
-    --accent: #c6eed0;
-    --accent-hover: #dcf5e2;
-    --accent-soft: #293a2c;
-    --on-accent: #18271b;
-    --focus: #c6eed0;
-    --primary: #e2e8de;
-    --primary-hover: #eef3ea;
-    --on-primary: #18271b;
-    --selected: #242d26;
-    --selected-border: #404e42;
-    --danger: #ffa39a;
-    --danger-soft: #3e2d2b;
-    --changes: #f2cf79;
-    --changes-soft: #393226;
-    --ok: #c6eed0;
-    --ok-soft: #293a2c;
-    --idle: #bdc9d1;
-    --idle-soft: #2c3336;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 24px rgb(0 0 0 / 30%);
-    color-scheme: dark;
-  }
-}
-
-:root[data-theme="dark"] {
   --bg: #141716;
   --side: #101211;
   --header: #121513;
@@ -100,6 +28,10 @@
   --idle: #bdc9d1;
   --idle-soft: #2c3336;
   --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 24px rgb(0 0 0 / 30%);
+  --radius: 12px;
+  --font:
+    -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
   color-scheme: dark;
 }
 
@@ -298,6 +230,21 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 8px;
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+
+.brand img {
+  display: block;
+  border-radius: 6px;
 }
 
 .back-link {
@@ -512,6 +459,7 @@ a {
 }
 
 @media (max-width: 480px) {
+  .brand-name,
   .hide-narrow {
     position: absolute;
     width: 1px;
@@ -895,21 +843,9 @@ a {
   place-items: center;
   flex: none;
   border-radius: 50%;
-  background: hsl(var(--hue) 45% 88%);
-  color: hsl(var(--hue) 45% 28%);
-  font-weight: 700;
-}
-
-:root[data-theme="dark"] .avatar {
   background: hsl(var(--hue) 30% 28%);
   color: hsl(var(--hue) 50% 86%);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .avatar {
-    background: hsl(var(--hue) 30% 28%);
-    color: hsl(var(--hue) 50% 86%);
-  }
+  font-weight: 700;
 }
 
 /* Files */

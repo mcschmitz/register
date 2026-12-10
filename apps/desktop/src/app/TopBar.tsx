@@ -1,6 +1,5 @@
 import { ChevronLeft } from "lucide-react";
 import type { ReactNode } from "react";
-import { ThemeSwitch } from "./theme";
 
 export function TopBar({
   back,
@@ -16,6 +15,10 @@ export function TopBar({
   return (
     <header className={className ? `topbar ${className}` : "topbar"}>
       <div className="topbar-start">
+        <span className="brand">
+          <img src="/icon.svg" alt="" width={26} height={26} />
+          <span className="brand-name">Register</span>
+        </span>
         {back && (
           <a className="back-link" href={back.href}>
             <ChevronLeft aria-hidden size={18} />
@@ -24,10 +27,7 @@ export function TopBar({
         )}
         {title}
       </div>
-      <div className="topbar-end">
-        {actions}
-        <ThemeSwitch />
-      </div>
+      <div className="topbar-end">{actions}</div>
     </header>
   );
 }

@@ -648,6 +648,11 @@ a {
   color: var(--changes);
 }
 
+.badge-folder-unavailable {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .badge-not-downloaded,
 .badge-in-trash {
   background: var(--idle-soft);

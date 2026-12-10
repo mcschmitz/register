@@ -1064,6 +1064,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     trashedAt: latest.deleted ? latest.createdAt : null,
     erasedOn: latest.deleted ? erasedOn(latest) : null,
     folder: p.local ? `${register.info.folder}/${p.name}` : null,
+    link: null,
     activity: p.activity,
   };
 }

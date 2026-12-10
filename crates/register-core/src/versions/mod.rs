@@ -140,7 +140,7 @@ impl From<io::Error> for VersionsError {
 
 impl VersionsError {
     /// `path` is relative to the register folder.
-    fn cannot_change(path: String, source: io::Error) -> Self {
+    pub(super) fn cannot_change(path: String, source: io::Error) -> Self {
         match Self::from(source) {
             Self::Io(source) => Self::CannotChangeFile { path, source },
             link => link,

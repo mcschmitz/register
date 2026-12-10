@@ -21,34 +21,80 @@ impl LinkOnTheWay {
 /// Fails with [`LinkOnTheWay`] when `folder` is a link. Run it right before working below
 /// `folder`: a link that appears after it is followed.
 pub(crate) fn refuse_link(folder: &Path) -> io::Result<()> {
-    let shown = folder.file_name().unwrap_or_default().to_string_lossy();
-    check(folder, &shown).map(drop)
+    check(folder, &name_of(folder)).map(drop)
 }
 
 /// Fails with [`LinkOnTheWay`] when `folder`, or a folder between it and `path`, is a link.
 /// `path` itself may be one. Folders that do not exist yet are not links.
 pub(crate) fn refuse_links(folder: &Path, path: &RelPath) -> io::Result<()> {
+    refuse_links_below(folder, &path.to_native(Path::new("")))
+}
+
+/// [`refuse_links`] for a path as the file system spells it, relative to `folder`.
+pub(crate) fn refuse_links_below(folder: &Path, relative: &Path) -> io::Result<()> {
     let mut native = folder.to_path_buf();
-    let mut shown = folder
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let mut shown = name_of(folder);
     if !check(&native, &shown)? {
         return Ok(());
     }
-    let mut components = path.components().peekable();
+    let mut components = relative.iter().peekable();
     while let Some(name) = components.next() {
         if components.peek().is_none() {
             break;
         }
         native.push(name);
-        shown = format!("{shown}/{name}");
+        shown = format!("{shown}/{}", name.to_string_lossy());
         if !check(&native, &shown)? {
             break;
         }
     }
     Ok(())
+}
+
+/// Opens `path` below `folder` for reading, refusing a link on the way as [`refuse_links`]
+/// does and a link at `path` itself. The last refusal happens as the file is opened, so a file
+/// swapped for a link meanwhile is not followed.
+pub(crate) fn open_inside(folder: &Path, path: &RelPath) -> io::Result<fs::File> {
+    open_below(folder, &path.to_native(Path::new("")))
+}
+
+/// [`open_inside`] for a path as the file system spells it, relative to `folder`.
+pub(crate) fn open_below(folder: &Path, relative: &Path) -> io::Result<fs::File> {
+    refuse_links_below(folder, relative)?;
+    let native = folder.join(relative);
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let no_follow = rustix::fs::OFlags::NOFOLLOW.bits();
+        options.custom_flags(i32::try_from(no_follow).map_err(io::Error::other)?);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let link = || {
+        let parts = relative.iter().map(|name| name.to_string_lossy());
+        let shown = std::iter::once(name_of(folder).into()).chain(parts);
+        io::Error::other(LinkOnTheWay(shown.collect::<Vec<_>>().join("/")))
+    };
+    match options.open(&native) {
+        Ok(file) if file.metadata()?.is_symlink() => Err(link()),
+        Ok(file) => Ok(file),
+        Err(_) if fs::symlink_metadata(&native).is_ok_and(|m| m.is_symlink()) => Err(link()),
+        Err(e) => Err(e),
+    }
+}
+
+fn name_of(folder: &Path) -> String {
+    folder
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Whether `native` exists as a folder to look into.
@@ -109,5 +155,20 @@ mod tests {
             named(&linked_project, "Song.als").as_deref(),
             Some("Linked song")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_a_link_is_not_opened() {
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("private.als"), "private").unwrap();
+        let link = project.path().join("Song.als");
+        std::os::unix::fs::symlink(outside.path().join("private.als"), &link).unwrap();
+
+        let opened = open_inside(project.path(), &RelPath::new("Song.als").unwrap());
+
+        let refused = opened.unwrap_err();
+        assert!(LinkOnTheWay::in_error(&refused).is_some(), "{refused:?}");
     }
 }

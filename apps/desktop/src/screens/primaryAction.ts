@@ -51,6 +51,7 @@ export function primaryAction(project: ProjectSummary, actions: Actions): Primar
         },
       };
     case "up-to-date":
+    case "folder-unavailable":
       return null;
   }
 }

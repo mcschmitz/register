@@ -20,7 +20,8 @@ pub use compare::{Diff, Resolution, classify, diff, three_way};
 pub use ignore::{IgnoreRules, InvalidPattern};
 #[cfg(test)]
 pub(crate) use links::link_folder;
-pub(crate) use links::{LinkOnTheWay, refuse_link, refuse_links};
+pub(crate) use links::{LinkOnTheWay, open_inside, refuse_link, refuse_links};
+use links::{open_below, refuse_links_below};
 
 #[derive(Debug)]
 pub struct Scan {
@@ -78,7 +79,7 @@ pub fn scan(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result<S
         .files
         .into_par_iter()
         .map(|(path, native)| {
-            let result = hash_with_cache(&path, &native, cache);
+            let result = hash_with_cache(root, &path, &native, cache);
             (path, result)
         })
         .collect();
@@ -139,8 +140,9 @@ pub fn glance(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result
     let mut last_modified = None;
     let mut files = Vec::with_capacity(walk.files.len());
     for (path, native) in walk.files {
-        let stamp = fs::symlink_metadata(&native)
-            .ok()
+        let relative = native.strip_prefix(root).unwrap_or(&native);
+        let stamp = (refuse_links_below(root, relative).ok())
+            .and_then(|()| fs::symlink_metadata(&native).ok())
             .filter(fs::Metadata::is_file)
             .map(|metadata| Stamp::of(&metadata));
         match stamp.and_then(|stamp| Some((stamp, cache.get(&path, stamp)?))) {
@@ -242,10 +244,13 @@ impl Walk<'_> {
 }
 
 fn hash_with_cache(
+    root: &Path,
     path: &RelPath,
     native: &Path,
     cache: &ScanCache,
 ) -> Result<(Stamp, ContentHash), HashError> {
+    let relative = native.strip_prefix(root).map_err(io::Error::other)?;
+    refuse_links_below(root, relative)?;
     let metadata = fs::symlink_metadata(native)?;
     if !metadata.is_file() {
         return Err(HashError::Changed);
@@ -253,7 +258,7 @@ fn hash_with_cache(
     let stamp = Stamp::of(&metadata);
     let hash = match cache.get(path, stamp) {
         Some(hash) => hash,
-        None => hash_file(native, stamp)?,
+        None => hash_file(open_below(root, relative)?, stamp)?,
     };
     Ok((stamp, hash))
 }

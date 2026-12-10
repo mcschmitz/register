@@ -1,7 +1,6 @@
 mod ableton;
 mod generic;
 
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -56,10 +55,7 @@ pub fn detect(folder: &Path) -> &'static dyn Profile {
 
 /// Opens files of a version that is on disk in `folder`.
 pub fn open_in(folder: &Path) -> impl Fn(&RelPath) -> io::Result<Box<dyn Read>> + '_ {
-    move |path| {
-        crate::scan::refuse_links(folder, path)?;
-        Ok(Box::new(File::open(path.to_native(folder))?) as Box<dyn Read>)
-    }
+    move |path| Ok(Box::new(crate::scan::open_inside(folder, path)?) as Box<dyn Read>)
 }
 
 /// Something the user should know before publishing. `set` is the Live Set the warning is

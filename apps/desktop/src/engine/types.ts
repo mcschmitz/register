@@ -67,7 +67,8 @@ export type ProjectStatus =
   | "local-changes"
   | "update-available"
   | "local-changes-and-update"
-  | "in-trash";
+  | "in-trash"
+  | "folder-unavailable";
 
 export interface ChangeCounts {
   added: number;
@@ -113,6 +114,8 @@ export interface ProjectSummary {
   erasedOn: string | null;
   /** The project folder, when the project is on this computer. */
   folder: string | null;
+  /** For "folder-unavailable": the shortcut in the way, relative to the register folder. */
+  link: string | null;
   /** Other members with unshared changes. */
   activity: Activity[];
 }

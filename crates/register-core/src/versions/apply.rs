@@ -14,7 +14,7 @@ use super::plan::Plan;
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath};
-use crate::scan::{self, ScanCache};
+use crate::scan::{self, LinkOnTheWay, ScanCache};
 use crate::store::{DOWNLOAD_TEMP_PREFIX, Progress, Transferred};
 
 /// One project folder and what is known about the content it may lose.
@@ -96,12 +96,14 @@ impl Target<'_> {
             }
             if !ready && let Some(file) = self.local.iter().find(|file| file.hash == hash) {
                 let (root, path, copy) = (root.to_path_buf(), file.path.clone(), dest.clone());
-                ready = tokio::task::spawn_blocking(move || {
-                    scan::refuse_links(&root, &path)?;
-                    copy_verified(&path.to_native(&root), &copy, hash)
-                })
-                .await
-                .map_err(io::Error::other)??;
+                ready =
+                    tokio::task::spawn_blocking(move || match scan::open_inside(&root, &path) {
+                        Ok(input) => copy_verified(input, &copy, hash),
+                        Err(e) if LinkOnTheWay::in_error(&e).is_some() => Err(e),
+                        Err(_) => Ok(false),
+                    })
+                    .await
+                    .map_err(io::Error::other)??;
             }
             if ready {
                 progress(Transferred {
@@ -141,13 +143,15 @@ impl Target<'_> {
             };
             match outcome {
                 Ok(Some(to)) => {
-                    moved.push((from, to));
+                    moved.push(([Some(path), copy], from, to));
                     step();
                 }
                 Ok(None) => {}
                 Err(source) => {
-                    for (from, to) in moved.iter().rev() {
-                        if is_missing(from).await {
+                    // A move back through a link that appeared meanwhile is left undone.
+                    for (inside, from, to) in moved.iter().rev() {
+                        let inside = refuse_links(root, inside.iter().flatten().copied()).await;
+                        if inside.is_ok() && is_missing(from).await {
                             let _ = tokio::fs::rename(to, from).await;
                         }
                     }
@@ -197,6 +201,7 @@ impl Target<'_> {
                 let backdated = tokio::task::spawn_blocking(move || scan::backdate(&to_backdate))
                     .await
                     .map_err(io::Error::other)?;
+                refuse_links(root, [&write.path]).await?;
                 match move_new(&source, &dest).await? {
                     true => Ok(backdated.ok()),
                     false => Err(io::Error::new(
@@ -308,12 +313,9 @@ fn holds(path: &Path, hash: ContentHash) -> bool {
         .is_ok_and(|hasher| ContentHash::from(hasher.finalize()) == hash)
 }
 
-/// Copies `source` to `dest` if its content hashes to `hash`. False when the source cannot
-/// be read or holds something else by now.
-fn copy_verified(source: &Path, dest: &Path, hash: ContentHash) -> io::Result<bool> {
-    let Ok(mut input) = fs::File::open(source) else {
-        return Ok(false);
-    };
+/// Copies `input` to `dest` if its content hashes to `hash`. False when it cannot be read or
+/// holds something else by now.
+fn copy_verified(mut input: fs::File, dest: &Path, hash: ContentHash) -> io::Result<bool> {
     let dir = dest
         .parent()
         .ok_or_else(|| io::Error::other("staging file has no folder"))?;

@@ -104,14 +104,20 @@ Deleting a file from a backup never relies on these hashes (invariant 2).
 
 Every read, move, write and deletion below a project folder first checks that neither the
 project folder nor a folder between it and the path is a link, and is refused otherwise, naming
-the link. Update, download and restore check every path they will touch once their content is
-staged and before anything moves, so a link that is already there leaves the folder as it was;
-each move checks again. Removing a backed-up file keeps it instead when a folder on its way is a
-link, and tidying up emptied folders skips them. A project folder that is itself a link is
-refused: adding or downloading into one always was, and a link put in a project folder's place
-later stops every operation on the project, freeing up space included, until the folder is back.
-The check and the operation are two steps, so a folder swapped for a link in the microseconds
-between them is still followed (`docs/threat-model.md`).
+the link. Files are read through an opener that also refuses a file that is itself a link, at
+the moment it opens it (`O_NOFOLLOW` on Linux and macOS, the reparse point itself on Windows):
+scanning hashes, Live Set reads, copies into staging and uploads. Update, download and restore
+check every path they will touch once their content is staged and before anything moves, so a
+link that is already there leaves the folder as it was; each move checks again right before it
+happens, and undoing earlier moves after a refusal leaves a file in the backup or conflict copy
+rather than moving it back through a link. Removing a backed-up file keeps it instead when a
+folder on its way is a link, and tidying up emptied folders skips them. A project folder that is
+itself a link is refused: adding or downloading into one always was, and a link put in a project
+folder's place later stops every operation on the project, freeing up space included, until the
+folder is back. The project list shows such a project as unavailable, naming the link, and lists
+the others as usual. Apart from opening files, the check and the operation are two steps, so a
+folder swapped for a link in the microseconds between them is still followed
+(`docs/threat-model.md`).
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.

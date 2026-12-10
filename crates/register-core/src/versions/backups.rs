@@ -197,12 +197,14 @@ impl BackupDir {
             .collect()
             .await;
         for file in candidates.iter().filter(|file| stored.contains(&file.hash)) {
+            if scan::refuse_links(&content, &file.path).is_err() {
+                continue;
+            }
             let native = file.path.to_native(&content);
-            let inside = scan::refuse_links(&content, &file.path).is_ok();
             let unchanged = tokio::fs::symlink_metadata(&native).await.is_ok_and(|m| {
                 m.len() == file.size && m.modified().is_ok_and(|modified| modified < started)
             });
-            if inside && unchanged && tokio::fs::remove_file(&native).await.is_ok() {
+            if unchanged && tokio::fs::remove_file(&native).await.is_ok() {
                 step();
             }
         }

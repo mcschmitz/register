@@ -423,7 +423,11 @@ impl Register {
     async fn summary(&self, copy: &mut WorkingCopy) -> Result<(ProjectSummary, Status)> {
         let folder = copy.folder();
         let rules = folder.as_deref().map(rules_for).unwrap_or_default();
-        let status = copy.status(&rules).await?;
+        let (status, link) = match copy.status(&rules).await {
+            Ok(status) => (status, None),
+            Err(VersionsError::Link(link)) => (self.status_without_folder(copy).await?, Some(link)),
+            Err(e) => return Err(e.into()),
+        };
         let latest = (self.versions)
             .read_version(copy.project(), status.latest)
             .await?;
@@ -433,6 +437,7 @@ impl Register {
         );
         let state = match status.state {
             _ if latest.deleted => ProjectStatus::InTrash,
+            _ if link.is_some() => ProjectStatus::FolderUnavailable,
             ProjectState::NotDownloaded => ProjectStatus::NotDownloaded,
             ProjectState::UpToDate => ProjectStatus::UpToDate,
             ProjectState::LocalChanges => ProjectStatus::LocalChanges,
@@ -449,9 +454,22 @@ impl Register {
             trashed_at: latest.deleted.then_some(latest.created_at),
             erased_on: self.erased_on(&latest).await?,
             folder,
+            link,
             activity: Vec::new(),
         };
         Ok((summary, status))
+    }
+
+    /// The status of a project whose folder cannot be looked into.
+    async fn status_without_folder(&self, copy: &WorkingCopy) -> Result<Status> {
+        let latest = (self.versions.latest(copy.project()).await?).ok_or(Error::ProjectNotFound)?;
+        Ok(Status {
+            state: ProjectState::UpToDate,
+            checked_out: copy.checked_out().map(|version| version.number),
+            latest,
+            changes: Diff::default(),
+            problems: Vec::new(),
+        })
     }
 
     /// From the storage's timestamp of the version that moved the project to the trash.

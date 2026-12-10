@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
+use register_core::access::LOCAL_DIR;
 use register_core::engine::{
     Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
     OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion,
@@ -134,9 +135,17 @@ struct CreatedInvite {
 #[serde(rename_all = "camelCase")]
 pub struct InviteMade {
     pub member: String,
-    /// Shown once, to be sent separately from the code.
-    pub passphrase: Option<String>,
+    /// Shown once, to be sent separately from the code. Only the window's answer serializes it.
+    #[serde(serialize_with = "expose_secret")]
+    pub passphrase: Option<Secret>,
     pub code_length: usize,
+}
+
+fn expose_secret<S: serde::Serializer>(
+    secret: &Option<Secret>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_some(&secret.as_ref().map(Secret::expose))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -363,7 +372,7 @@ impl Registers {
         let code = register.invite(name, passphrase.as_ref()).await?;
         let made = InviteMade {
             member: name.trim().to_owned(),
-            passphrase: passphrase.as_ref().map(|p| p.expose().to_owned()),
+            passphrase: passphrase.clone(),
             code_length: code.expose().len(),
         };
         *lock(&self.created) = Some(CreatedInvite {
@@ -511,8 +520,10 @@ impl Registers {
         Ok(())
     }
 
-    /// `path` if it is inside an open register, for showing in the file manager.
-    pub fn inside_open_register(&self, path: &Path) -> Result<PathBuf, Problem> {
+    /// `path`, canonical, if it is a folder the app hands out for showing in the file manager:
+    /// an open register's folder, a project folder directly inside it, or one of its backup and
+    /// leftover-download folders.
+    pub fn folder_to_show(&self, path: &Path) -> Result<PathBuf, Problem> {
         let not_there = || {
             Problem::new(
                 "folder-not-found",
@@ -520,11 +531,12 @@ impl Registers {
             )
         };
         let path = path.canonicalize().map_err(|_| not_there())?;
-        let inside = (lock(&self.entries).iter()).any(|entry| {
-            matches!(entry.state, State::Open { .. })
-                && (entry.folder.canonicalize()).is_ok_and(|root| path.starts_with(root))
-        });
-        inside.then_some(path).ok_or_else(not_there)
+        let handed_out = path.is_dir()
+            && (lock(&self.entries).iter()).any(|entry| {
+                matches!(entry.state, State::Open { .. })
+                    && (entry.folder.canonicalize()).is_ok_and(|root| is_handed_out(&root, &path))
+            });
+        handed_out.then_some(path).ok_or_else(not_there)
     }
 
     fn entry(&self, folder: PathBuf) -> Entry {
@@ -653,12 +665,37 @@ fn invite_file_name(register: &str, member: &str) -> String {
     }
 }
 
+/// On Unix the mode is set whether or not the file existed. Windows has no mode bits: a new file
+/// takes the access rules of its folder and an existing one keeps its own.
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    io::Write::write_all(&mut options.open(path)?, bytes)
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    io::Write::write_all(&mut file, bytes)
+}
+
+/// `path` and `root` are canonical.
+fn is_handed_out(root: &Path, path: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return false;
+    };
+    let Some(parts) = (inside.components())
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let in_local = |first: &str| first.eq_ignore_ascii_case(LOCAL_DIR);
+    match parts[..] {
+        [] => true,
+        [project] => !in_local(project),
+        [local, "backups"] | [local, "backups" | "staging", _] => in_local(local),
+        _ => false,
+    }
 }
 
 impl Outlets {

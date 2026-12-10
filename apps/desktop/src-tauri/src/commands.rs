@@ -149,15 +149,16 @@ pub fn forget_register(registers: State<'_, Registers>, folder: PathBuf) -> Answ
     registers.forget(&folder)
 }
 
-/// Opens a folder inside an open register in the file manager.
+/// Selects a folder the app handed out in the file manager. It is revealed, never opened: a
+/// project folder named like an application would otherwise start it.
 #[tauri::command]
 pub fn show_in_file_manager(
     app: AppHandle,
     registers: State<'_, Registers>,
     path: PathBuf,
 ) -> Answer<()> {
-    let path = registers.inside_open_register(&path)?;
-    open(app.opener().open_path(path.to_string_lossy(), None::<&str>))
+    let path = registers.folder_to_show(&path)?;
+    open(app.opener().reveal_item_in_dir(path))
 }
 
 #[tauri::command]

@@ -132,8 +132,7 @@ const BUFFER_SIZE: usize = 256 * 1024;
 
 /// Hashes the file and confirms it still matches `expected`, the stamp taken before reading,
 /// so a file another app is writing is reported rather than recorded half-written.
-pub(super) fn hash_file(path: &Path, expected: Stamp) -> Result<ContentHash, HashError> {
-    let mut file = File::open(path)?;
+pub(super) fn hash_file(mut file: File, expected: Stamp) -> Result<ContentHash, HashError> {
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0; BUFFER_SIZE];
     let mut read = 0u64;
@@ -166,6 +165,9 @@ mod tests {
 
         std::fs::write(&path, b"second save, still being written").unwrap();
 
-        assert!(matches!(hash_file(&path, stamp), Err(HashError::Changed)));
+        assert!(matches!(
+            hash_file(File::open(&path).unwrap(), stamp),
+            Err(HashError::Changed)
+        ));
     }
 }

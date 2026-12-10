@@ -90,15 +90,36 @@ version.
 
 Scanning a project folder skips operating-system junk, temporary files, `.register/`, partial
 downloads and the profile's ignore patterns (globs, case-insensitive; no `/` matches a name at
-any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links are
-not followed. Invalid names, links, unreadable files and files that change while being read are
-reported and left out of `L`; names that clash by case are reported and kept. Hashes are reused
+any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links
+(symbolic links, and junctions on Windows) are not followed and are reported even where an
+ignore rule matches their name. Invalid names, links, unreadable files and files that change
+while being read are reported and left out of `L`; names that clash by case are reported and
+kept. Hashes are reused
 while a file's size and modification time are unchanged, except for files modified in the few
 seconds before the scan. Download, update and restore set the modification time of each file
 they write to ten seconds before it was written, just before moving it into the project folder,
 and keep its hash: the folder is known to match the version without reading the files again, the
 app's own writes do not count as changes, and any later change still gives the file a new time.
 Deleting a file from a backup never relies on these hashes (invariant 2).
+
+Every read, move, write and deletion below a project folder first checks that neither the
+project folder nor a folder between it and the path is a link, and is refused otherwise, naming
+the link. Files are read through an opener that also refuses a file that is itself a link, at
+the moment it opens it (`O_NOFOLLOW` on Linux and macOS; on Windows the reparse point itself,
+and a file that is another kind of reparse point, such as a cloud placeholder, is opened again
+the normal way to be read):
+scanning hashes, Live Set reads, copies into staging and uploads. Update, download and restore
+check every path they will touch once their content is staged and before anything moves, so a
+link that is already there leaves the folder as it was; each move checks again right before it
+happens, and undoing earlier moves after a refusal leaves a file in the backup or conflict copy
+rather than moving it back through a link. Removing a backed-up file keeps it instead when a
+folder on its way is a link, and tidying up emptied folders skips them. A project folder that is
+itself a link is refused: adding or downloading into one always was, and a link put in a project
+folder's place later stops every operation on the project, freeing up space included, until the
+folder is back. The project list shows such a project as unavailable, naming the link, and lists
+the others as usual. Apart from opening files, the check and the operation are two steps, so a
+folder swapped for a link in the microseconds between them is still followed
+(`docs/threat-model.md`).
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.
@@ -237,7 +258,8 @@ recovers.
    Every problem a scan reports blocks publishing: a name that cannot be a `RelPath`, two paths
    that differ only by case, a link, an unreadable file, a file that changed while being read.
    Update leaves the paths named in those problems untouched and is refused if the newer version
-   changes one of them. A project folder is a single such name that no file system may take for
+   changes one of them. Nothing below a project folder is read, moved, written or deleted while
+   the project folder or a folder on the way is a link. A project folder is a single such name that no file system may take for
    `.register`: in any letter case, with characters HFS+ ignores, or as a Windows short name
    (`REGIST~1`). A folder about to be claimed, and the folder a local project record names, must
    not resolve to `.register` or inside it, whatever name reached it.

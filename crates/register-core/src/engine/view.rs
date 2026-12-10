@@ -104,6 +104,9 @@ pub enum ProjectStatus {
     UpdateAvailable,
     LocalChangesAndUpdate,
     InTrash,
+    /// The project folder, or a folder in it, is a link, so Register leaves it alone; see
+    /// [`ProjectSummary::link`].
+    FolderUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -188,6 +191,8 @@ pub struct ProjectSummary {
     pub erased_on: Option<DateTime<Utc>>,
     /// The project folder, when the project is on this computer.
     pub folder: Option<PathBuf>,
+    /// For [`ProjectStatus::FolderUnavailable`]: the link, relative to the register folder.
+    pub link: Option<String>,
     /// Other members with unshared changes in the project.
     pub activity: Vec<Activity>,
 }

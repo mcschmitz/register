@@ -161,7 +161,7 @@ impl BackupDir {
         };
         let content = dir.join(&self.folder);
         let started = SystemTime::now();
-        // A project folder that is a link was moved as the link; what it points to stays.
+        // Nothing is deleted through a link, not even one in the project folder's place.
         let is_folder = (tokio::fs::symlink_metadata(&content).await).is_ok_and(|m| m.is_dir());
         let scanned = {
             let content = content.clone();
@@ -197,6 +197,9 @@ impl BackupDir {
             .collect()
             .await;
         for file in candidates.iter().filter(|file| stored.contains(&file.hash)) {
+            if scan::refuse_links(&content, &file.path).is_err() {
+                continue;
+            }
             let native = file.path.to_native(&content);
             let unchanged = tokio::fs::symlink_metadata(&native).await.is_ok_and(|m| {
                 m.len() == file.size && m.modified().is_ok_and(|modified| modified < started)

@@ -201,7 +201,10 @@ A project another member, or anyone with a member key, published.
   - A folder about to be claimed, and the folder in each local project record, must not
     resolve to `.register` or inside it, whatever name reached it.
   - Updates leave links in your project folder, and everything below them, untouched, and are
-    refused when the version would change something there.
+    refused when the version would change something there. That holds for links the project's
+    ignore rules match, for junctions on Windows, and for a link put in a folder's place while
+    an update runs: each move, write and deletion checks the folders on its way first. A project
+    folder that is itself a link is refused.
   - Local files that would be replaced are moved to backups first.
 - **Set files:**
   - Read up to 512 MB unpacked and 1024 elements deep, with no entity expansion.
@@ -243,6 +246,7 @@ A project another member, or anyone with a member key, published.
 | Custom S3 and Azure addresses in invite codes | Accepted: the code carries only its own key, `http` is refused, the host is shown before joining, and it is now the host actually used. A crafted code gains nothing a stranger's own bucket would not. |
 | Real keychain prompts in signed and unsigned builds | Not checked; needs a manual run on macOS and Windows. |
 | A file saved at the destination between the check and the move is replaced | Fixed on Linux and macOS: the move itself refuses an existing destination. On Windows, and on file systems that cannot refuse (FAT, exFAT, some network drives), the check stays, leaving microseconds. Linking and then removing the source was rejected on Windows: when another program holds the file open, as Live does with samples, the link succeeds but neither name can be removed, leaving a second name for the user's file in a backup where today the move fails cleanly. |
+| A folder replaced by a link between the check and the file operation | Accepted: every read, move, write and deletion below a project folder checks the folders on its way just before it runs, which leaves microseconds in which a folder swapped for a link is followed. Files are opened for reading so that a file that is itself a link is refused in the same step. On Windows that holds only for files that are no reparse point at all: a file that is another kind of reparse point, such as a OneDrive placeholder or a deduplicated file, is opened a second time the normal way so that the system serves its content, which leaves the same microseconds for those files. Only a program running as the user can do that, and it can change those files directly. Closing the gap would mean doing every operation relative to an open folder that cannot be swapped (`openat2` on Linux, the `NOFOLLOW_ANY` flags on macOS, handle-relative calls on Windows) instead of by path; that is not done. |
 | The command line and the app on one register | Fixed: work on a project holds an exclusive lock on `.register/locks/<project id>`; the other process waits. A background check holds it while it reads changed files, seconds for a large new recording; showing the project list holds each project's lock across a few storage requests; downloads and updates hold it until they finish. Where the file system cannot lock, the processes are not kept apart. |
 | Single-instance and focus switching in a real window | Not checked here. |
 

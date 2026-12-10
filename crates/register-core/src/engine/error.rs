@@ -114,6 +114,12 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    /// `0` is relative to the register folder.
+    #[error(
+        "{0:?} is a link to another place, so Register leaves what is behind it alone; put the \
+         folder itself there, then try again"
+    )]
+    Link(String),
     #[error("{} changed while it was being shared; try again", .0.display())]
     FileChanged(PathBuf),
     #[error("some files of the project are no longer stored")]
@@ -214,6 +220,7 @@ impl From<VersionsError> for Error {
             E::FolderInUse(folder) => Self::FolderNotEmpty(folder),
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },
+            E::Link(path) => Self::Link(path),
             E::MissingContent => Self::MissingContent,
             E::DamagedVersion { number, reason, .. } => Self::DamagedVersion { number, reason },
             E::UnsupportedFormat { number, .. } => Self::NewerVersionFormat { number },

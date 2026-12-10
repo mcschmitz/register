@@ -1,6 +1,7 @@
 mod cache;
 mod compare;
 mod ignore;
+mod links;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,6 +18,10 @@ pub use cache::ScanCache;
 pub(crate) use cache::backdate;
 pub use compare::{Diff, Resolution, classify, diff, three_way};
 pub use ignore::{IgnoreRules, InvalidPattern};
+#[cfg(test)]
+pub(crate) use links::link_folder;
+pub(crate) use links::{LinkOnTheWay, open_inside, refuse_link, refuse_links};
+use links::{open_below, refuse_links_below};
 
 #[derive(Debug)]
 pub struct Scan {
@@ -43,7 +48,8 @@ pub enum Problem {
     NameClash {
         paths: Vec<RelPath>,
     },
-    /// A symbolic link or junction. It is not followed.
+    /// A symbolic link or junction, also where an ignore rule matches its name. It is not
+    /// followed.
     Link {
         path: RelPath,
     },
@@ -73,7 +79,7 @@ pub fn scan(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result<S
         .files
         .into_par_iter()
         .map(|(path, native)| {
-            let result = hash_with_cache(&path, &native, cache);
+            let result = hash_with_cache(root, &path, &native, cache);
             (path, result)
         })
         .collect();
@@ -134,8 +140,9 @@ pub fn glance(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result
     let mut last_modified = None;
     let mut files = Vec::with_capacity(walk.files.len());
     for (path, native) in walk.files {
-        let stamp = fs::symlink_metadata(&native)
-            .ok()
+        let relative = native.strip_prefix(root).unwrap_or(&native);
+        let stamp = (refuse_links_below(root, relative).ok())
+            .and_then(|()| fs::symlink_metadata(&native).ok())
             .filter(fs::Metadata::is_file)
             .map(|metadata| Stamp::of(&metadata));
         match stamp.and_then(|stamp| Some((stamp, cache.get(&path, stamp)?))) {
@@ -183,8 +190,9 @@ impl Walk<'_> {
         let file_name = entry.file_name();
         let display = join(&file_name.to_string_lossy());
         let file_type = entry.file_type();
+        let is_link = file_type.as_ref().is_ok_and(fs::FileType::is_symlink);
         let is_folder = file_type.as_ref().is_ok_and(|t| t.is_dir());
-        if self.rules.is_ignored(&display, is_folder) {
+        if !is_link && self.rules.is_ignored(&display, is_folder) {
             return;
         }
 
@@ -236,10 +244,13 @@ impl Walk<'_> {
 }
 
 fn hash_with_cache(
+    root: &Path,
     path: &RelPath,
     native: &Path,
     cache: &ScanCache,
 ) -> Result<(Stamp, ContentHash), HashError> {
+    let relative = native.strip_prefix(root).map_err(io::Error::other)?;
+    refuse_links_below(root, relative)?;
     let metadata = fs::symlink_metadata(native)?;
     if !metadata.is_file() {
         return Err(HashError::Changed);
@@ -247,7 +258,7 @@ fn hash_with_cache(
     let stamp = Stamp::of(&metadata);
     let hash = match cache.get(path, stamp) {
         Some(hash) => hash,
-        None => hash_file(native, stamp)?,
+        None => hash_file(open_below(root, relative)?, stamp)?,
     };
     Ok((stamp, hash))
 }
@@ -480,22 +491,28 @@ mod tests {
         assert_eq!(reported, ["Mix: final", "what?.wav"]);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn links_are_reported_and_not_followed() {
+    fn links_are_reported_even_when_ignored_and_not_followed() {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         write(outside.path(), "secret.wav", "outside");
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("Linked")).unwrap();
+        link_folder(outside.path(), &dir.path().join("Linked"));
+        link_folder(outside.path(), &dir.path().join("Backup"));
+        let rules = IgnoreRules::new(["Backup"]).unwrap();
 
-        let scan = scan_dir(dir.path());
+        let scan = scan(dir.path(), &rules, &ScanCache::default()).unwrap();
 
         assert_eq!(scan.files, []);
         assert_eq!(
             scan.problems,
-            [Problem::Link {
-                path: rel("Linked")
-            }]
+            [
+                Problem::Link {
+                    path: rel("Backup")
+                },
+                Problem::Link {
+                    path: rel("Linked")
+                }
+            ]
         );
     }
 

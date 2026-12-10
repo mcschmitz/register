@@ -4,6 +4,7 @@ import {
   FilePen,
   FileMinus,
   FilePlus,
+  FolderX,
   Sparkles,
   Trash2,
   X,
@@ -81,6 +82,7 @@ export const statusText: Record<ProjectStatus, string> = {
   "update-available": "New version",
   "local-changes-and-update": "New version + your changes",
   "in-trash": "In the trash",
+  "folder-unavailable": "Folder unavailable",
 };
 
 const statusIcon: Record<ProjectStatus, LucideIcon> = {
@@ -90,6 +92,7 @@ const statusIcon: Record<ProjectStatus, LucideIcon> = {
   "update-available": Sparkles,
   "local-changes-and-update": Sparkles,
   "in-trash": Trash2,
+  "folder-unavailable": FolderX,
 };
 
 export function StatusBadge({ status }: { status: ProjectStatus }) {

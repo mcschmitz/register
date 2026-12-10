@@ -264,6 +264,13 @@ impl From<Error> for Problem {
                      again."
                 ),
             ),
+            E::Link(path) => (
+                "link",
+                format!(
+                    "“{path}” is a shortcut to a folder somewhere else, so Register won’t change \
+                     anything inside it. Put the real folder in its place, then try again."
+                ),
+            ),
             E::FileChanged(path) => (
                 "file-changed",
                 format!(

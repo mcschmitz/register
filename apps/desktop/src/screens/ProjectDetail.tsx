@@ -257,6 +257,14 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
           working. Get it first; your {plural(changed, "changed file")} stay in your folder.
         </p>
       );
+    case "folder-unavailable":
+      return (
+        <p>
+          “{project.link}” is a shortcut to a folder somewhere else, so Register won’t change
+          anything inside it. Put the real folder in its place, then Register picks the project up
+          again.
+        </p>
+      );
     case "not-downloaded":
       return (
         <p>

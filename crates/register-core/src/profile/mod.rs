@@ -1,7 +1,6 @@
 mod ableton;
 mod generic;
 
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -44,6 +43,9 @@ const PROFILES: &[&dyn Profile] = &[&Ableton];
 /// The first specific profile that recognises `folder`, or [`Generic`]. Nothing stores the
 /// choice: it is made again from the folder on every scan, so every member's app agrees on it.
 pub fn detect(folder: &Path) -> &'static dyn Profile {
+    if crate::scan::refuse_link(folder).is_err() {
+        return &Generic;
+    }
     PROFILES
         .iter()
         .copied()
@@ -53,7 +55,7 @@ pub fn detect(folder: &Path) -> &'static dyn Profile {
 
 /// Opens files of a version that is on disk in `folder`.
 pub fn open_in(folder: &Path) -> impl Fn(&RelPath) -> io::Result<Box<dyn Read>> + '_ {
-    move |path| Ok(Box::new(File::open(path.to_native(folder))?) as Box<dyn Read>)
+    move |path| Ok(Box::new(crate::scan::open_inside(folder, path)?) as Box<dyn Read>)
 }
 
 /// Something the user should know before publishing. `set` is the Live Set the warning is

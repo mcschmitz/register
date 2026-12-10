@@ -13,7 +13,7 @@ use super::{
 };
 use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, RelPath, Version};
-use crate::scan::{Diff, IgnoreRules, Problem, ScanCache};
+use crate::scan::{self, Diff, IgnoreRules, Problem, ScanCache};
 use crate::store::Progress;
 
 #[derive(Debug)]
@@ -291,15 +291,15 @@ impl WorkingCopy {
             }
             let mut backup = BackupDir::new(&self.register.root, &folder);
             let moved = match backup.folder().await {
-                Ok(dest) => tokio::fs::rename(&path, dest).await,
+                Ok(dest) => match scan::refuse_link(&path) {
+                    Ok(()) => tokio::fs::rename(&path, dest).await,
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             if let Err(source) = moved {
                 backup.discard_if_empty().await;
-                return Err(VersionsError::CannotChangeFile {
-                    path: folder,
-                    source,
-                });
+                return Err(VersionsError::cannot_change(folder, source));
             }
             step();
             let known = hashes(&base.files).collect();

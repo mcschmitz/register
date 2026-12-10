@@ -19,7 +19,8 @@ use tauri_plugin_notification::NotificationExt;
 pub use notices::{Announcement, Notice, Target};
 pub use problem::Problem;
 pub use registers::{
-    Announcer, Event, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable,
+    Announcer, Event, InviteMade, InvitePart, OwnerAccessReplaced, RegisterEntry, Registers,
+    Unavailable,
 };
 
 /// How the app was started.
@@ -114,6 +115,9 @@ pub fn run(mode: Mode) {
             commands::check_setup_code,
             commands::forget_setup_code,
             commands::create_register,
+            commands::open_owner_access_setup,
+            commands::check_owner_setup_code,
+            commands::replace_owner_access,
             commands::check_invite,
             commands::forget_invite,
             commands::join_register,

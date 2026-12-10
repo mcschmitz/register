@@ -288,4 +288,24 @@ describe("App", () => {
     expect(setNotifications).toHaveBeenCalledWith(false);
     expect(await screen.findByRole("checkbox", { name: /Notify me/ })).not.toBeChecked();
   });
+
+  it("leads an owner without access to a new setup code that the window lets go of", async () => {
+    const { engine, user } = renderApp("#/");
+    const check = vi.spyOn(engine, "checkOwnerSetupCode");
+    const replace = vi.spyOn(engine, "replaceOwnerAccess");
+    await user.click(await screen.findByRole("link", { name: "Replace owner access…" }));
+    await user.click(await screen.findByRole("button", { name: "Open Google Cloud" }));
+    expect(await screen.findByText(/--replace-owner-key register-k3x9q2mz/)).toBeInTheDocument();
+    await user.type(
+      screen.getByLabelText("New setup code"),
+      "register-setup1-abcdefghijklmnopqrstuvwxyz",
+    );
+    await user.click(screen.getByRole("button", { name: "Replace owner access" }));
+
+    const folder = "/Users/mia/Registers/Tour Mixes";
+    expect(check).toHaveBeenCalledWith(folder, "register-setup1-abcdefghijklmnopqrstuvwxyz");
+    expect(replace).toHaveBeenCalledWith(folder);
+    expect(await screen.findByRole("heading", { name: "Tour Mixes" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("New setup code")).not.toBeInTheDocument();
+  });
 });

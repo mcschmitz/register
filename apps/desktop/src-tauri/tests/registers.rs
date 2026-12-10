@@ -259,3 +259,33 @@ async fn keeps_the_notification_setting_on_this_computer() {
     assert!(!computer(storage.path(), home.path()).notifications());
     assert!(computer(storage.path(), other.path()).notifications());
 }
+
+#[tokio::test]
+async fn an_owner_who_lost_access_gets_the_register_back_from_the_list() {
+    let (storage, home, files) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let app = computer(storage.path(), home.path());
+    let folder = picked(&app, files.path().join("Band"));
+    let band = (app.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+        .await
+        .unwrap();
+    drop(app);
+    std::fs::remove_file(home.path().join("keys").join(band.id.to_string())).unwrap();
+    let app = computer(storage.path(), home.path());
+    let [RegisterEntry::Unavailable { reason, .. }] = &app.list()[..] else {
+        panic!("expected one unavailable register");
+    };
+    assert_eq!(*reason, Unavailable::OwnerAccessLost);
+
+    let elsewhere = app.replace_owner_access(files.path()).await.unwrap_err();
+    let replaced = app.replace_owner_access(&folder).await.unwrap();
+
+    assert_eq!(elsewhere.kind, "register-not-open");
+    assert_eq!(replaced.register.id, band.id);
+    assert!(replaced.storage_problems.is_empty());
+    assert!(matches!(&app.list()[..], [RegisterEntry::Open { .. }]));
+    app.members(band.id).await.unwrap();
+}

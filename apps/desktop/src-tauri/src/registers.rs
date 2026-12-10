@@ -9,7 +9,7 @@ use chrono::Utc;
 use register_core::engine::{
     Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
     OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion,
-    Storage, TrashRetention, local,
+    Storage, StorageSetup, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +79,8 @@ pub enum Unavailable {
     FolderMissing,
     /// The keychain no longer has access for it.
     NoAccess,
+    /// The owner's register, without the owner's access: it can be replaced.
+    OwnerAccessLost,
     Damaged,
 }
 
@@ -129,6 +131,15 @@ struct CreatedInvite {
     passphrase: Option<Secret>,
 }
 
+/// After the owner's access was replaced.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerAccessReplaced {
+    pub register: RegisterInfo,
+    /// What the storage's settings lack, in plain words.
+    pub storage_problems: Vec<String>,
+}
+
 /// What the window learns about an invite it asked for. The code itself stays here.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +169,8 @@ pub struct Registers {
     invite: Mutex<Option<PendingInvite>>,
     /// Kept between checking a setup code and creating the register, for the same reason.
     setup: Mutex<Option<OwnerSetup>>,
+    /// The same for replacing the owner's access to the register in a folder.
+    replacement: Mutex<Option<(PathBuf, OwnerSetup)>>,
     created: Mutex<Option<CreatedInvite>>,
     preferences_file: PathBuf,
     outlets: Arc<Outlets>,
@@ -195,6 +208,7 @@ impl Registers {
             picked: Mutex::default(),
             invite: Mutex::default(),
             setup: Mutex::default(),
+            replacement: Mutex::default(),
             created: Mutex::default(),
             preferences_file,
             outlets: Arc::new(outlets),
@@ -309,6 +323,69 @@ impl Registers {
 
     pub fn forget_setup_code(&self) {
         *lock(&self.setup) = None;
+        *lock(&self.replacement) = None;
+    }
+
+    /// For the owner of the register in `folder`, which is in the list: how to get a setup code
+    /// that replaces their access.
+    pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup, Problem> {
+        let folder = self.listed(folder)?;
+        Ok(self.engine.owner_access_setup(&folder)?)
+    }
+
+    /// Keeps a setup code for [`Self::replace_owner_access`] in `folder` until the next check.
+    pub fn check_owner_setup_code(&self, folder: &Path, code: &str) -> Result<(), Problem> {
+        *lock(&self.replacement) = None;
+        let folder = self.listed(folder)?;
+        if self.trial {
+            return Err(Problem::trial_only());
+        }
+        let setup = OwnerSetup::parse(code).map_err(Error::from)?;
+        *lock(&self.replacement) = Some((folder, setup));
+        Ok(())
+    }
+
+    /// Makes the setup code last checked for `folder` this computer's owner access to its
+    /// register, and opens the register with it; a trial needs no code. The code is kept when
+    /// this fails, to try again.
+    pub async fn replace_owner_access(
+        &self,
+        folder: &Path,
+    ) -> Result<OwnerAccessReplaced, Problem> {
+        let folder = self.listed(folder)?;
+        let setup = match self.trial {
+            true => local::setup(),
+            false => match &*lock(&self.replacement) {
+                Some((checked, setup)) if *checked == folder => setup.clone(),
+                _ => {
+                    return Err(Problem::new(
+                        "setup-code-invalid",
+                        "Paste the new setup code again.",
+                    ));
+                }
+            },
+        };
+        let replaced = self.engine.replace_owner_access(&folder, &setup).await?;
+        *lock(&self.replacement) = None;
+        let info = replaced.register.info();
+        {
+            let mut entries = lock(&self.entries);
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.folder == folder) {
+                // The register was opened with the old access; its monitor stops with it.
+                let control = self.start_monitor(&replaced.register);
+                entry.state = State::Open {
+                    register: Box::new(replaced.register),
+                    control,
+                };
+            }
+        }
+        self.saved();
+        Ok(OwnerAccessReplaced {
+            register: info,
+            storage_problems: (replaced.storage_problems.iter())
+                .map(ToString::to_string)
+                .collect(),
+        })
     }
 
     /// Creates a register in the storage of the setup code last checked; a trial needs none.
@@ -540,6 +617,7 @@ impl Registers {
                 let reason = match e {
                     Error::NotARegister(_) => Unavailable::FolderMissing,
                     Error::NotJoined | Error::PasswordStorageDamaged => Unavailable::NoAccess,
+                    Error::OwnerAccessMissing => Unavailable::OwnerAccessLost,
                     _ => Unavailable::Damaged,
                 };
                 State::Unavailable(reason, e.into())
@@ -604,6 +682,14 @@ impl Registers {
         // it at the next start.
         let _ = write_atomically(&self.list_file, &SavedList { folders });
         self.outlets.send(Event::RegistersChanged);
+    }
+
+    /// `folder` if it is a register in the list, open or not.
+    fn listed(&self, folder: &Path) -> Result<PathBuf, Problem> {
+        (lock(&self.entries).iter())
+            .find(|entry| entry.folder == folder)
+            .map(|entry| entry.folder.clone())
+            .ok_or_else(Problem::not_open)
     }
 
     fn picked(&self, folder: &Path) -> Result<PathBuf, Problem> {

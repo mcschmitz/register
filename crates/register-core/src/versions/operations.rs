@@ -302,13 +302,8 @@ impl WorkingCopy {
                 });
             }
             step();
-            let cache = self
-                .state
-                .as_ref()
-                .map(|s| s.cache.clone())
-                .unwrap_or_default();
             let known = hashes(&base.files).collect();
-            kept = (backup.settle(&self.register, self.project, &known, &cache)).await?;
+            kept = (backup.settle(&self.register, self.project, &known)).await?;
         }
         remove_staging(&self.register.root, self.project).await?;
         self.state = None;
@@ -445,16 +440,12 @@ impl WorkingCopy {
         version: Version,
         progress: Progress<'_>,
     ) -> Result<Applied> {
-        let cache = (self.state.as_ref())
-            .map(|state| state.cache.clone())
-            .unwrap_or_default();
         let target = Target {
             register: &self.register,
             project: self.project,
             folder: &prepared.folder,
             local: &prepared.local,
             known: &prepared.known,
-            cache: &cache,
         };
         let (backup, placed) = target.apply(&prepared.plan, progress).await?;
         step();

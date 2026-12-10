@@ -27,7 +27,6 @@ pub(super) struct Target<'a> {
     pub local: &'a [FileEntry],
     /// Content from these versions may be deleted once its blob is confirmed to exist.
     pub known: &'a HashSet<ContentHash>,
-    pub cache: &'a ScanCache,
 }
 
 impl Target<'_> {
@@ -64,7 +63,7 @@ impl Target<'_> {
         let tidied = tidied.await.map_err(io::Error::other)?;
         tidied.map_err(|(path, source)| self.cannot_change(&path, source))?;
         step();
-        let backup = (backup.settle(self.register, self.project, self.known, self.cache)).await?;
+        let backup = (backup.settle(self.register, self.project, self.known)).await?;
         Ok((backup, placed))
     }
 
@@ -85,9 +84,16 @@ impl Target<'_> {
         let mut downloads = Vec::new();
         for (hash, size) in needed {
             let dest = staging.join(hash.to_string());
-            let mut ready = tokio::fs::symlink_metadata(&dest)
+            let leftover = tokio::fs::symlink_metadata(&dest)
                 .await
                 .is_ok_and(|m| m.is_file() && m.len() == size);
+            let mut ready = false;
+            if leftover {
+                let staged = dest.clone();
+                ready = tokio::task::spawn_blocking(move || holds(&staged, hash))
+                    .await
+                    .map_err(io::Error::other)?;
+            }
             if !ready && let Some(file) = self.local.iter().find(|file| file.hash == hash) {
                 let (root, path, copy) = (root.to_path_buf(), file.path.clone(), dest.clone());
                 ready = tokio::task::spawn_blocking(move || {
@@ -292,6 +298,14 @@ async fn is_missing(path: &Path) -> bool {
     tokio::fs::symlink_metadata(path)
         .await
         .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
+/// Whether `path` can be read and its content hashes to `hash`.
+fn holds(path: &Path, hash: ContentHash) -> bool {
+    let mut hasher = blake3::Hasher::new();
+    fs::File::open(path)
+        .and_then(|file| hasher.update_reader(file))
+        .is_ok_and(|hasher| ContentHash::from(hasher.finalize()) == hash)
 }
 
 /// Copies `source` to `dest` if its content hashes to `hash`. False when the source cannot

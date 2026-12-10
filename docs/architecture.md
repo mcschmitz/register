@@ -98,6 +98,7 @@ seconds before the scan. Download, update and restore set the modification time 
 they write to ten seconds before it was written, just before moving it into the project folder,
 and keep its hash: the folder is known to match the version without reading the files again, the
 app's own writes do not count as changes, and any later change still gives the file a new time.
+Deleting a file from a backup never relies on these hashes (invariant 2).
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.
@@ -224,10 +225,13 @@ recovers.
    once, before any member's next erase pass.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
-   is moved there first; it is deleted only when its content, read after the move, belongs to a
-   version the operation involves, its blob exists, and it has not changed since it was read.
+   is moved there first; it is deleted only when its content, read from the file after the move
+   (not taken from the scan cache), belongs to a version the operation involves, its blob exists,
+   and it has not changed since it was read.
 3. Every download is verified against its hash, written to a temporary file and renamed into
-   place. It stops once more bytes arrive than the version lists for the file.
+   place. It stops once more bytes arrive than the version lists for the file. Content an
+   interrupted run left in `.register/staging/` is read and hashed again before it is used, and
+   fetched again when it does not match.
 4. Paths from manifests are `RelPath`s: relative, no `..`, valid on macOS, Windows and Linux.
    Every problem a scan reports blocks publishing: a name that cannot be a `RelPath`, two paths
    that differ only by case, a link, an unreadable file, a file that changed while being read.

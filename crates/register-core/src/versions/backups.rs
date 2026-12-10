@@ -146,14 +146,15 @@ impl BackupDir {
     }
 
     /// Deletes the files whose content is confirmed as stored in the register and returns
-    /// what is left. A file is kept when its content is not in `known`, its blob is missing,
-    /// the check fails, or it changed after it was read.
+    /// what is left. Every file is read for this: the project's scan cache would vouch for
+    /// a file replaced by other content of the same size and time. A file is kept when its
+    /// content is not in `known`, its blob is missing, the check fails, or it changed after
+    /// it was read.
     pub async fn settle(
         self,
         register: &Register,
         project: ProjectId,
         known: &HashSet<ContentHash>,
-        cache: &ScanCache,
     ) -> Result<Option<Backup>> {
         let Some(dir) = self.dir else {
             return Ok(None);
@@ -163,9 +164,10 @@ impl BackupDir {
         // A project folder that is a link was moved as the link; what it points to stays.
         let is_folder = (tokio::fs::symlink_metadata(&content).await).is_ok_and(|m| m.is_dir());
         let scanned = {
-            let (content, cache) = (content.clone(), cache.clone());
+            let content = content.clone();
             tokio::task::spawn_blocking(move || {
-                is_folder.then(|| scan::scan(&content, &IgnoreRules::default(), &cache))
+                let unread = ScanCache::default();
+                is_folder.then(|| scan::scan(&content, &IgnoreRules::default(), &unread))
             })
             .await
             .map_err(io::Error::other)?

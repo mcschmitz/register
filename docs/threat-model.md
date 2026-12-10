@@ -48,7 +48,8 @@ until the owner removes them.
   - A copied code can stay in clipboard history (Windows can sync it to other devices) and in
     chat history.
   - A saved invite file is owner-only on Linux and macOS. On Windows it takes the access rules of
-    the folder it is saved in, so anyone who can read that folder can read it. The dialog says so.
+    the folder it is saved in, so anyone who can read that folder can read it, and a replaced file keeps its earlier
+    readers. The dialog says so.
   - The command line writes the code to a file it creates and never prints it, so it stays out of
     terminal scrollback and logs.
 - **Afterwards:** [After a leaked invite](#after-a-leaked-invite).

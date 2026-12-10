@@ -102,3 +102,58 @@ fn invite_leaves_an_existing_file_alone_and_makes_no_member() {
     let members = register(home.path(), &["-C", &folder, "members"]);
     assert!(!String::from_utf8(members.stdout).unwrap().contains("Alex"));
 }
+
+#[test]
+fn invite_with_an_unusable_passphrase_leaves_no_member_and_no_file() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = owner_register(home.path());
+    let file = home.path().join("alex.txt");
+    let invited = Command::new(env!("CARGO_BIN_EXE_register"))
+        .arg("--local-storage")
+        .arg(home.path().join("storage"))
+        .arg("--local-keychain")
+        .arg(home.path().join("keys"))
+        .args([
+            "-C",
+            &folder,
+            "invite",
+            "Alex",
+            "--file",
+            file.to_str().unwrap(),
+        ])
+        .env("REGISTER_PASSPHRASE", "")
+        .output()
+        .unwrap();
+    assert!(!invited.status.success());
+    assert!(!file.exists());
+    let members = register(home.path(), &["-C", &folder, "members"]);
+    assert!(!String::from_utf8(members.stdout).unwrap().contains("Alex"));
+}
+
+#[cfg(unix)]
+#[test]
+fn invite_refuses_a_file_name_that_is_not_text_before_making_a_member() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    let folder = owner_register(home.path());
+    let file = home
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"alex-\xff.txt"));
+    for json in [false, true] {
+        let invited = Command::new(env!("CARGO_BIN_EXE_register"))
+            .arg("--local-storage")
+            .arg(home.path().join("storage"))
+            .arg("--local-keychain")
+            .arg(home.path().join("keys"))
+            .args(["-C", &folder])
+            .args(json.then_some("--json"))
+            .args(["invite", "Alex", "--file"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(invited.status.code(), Some(1));
+        assert!(!file.exists());
+    }
+    let members = register(home.path(), &["-C", &folder, "members"]);
+    assert!(!String::from_utf8(members.stdout).unwrap().contains("Alex"));
+}

@@ -186,7 +186,8 @@ function InviteReady({ register, made }: { register: RegisterInfo; made: InviteM
       </div>
       {!savesPrivateFiles && (
         <p className="muted small">
-          A saved file can be read by anyone who can open the folder you save it in.
+          Choose a folder only you can read. If you replace an existing file, anyone who could read
+          it before can read the invite.
         </p>
       )}
       {done.saved && (

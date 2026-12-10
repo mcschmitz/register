@@ -258,9 +258,27 @@ impl Register {
     /// For the owner: creates access for a new member and returns their invite code. With a
     /// passphrase the code only opens with it.
     pub async fn invite(&self, name: &str, passphrase: Option<&Secret>) -> Result<InviteCode> {
+        Ok(self.invite_member(name, passphrase).await?.1)
+    }
+
+    /// Like [`Self::invite`], and also returns the new member's id so a caller that fails to
+    /// deliver the code can revoke exactly that access. A passphrase that cannot be used
+    /// revokes it here.
+    pub async fn invite_member(
+        &self,
+        name: &str,
+        passphrase: Option<&Secret>,
+    ) -> Result<(MemberId, InviteCode)> {
         let provisioner = self.provisioner()?;
         let invite = provision::invite(&self.config, name, &*provisioner).await?;
-        Ok(invite.encode(passphrase)?)
+        let member = invite.member.id;
+        match invite.encode(passphrase) {
+            Ok(code) => Ok((member, code)),
+            Err(error) => {
+                let _ = provisioner.revoke(member).await;
+                Err(error.into())
+            }
+        }
     }
 
     /// For the owner: the members who have access.

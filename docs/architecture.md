@@ -380,13 +380,15 @@ attempt keeps it, so the owner can try again once Google applies a new key. An i
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
 dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
 set to owner-only even when the person chose an existing file; on Windows the file keeps the
-access rules of its folder, or its own if it existed, and the dialog says that anyone who can
-open that folder can read it). A passphrase is made up by the app,
+access rules of its folder, or its own if it existed, and the dialog says to choose a folder only
+the person can read and that replacing a file leaves its earlier readers with access). A passphrase is made up by the app,
 16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
 and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
 permissions of its own. The command line's `invite NAME --file FILE` creates FILE (owner-only
 on Unix, and it must not exist yet) before making the member, writes the code there and prints
-only the file's path, also with `--json`. Only the owner sees the People screen, where members
+only the file's path, also with `--json`. A file name that is not UTF-8 is refused first; if the
+code cannot be written, the new member is revoked again and the error says so, or names the
+member to revoke when that fails too. Only the owner sees the People screen, where members
 are invited and their access removed. The trash retention chosen when creating a register is written as its first
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.

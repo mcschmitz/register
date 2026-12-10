@@ -533,18 +533,36 @@ async fn on_register(
             out.print(&json!({}), |_| "Removed".into());
         }
         Command::Invite { name, file } => {
+            let shown = file
+                .to_str()
+                .ok_or_else(|| Failure("the file name must be plain text (UTF-8)".into()))?;
             let mut target = create_private(file)?;
-            let written = match register.invite(name, passphrase().as_ref()).await {
-                Ok(code) => writeln!(target, "{}", code.expose()),
+            let (member, code) = match register.invite_member(name, passphrase().as_ref()).await {
+                Ok(made) => made,
                 Err(error) => {
                     drop(target);
                     let _ = std::fs::remove_file(file);
                     return Err(error.into());
                 }
             };
-            written.map_err(|e| Failure(format!("could not write {}: {e}", file.display())))?;
-            out.print(&json!({ "file": file }), |_| {
-                format!("Wrote the invite code to {}", file.display())
+            if let Err(error) =
+                writeln!(target, "{}", code.expose()).and_then(|()| target.sync_all())
+            {
+                drop(target);
+                let _ = std::fs::remove_file(file);
+                return Err(Failure(match register.revoke(member).await {
+                    Ok(()) => {
+                        format!("could not write {shown}: {error}. The new access was removed.")
+                    }
+                    Err(revoke) => format!(
+                        "could not write {shown}: {error}. The new access could not be removed \
+                         either ({revoke}); remove member {} with `register revoke`.",
+                        member.0
+                    ),
+                }));
+            }
+            out.print(&json!({ "file": shown }), |_| {
+                format!("Wrote the invite code to {shown}")
             });
         }
         Command::Members => {

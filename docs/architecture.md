@@ -409,6 +409,14 @@ is kept in `preferences.json` in the app's data folder (the keychain folder in a
 holds for this computer only. When the system refuses notifications the window still shows
 everything.
 
+Release builds that were given an update address and the update key's public half (see
+`docs/releasing.md`) look for a newer version when the app starts and every 12 hours, through
+Tauri's updater, which Rust calls; the window has no updater permissions of its own. A newer
+version is announced in the window and installed only when the person agrees, after its signature
+has been checked against that key and found to name the announced version; the app then
+restarts. Other builds never look and say so in the settings. The version number lives only in
+the workspace `Cargo.toml`.
+
 `--local-storage` and `--local-keychain` start a trial: a folder stands in for the bucket, real
 setup and invite codes are refused, the window says so, and the list of registers is kept in the
 keychain folder, so each simulated computer has its own. Creating a register or replacing the owner's access

@@ -47,6 +47,8 @@ const COMMANDS: &[&str] = &[
     "storage_usage",
     "preview_erase",
     "erase",
+    "check_for_update",
+    "install_update",
     "notification_settings",
     "set_notifications",
 ];

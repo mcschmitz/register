@@ -33,4 +33,6 @@ moon toolchain plugins.
   updated with new commits. Pull requests targeting `main` also run full Linux, macOS and
   Windows checks and the storage emulator suite on Linux.
   Code touching paths, file metadata or the keychain must work on all three.
-- The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch.
+- The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag
+  must match the version in `Cargo.toml` and also gets a draft release. `docs/releasing.md`
+  covers signing, updates and their secrets.

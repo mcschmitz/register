@@ -17,7 +17,15 @@ export interface Member {
 export interface AppInfo {
   /** Started with a local folder standing in for the online storage. */
   trial: boolean;
+  version: string;
+  /** False for builds made without an update address: they never look for newer versions. */
+  checksForUpdates: boolean;
 }
+
+export type UpdateCheck =
+  | { state: "off" }
+  | { state: "up-to-date" }
+  | { state: "available"; version: string; notes: string | null };
 
 export type StorageProvider = "google" | "amazon" | "azure";
 
@@ -547,6 +555,11 @@ export interface Engine {
   previewErase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
   /** For the owner: erases a project in the trash for good. */
   erase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
+
+  checkForUpdate(): Promise<UpdateCheck>;
+  /** Installs the version the last check found and restarts the app; resolves only when that
+   * fails to start. */
+  installUpdate(): Promise<undefined>;
 
   notificationSettings(): Promise<NotificationSettings>;
   /** Turning them on asks the system for permission where it expects to be asked. */

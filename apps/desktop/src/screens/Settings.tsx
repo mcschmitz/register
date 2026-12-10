@@ -10,6 +10,7 @@ import type {
 } from "../engine/types";
 import { describeStorage, formatSize, plural } from "../format";
 import { Notice, Skeleton, errorMessage } from "../ui/ui";
+import { AboutApp } from "./AboutApp";
 import { ReplaceOwnerAccess, WhenToReplace } from "./ReplaceOwnerAccess";
 import { RetentionSelect, describeRetention } from "./trashRetention";
 
@@ -44,6 +45,7 @@ export function Settings({ register }: { register: RegisterInfo }) {
           <OwnerAccess register={register} />
         </section>
       )}
+      <AboutApp />
     </main>
   );
 }

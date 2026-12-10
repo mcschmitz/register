@@ -50,6 +50,8 @@
     "allow-storage-usage",
     "allow-preview-erase",
     "allow-erase",
+    "allow-check-for-update",
+    "allow-install-update",
     "allow-notification-settings",
     "allow-set-notifications"
   ]

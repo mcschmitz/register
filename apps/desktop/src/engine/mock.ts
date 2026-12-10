@@ -147,7 +147,12 @@ export class MockEngine implements Engine {
   }
 
   appInfo(): Promise<AppInfo> {
-    return this.settle({ trial: this.trial, version: "0.1.0", checksForUpdates: true });
+    return this.settle({
+      trial: this.trial,
+      version: "0.1.0",
+      checksForUpdates: true,
+      savesPrivateFiles: true,
+    });
   }
 
   listRegisters(): Promise<RegisterEntry[]> {

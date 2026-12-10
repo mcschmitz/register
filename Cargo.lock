@@ -4496,6 +4496,7 @@ dependencies = [
  "register-core",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "ulid",
 ]

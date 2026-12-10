@@ -32,6 +32,7 @@ pub struct AppInfo {
     trial: bool,
     version: String,
     checks_for_updates: bool,
+    saves_private_files: bool,
 }
 
 #[tauri::command]
@@ -44,6 +45,7 @@ pub fn app_info(
         trial: registers.is_trial(),
         version: app.package_info().version.to_string(),
         checks_for_updates: updates.enabled(),
+        saves_private_files: cfg!(unix),
     }
 }
 

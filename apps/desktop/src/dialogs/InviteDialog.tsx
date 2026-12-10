@@ -16,7 +16,7 @@ export function InviteDialog({
 }) {
   const engine = useEngine();
   const [name, setName] = useState("");
-  const [withPassphrase, setWithPassphrase] = useState(false);
+  const [withPassphrase, setWithPassphrase] = useState(true);
   const [made, setMade] = useState<InviteMade | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -117,13 +117,19 @@ export function InviteDialog({
             }}
           />
           <span>
-            <strong>Also protect it with a passphrase</strong>
+            <strong>Protect it with a passphrase</strong>
             <span id={ids.passHint} className="muted small">
-              Register makes one up. You send it a different way than the code, so the code alone
-              isn’t enough to get in.
+              Register makes one up. Send it a different way than the code, a phone call for
+              example, so the code alone isn’t enough to get in.
             </span>
           </span>
         </label>
+        {!withPassphrase && (
+          <Notice tone="warn" icon={CircleAlert}>
+            Without a passphrase, anyone who gets the code can join {register.name} as{" "}
+            {name.trim() || "this person"} and see everything in it, until you remove their access.
+          </Notice>
+        )}
         {error !== null && (
           <Notice tone="problem" icon={CircleAlert}>
             {errorMessage(error)}
@@ -136,7 +142,7 @@ export function InviteDialog({
 
 function InviteReady({ register, made }: { register: RegisterInfo; made: InviteMade }) {
   const engine = useEngine();
-  const { trial } = useAppInfo();
+  const { trial, savesPrivateFiles } = useAppInfo();
   const [done, setDone] = useState<Partial<Record<InvitePart | "saved", string>>>({});
   const [error, setError] = useState<unknown>(null);
 
@@ -178,6 +184,12 @@ function InviteReady({ register, made }: { register: RegisterInfo; made: InviteM
           Save as file…
         </button>
       </div>
+      {!savesPrivateFiles && (
+        <p className="muted small">
+          Choose a folder only you can read. If you replace an existing file, anyone who could read
+          it before can read the invite.
+        </p>
+      )}
       {done.saved && (
         <p className="muted small" role="status">
           Saved as “{done.saved}”.
@@ -206,8 +218,9 @@ function InviteReady({ register, made }: { register: RegisterInfo; made: InviteM
         </section>
       )}
       <p className="muted small">
-        Whoever has this code{made.passphrase ? " and the passphrase" : ""} can open {register.name}{" "}
-        as {made.member} until you remove their access.
+        {made.passphrase
+          ? `Whoever has this code and the passphrase can join ${register.name} as ${made.member} and see everything in it, until you remove their access.`
+          : `Whoever gets this code can join ${register.name} as ${made.member} and see everything in it, until you remove their access.`}
         {trial && " In this trial it works only in another trial window on this computer."}
       </p>
       {error !== null && (

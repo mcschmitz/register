@@ -260,7 +260,11 @@ owner's app offers the trash setting; a member's key could write one too.
 
 An invite code is the register's location plus that member's credential, encoded as one string
 and optionally protected by a passphrase. Whoever holds it has that member's access until the
-owner revokes it; revoking deletes the credential at the provider.
+owner revokes it; revoking deletes the credential at the provider. The app says so wherever it
+shows invite codes: the join screen, the invite dialog and the People screen. The invite dialog
+starts with the passphrase on, tells the owner to send it a different way than the code, and
+warns when it is turned off. The command line writes the code to a file it creates and never
+prints it (see below).
 
 The code is `register1-` followed by base32 of the register's id and name, its location, the
 member's id and name and the credential, with a checksum against copy mistakes; letter case and
@@ -381,11 +385,16 @@ attempt keeps it, so the owner can try again once Google applies a new key. An i
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
 dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
 set to owner-only even when the person chose an existing file; on Windows the file keeps the
-access rules of its folder, or its own if it existed). A passphrase is made up by the app,
+access rules of its folder, or its own if it existed, and the dialog says to choose a folder only
+the person can read and that replacing a file leaves its earlier readers with access). A passphrase is made up by the app,
 16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
 and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
-permissions of its own. Only the owner sees the People screen, where members are invited and
-their access removed. The trash retention chosen when creating a register is written as its first
+permissions of its own. The command line's `invite NAME --file FILE` creates FILE (owner-only
+on Unix, and it must not exist yet) before making the member, writes the code there and prints
+only the file's path, also with `--json`. A file name that is not UTF-8 is refused first; if the
+code cannot be written, the new member is revoked again and the error says so, or names the
+member to revoke when that fails too. Only the owner sees the People screen, where members
+are invited and their access removed. The trash retention chosen when creating a register is written as its first
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.
 

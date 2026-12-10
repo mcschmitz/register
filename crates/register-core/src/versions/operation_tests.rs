@@ -742,6 +742,73 @@ async fn unreadable_paths_are_left_alone_and_stop_an_update_that_changes_them() 
 }
 
 #[tokio::test]
+async fn update_refuses_a_folder_that_became_a_link_and_leaves_everything_as_it_was() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let v1 = add_song(&alex).await;
+    let mut copy = check_out_song(&bo, &v1).await;
+    write(&alex, "Song/Samples/kick.wav", "kick 2");
+    write(&alex, "Song/Samples/snare.wav", "snare");
+    publish(&alex, v1.project, "").await;
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(library.path().join("kick.wav"), "my kick").unwrap();
+    let samples = bo.root().join("Song/Samples");
+    let swapped = std::sync::Once::new();
+    let swap_while_downloading = |_| {
+        swapped.call_once(|| {
+            std::fs::remove_dir_all(&samples).unwrap();
+            crate::scan::link_folder(library.path(), &samples);
+        });
+    };
+
+    let update = copy
+        .update(
+            2,
+            &Choices::new(),
+            &IgnoreRules::default(),
+            &swap_while_downloading,
+        )
+        .await;
+
+    assert!(
+        matches!(&update, Err(VersionsError::Link(path)) if path == "Song/Samples"),
+        "{update:?}"
+    );
+    assert_eq!(contents(library.path()), expect(&[("kick.wav", "my kick")]));
+    assert_eq!(project_files(&bo)["Song.als"], "set 1");
+    assert_eq!(bo.backups().await.unwrap(), []);
+    assert_eq!(copy.checked_out(), Some(&v1));
+}
+
+#[tokio::test]
+async fn a_project_folder_that_is_a_link_is_refused() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let v1 = add_song(&alex).await;
+    let mut copy = check_out_song(&bo, &v1).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let moved = elsewhere.path().join("Song");
+    std::fs::rename(bo.root().join("Song"), &moved).unwrap();
+    crate::scan::link_folder(&moved, &bo.root().join("Song"));
+
+    let freed = copy.free_up_space(true, &rules).await;
+
+    assert!(
+        matches!(&freed, Err(VersionsError::Link(path)) if path == "Song"),
+        "{freed:?}"
+    );
+    assert_eq!(
+        contents(&moved),
+        expect(&[("Samples/kick.wav", "kick 1"), ("Song.als", "set 1")])
+    );
+    assert!(bo.root().join("Song").is_symlink());
+    assert_eq!(copy.checked_out(), Some(&v1));
+}
+
+#[tokio::test]
 async fn update_whose_result_has_names_differing_only_by_case_is_refused() {
     let store = RemoteStore::in_memory();
     let (_alex_dir, alex) = member("Alex", &store);

@@ -42,6 +42,7 @@ impl Target<'_> {
     ) -> Result<(Option<Backup>, ScanCache)> {
         let root = self.register.root.join(self.folder);
         let staging = self.stage(&root, &plan.writes, progress).await?;
+        refuse_links_in(&root, plan).await?;
         let mut backup = BackupDir::new(&self.register.root, self.folder);
         self.move_aside(&root, plan, &mut backup).await?;
         let placed = self
@@ -88,11 +89,13 @@ impl Target<'_> {
                 .await
                 .is_ok_and(|m| m.is_file() && m.len() == size);
             if !ready && let Some(file) = self.local.iter().find(|file| file.hash == hash) {
-                let source = file.path.to_native(root);
-                let copy = dest.clone();
-                ready = tokio::task::spawn_blocking(move || copy_verified(&source, &copy, hash))
-                    .await
-                    .map_err(io::Error::other)??;
+                let (root, path, copy) = (root.to_path_buf(), file.path.clone(), dest.clone());
+                ready = tokio::task::spawn_blocking(move || {
+                    scan::refuse_links(&root, &path)?;
+                    copy_verified(&path.to_native(&root), &copy, hash)
+                })
+                .await
+                .map_err(io::Error::other)??;
             }
             if ready {
                 progress(Transferred {
@@ -118,8 +121,13 @@ impl Target<'_> {
         for (path, copy) in renames.chain(displaced) {
             let from = path.to_native(root);
             let to = match copy {
-                Some(copy) => Ok(copy.to_native(root)),
-                None => backup.path_for(path).await,
+                Some(copy) => refuse_links(root, [path, copy])
+                    .await
+                    .map(|()| copy.to_native(root)),
+                None => match refuse_links(root, [path]).await {
+                    Ok(()) => backup.path_for(path).await,
+                    Err(e) => Err(e),
+                },
             };
             let outcome = match to {
                 Ok(to) => move_new(&from, &to).await.map(|done| done.then_some(to)),
@@ -168,6 +176,7 @@ impl Target<'_> {
                 *left
             });
             let moved = async {
+                refuse_links(root, [&write.path]).await?;
                 if !is_missing(&dest).await {
                     move_new(&dest, &backup.path_for(&write.path).await?).await?;
                 }
@@ -202,10 +211,7 @@ impl Target<'_> {
     }
 
     fn cannot_change(&self, path: &RelPath, source: io::Error) -> VersionsError {
-        VersionsError::CannotChangeFile {
-            path: format!("{}/{path}", self.folder),
-            source,
-        }
+        VersionsError::cannot_change(format!("{}/{path}", self.folder), source)
     }
 }
 
@@ -213,6 +219,30 @@ pub(super) const STAGING: &str = "staging";
 
 pub(super) fn staging_dir(root: &Path, project: ProjectId) -> PathBuf {
     root.join(LOCAL_DIR).join(STAGING).join(project.to_string())
+}
+
+/// Refuses the whole plan before anything is moved, so that a link already there leaves the
+/// folder as it was. Each move checks again for links that appear in the meantime.
+async fn refuse_links_in(root: &Path, plan: &Plan) -> io::Result<()> {
+    let copies = plan.copies.iter().flat_map(|(from, to)| [from, to]);
+    let writes = plan.writes.iter().map(|write| &write.path);
+    let paths: Vec<RelPath> = (copies.chain(&plan.displaced).chain(writes))
+        .cloned()
+        .collect();
+    refuse_links(root, &paths).await
+}
+
+async fn refuse_links<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a RelPath>,
+) -> io::Result<()> {
+    let root = root.to_path_buf();
+    let paths: Vec<RelPath> = paths.into_iter().cloned().collect();
+    tokio::task::spawn_blocking(move || {
+        (paths.iter()).try_for_each(|path| scan::refuse_links(&root, path))
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 /// Renames `from` to `to`, which must not exist yet, creating its folder. False when `from`
@@ -319,6 +349,7 @@ fn match_folder_case(root: &Path, written: &[RelPath]) -> Result<(), (RelPath, i
         };
         let parent = parent.map_or_else(|| root.to_path_buf(), |parent| parent.to_native(root));
         let fail = |source| (path.clone(), source);
+        scan::refuse_links(root, &path).map_err(fail)?;
         let names: Vec<String> = fs::read_dir(&parent)
             .map_err(fail)?
             .filter_map(|entry| Some(entry.ok()?.file_name().to_str()?.nfc().collect()))
@@ -338,6 +369,9 @@ fn match_folder_case(root: &Path, written: &[RelPath]) -> Result<(), (RelPath, i
 /// Removes the folders that removing files left empty, up to the project folder.
 fn remove_emptied_folders(root: &Path, removed: &[RelPath]) {
     for path in removed {
+        if scan::refuse_links(root, path).is_err() {
+            continue;
+        }
         let mut folder = path.to_native(root);
         while folder.pop() && folder != root && fs::remove_dir(&folder).is_ok() {}
     }

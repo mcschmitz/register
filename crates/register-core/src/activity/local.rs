@@ -50,12 +50,13 @@ pub(super) async fn inspect(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (rules, glance) = tokio::task::spawn_blocking(move || {
+        scan::refuse_link(&path)?;
         let rules = profile::detect(&path).ignore_rules();
         let glance = scan::glance(&path, &rules, &cache);
-        (rules, glance)
+        Ok::<_, io::Error>((rules, glance))
     })
     .await
-    .map_err(io::Error::other)?;
+    .map_err(io::Error::other)??;
     let glance = match glance {
         Ok(glance) => glance,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

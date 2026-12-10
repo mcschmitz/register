@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io;
 use std::path::Path;
 use std::sync::PoisonError;
 
@@ -7,7 +8,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError, project_name};
 use crate::model::{FORMAT_VERSION, FileEntry, ProjectId, Version};
-use crate::scan::{Diff, diff};
+use crate::scan::{self, Diff, diff};
 use crate::store::{CreateOutcome, Progress, StoreError, keys};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,6 +203,12 @@ impl Register {
         files: &[FileEntry],
         progress: Progress<'_>,
     ) -> Result<()> {
+        let (root, paths) = (folder.to_path_buf(), files.to_vec());
+        tokio::task::spawn_blocking(move || {
+            (paths.iter()).try_for_each(|file| scan::refuse_links(&root, &file.path))
+        })
+        .await
+        .map_err(io::Error::other)??;
         let mut seen = HashSet::new();
         let blobs: Vec<_> = files
             .iter()

@@ -191,20 +191,23 @@ impl Register {
         (self.store.check_json_size(&key, version)).map_err(|e| self.record_error(e, version))
     }
 
-    /// Tells a record that is too large because of its file list from one a long note tips over.
+    /// A long note is to blame only when the record would fit with a note of one byte, the
+    /// shortest the app accepts; otherwise only fewer files help.
     fn record_error(&self, error: StoreError, version: &Version) -> VersionsError {
         let StoreError::TooLarge(key) = error else {
             return error.into();
         };
-        let without_note = Version {
-            message: String::new(),
-            ..version.clone()
+        let size = match self.store.json_size(&key, version) {
+            Ok(size) => size,
+            Err(e) => return e.into(),
         };
-        match self.store.check_json_size(&key, &without_note) {
-            Ok(()) => VersionsError::NoteTooLong,
-            Err(_) => VersionsError::TooManyFiles {
+        let note = serde_json::to_string(&version.message).map_or(0, |note| note.len() as u64 - 2);
+        if size - note < self.store.max_json_size() {
+            VersionsError::NoteTooLong
+        } else {
+            VersionsError::TooManyFiles {
                 files: version.files.len(),
-            },
+            }
         }
     }
 

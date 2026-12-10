@@ -115,10 +115,27 @@ impl RemoteStore {
     /// Fails with [`StoreError::TooLarge`] when readers would refuse the record, so a caller
     /// can find out before doing work that depends on it.
     pub fn check_json_size<T: Serialize>(&self, key: &Path, value: &T) -> Result<()> {
-        self.encode_json(key, value).map(drop)
+        if self.json_size(key, value)? > self.max_json_size {
+            return Err(StoreError::TooLarge(key.clone()));
+        }
+        Ok(())
     }
 
-    fn encode_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<Vec<u8>> {
+    /// How many bytes the record takes once encoded, without keeping the encoding.
+    pub fn json_size<T: Serialize>(&self, key: &Path, value: &T) -> Result<u64> {
+        let mut counter = ByteCounter(0);
+        serde_json::to_writer(&mut counter, value).map_err(|source| StoreError::InvalidJson {
+            key: key.clone(),
+            source,
+        })?;
+        Ok(counter.0)
+    }
+
+    pub fn max_json_size(&self) -> u64 {
+        self.max_json_size
+    }
+
+    pub async fn create_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<CreateOutcome> {
         let body = serde_json::to_vec(value).map_err(|source| StoreError::InvalidJson {
             key: key.clone(),
             source,
@@ -126,11 +143,6 @@ impl RemoteStore {
         if body.len() as u64 > self.max_json_size {
             return Err(StoreError::TooLarge(key.clone()));
         }
-        Ok(body)
-    }
-
-    pub async fn create_json<T: Serialize>(&self, key: &Path, value: &T) -> Result<CreateOutcome> {
-        let body = self.encode_json(key, value)?;
         match self.create(key, body.into()).await {
             Ok(()) => Ok(CreateOutcome::Created),
             Err(StoreError::AlreadyExists(_)) => Ok(CreateOutcome::AlreadyExists),
@@ -217,6 +229,19 @@ impl RemoteStore {
 impl fmt::Debug for RemoteStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "RemoteStore({})", self.inner)
+    }
+}
+
+struct ByteCounter(u64);
+
+impl io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

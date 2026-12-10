@@ -35,7 +35,9 @@ Two things limit the damage in the bucket:
 
 ### Someone who gets an invite code
 
-**Without a passphrase**, the code is the member key.
+**Without a passphrase**, the code is the member key. The app starts every invite with a
+passphrase and says plainly that an unprotected code lets whoever holds it join as that member
+until the owner removes them.
 
 - **They can:** join, read everything, and do whatever a hostile member can (next section).
 - **Prevents:** the code reaches only this bucket and does not reveal the owner key.
@@ -45,6 +47,11 @@ Two things limit the damage in the bucket:
   - Reads are not logged, so assume they have every project.
   - A copied code can stay in clipboard history (Windows can sync it to other devices) and in
     chat history.
+  - A saved invite file is owner-only on Linux and macOS. On Windows it takes the access rules of
+    the folder it is saved in, so anyone who can read that folder can read it, and a replaced file keeps its earlier
+    readers. The dialog says so.
+  - The command line writes the code to a file it creates and never prints it, so it stays out of
+    terminal scrollback and logs.
 - **Afterwards:** [After a leaked invite](#after-a-leaked-invite).
 
 **With a passphrase**, they also need the passphrase.
@@ -143,11 +150,15 @@ Malware running as the user.
 - **Limits:** every change to accounts, keys, bucket access and bucket settings is in the audit
   log for 400 days, so you can see what they changed.
 - **Not covered:**
-  - **The app cannot take a replacement owner key yet.** After you delete the leaked one, your
-    own app can no longer open the register. Members are not affected.
+  - Replacing needs the register's folder, with its `.register` folder, on one of your
+    computers. If the only copy was on the lost computer, restore it from a backup first.
+  - Keys the holder made for member accounts, and accounts they created, stay until you remove
+    them (step 3 of the recovery).
   - Making the owner key narrower (so that it can only grant the member role and only create
     keys for member accounts) is not done.
-- **Afterwards:** [Replace the owner key](#replace-the-owner-key).
+- **Afterwards:** [Replace the owner key](#replace-the-owner-key). That deletes every key of
+  the owner account, including any the holder made for it, and gives your app a new one once
+  the app has checked that the new setup code is for the same storage and register.
 
 ### A crafted invite or setup code
 
@@ -164,7 +175,9 @@ Anyone can make a code without a passphrase that points at their own storage.
   - Plain `http` is refused.
   - A code is read only up to 128 KiB, unpacked to at most 64 KiB, and checked like any input
     from a stranger.
-  - It cannot replace a register this computer already joined.
+  - It cannot replace the access of a register this computer already joined. Joining again, from
+    that register's folder, takes only a code for the same register in the same storage, and
+    only once that storage, read with the new key, holds that register.
 - **Limits:** a crafted passphrase-protected code can make the app spend up to about 16 times
   the time and memory of opening a real one, once.
 - **Not covered:** your judgement. What you share there is theirs, and what they publish is a
@@ -190,7 +203,10 @@ A project another member, or anyone with a member key, published.
   - A folder about to be claimed, and the folder in each local project record, must not
     resolve to `.register` or inside it, whatever name reached it.
   - Updates leave links in your project folder, and everything below them, untouched, and are
-    refused when the version would change something there.
+    refused when the version would change something there. That holds for links the project's
+    ignore rules match, for junctions on Windows, and for a link put in a folder's place while
+    an update runs: each move, write and deletion checks the folders on its way first. A project
+    folder that is itself a link is refused.
   - Local files that would be replaced are moved to backups first.
 - **Set files:**
   - Read up to 512 MB unpacked and 1024 elements deep, with no entity expansion.
@@ -232,7 +248,9 @@ A project another member, or anyone with a member key, published.
 | Custom S3 and Azure addresses in invite codes | Accepted: the code carries only its own key, `http` is refused, the host is shown before joining, and it is now the host actually used. A crafted code gains nothing a stranger's own bucket would not. |
 | Real keychain prompts in signed and unsigned builds | Not checked; needs a manual run on macOS and Windows. |
 | A file saved at the destination between the check and the move is replaced | Fixed on Linux and macOS: the move itself refuses an existing destination. On Windows, and on file systems that cannot refuse (FAT, exFAT, some network drives), the check stays, leaving microseconds. Linking and then removing the source was rejected on Windows: when another program holds the file open, as Live does with samples, the link succeeds but neither name can be removed, leaving a second name for the user's file in a backup where today the move fails cleanly. |
+| A folder replaced by a link between the check and the file operation | Accepted: every read, move, write and deletion below a project folder checks the folders on its way just before it runs, which leaves microseconds in which a folder swapped for a link is followed. Files are opened for reading so that a file that is itself a link is refused in the same step. On Windows that holds only for files that are no reparse point at all: a file that is another kind of reparse point, such as a OneDrive placeholder or a deduplicated file, is opened a second time the normal way so that the system serves its content, which leaves the same microseconds for those files. Only a program running as the user can do that, and it can change those files directly. Closing the gap would mean doing every operation relative to an open folder that cannot be swapped (`openat2` on Linux, the `NOFOLLOW_ANY` flags on macOS, handle-relative calls on Windows) instead of by path; that is not done. |
 | The command line and the app on one register | Fixed: work on a project holds an exclusive lock on `.register/locks/<project id>`; the other process waits. A background check holds it while it reads changed files, seconds for a large new recording; showing the project list holds each project's lock across a few storage requests; downloads and updates hold it until they finish. Where the file system cannot lock, the processes are not kept apart. |
+| Files above 32 MiB are uploaded without the create-only condition | Accepted: smaller files are written with a create that refuses an existing key, larger ones go up in parts and the storage finishes them without it, so a file already stored under that hash could be replaced. Only a member acting in bad faith could exploit that, and a member can delete and replace anything anyway (the owner's decision of 2026-12-09 lets members delete). A replaced file is caught on download: content that does not match its hash is refused. How real storage treats finishing a multipart upload over an existing key was not measured; making the finish conditional per provider is open (#14 has the S3 finding). |
 | Single-instance and focus switching in a real window | Not checked here. |
 
 ## Recovery
@@ -252,7 +270,10 @@ A project another member, or anyone with a member key, published.
 
 1. Remove the member the invite was for, as above. An invite nobody used yet appears in People
    too.
-2. Make a new invite with a passphrase, and send the passphrase another way.
+2. Make a new invite with a passphrase (the app's default), and send the passphrase another way.
+   The member pastes it in Register under "Join again with a new invite code" for the register
+   (with the command line, in the register folder: `register join-again`), keeping their folder.
+   It works only for this register and its storage.
 3. See what the leaked key did. Use the commands in `setup/google/README.md` under "Who
    changed what", adding `AND protoPayload.authenticationInfo.principalEmail:"m-<member id>"`
    with the id in lower case.
@@ -296,8 +317,9 @@ For files deleted some other way, step 2 alone brings them back.
 Do this if the owner's computer is lost or the key may have leaked. In Cloud Shell, with
 `ADMIN=register-admin@PROJECT.iam.gserviceaccount.com`:
 
-1. **Stop the key.** `gcloud iam service-accounts disable $ADMIN` stops every key of the owner
-   account at once.
+1. **Stop the key at once** if you want time for steps 2 and 3 first:
+   `gcloud iam service-accounts disable $ADMIN` stops every key of the owner account. Members go
+   on working; your own app reports that the storage refused your owner access.
 2. **See what was changed.** Every account, key and access change it made:
 
    ```bash
@@ -319,12 +341,21 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    - **Bucket settings:**
      `gcloud storage buckets describe gs://BUCKET --format="yaml(soft_delete_policy,public_access_prevention,uniform_bucket_level_access)"`
      must show 7 days or more of soft delete, `enforced` and `true`. Restore what is missing
-     with `gcloud storage buckets update`.
-4. **Delete the old keys.** List them with
-   `gcloud iam service-accounts keys list --iam-account=$ADMIN --managed-by=user` and delete
-   each with `gcloud iam service-accounts keys delete`.
-5. **Bring your own app back.** The app cannot take a new owner key yet (see "A lost or leaked
-   owner key"), so keep the account disabled until it can. Members go on working.
+     with `gcloud storage buckets update`. Your app also lists what is missing once step 4 is
+     done.
+4. **Give your app a new key.** In Register, open the register's Settings and choose "Replace
+   owner access"; when Register cannot open the register, the list of registers offers it
+   instead. It opens Cloud Shell and shows one command. The command deletes every key of the
+   owner account, turns the account back on if step 1 turned it off, makes one new key and
+   prints a setup code; it changes nothing in the storage or the members' accounts. Paste the
+   code into Register. It works only for this register's storage, and replaces what your app
+   held before only once the new key has opened the register, and refuses a key that Google says
+   cannot list, add or remove members or change the bucket's access. When Google cannot be asked
+   (for a project set up before the setup script turned on its Resource Manager API), the key is
+   accepted and Register says that it could not confirm this. If the command was run twice,
+   only the last code works. With the command line, in the register folder:
+   `register replace-owner-access --steps` shows the command, and
+   `register replace-owner-access` reads the code from standard input.
 
 ### Turn on the record of who changed files
 
@@ -343,8 +374,14 @@ Nothing above was tried against a real Google project. These come from Google's 
 - that data-write logs are off by default;
 - how long logs are kept and what they cost;
 - how `gcloud storage restore` treats wildcards;
-- how long access changes take to apply.
+- how long access changes take to apply;
+- that a deleted key or a turned-off account is refused within minutes, and that a new key
+  works within a minute;
+- how Google answers the app's question which rights a key holds on the bucket and on a service
+  account, which replacing the owner key relies on (the `Google Cloud` workflow checks that the
+  owner key passes and a member key does not, but has not run since).
 
-The commands were not run. File-system behaviour behind the name rules was not tried either: how
+The commands were not run. The setup script's `--replace-owner-key` mode ran only against a
+stand-in for `gcloud`. File-system behaviour behind the name rules was not tried either: how
 Windows short names, HFS+ and case-insensitive APFS resolve names. The checks that resolve
 folders with the file system are there for the cases the rules miss.

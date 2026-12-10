@@ -44,13 +44,41 @@ impl RemoteStore {
         if self.exists(&key).await? {
             return Ok(Uploaded::AlreadyPresent);
         }
-        let mut reader = tokio::fs::File::open(file).await?;
+        let reader = tokio::fs::File::open(file).await?;
+        self.store_blob(&key, reader, file, hash, progress).await
+    }
+
+    /// Like [`upload_blob`](Self::upload_blob), reading `reader`, which the caller opened from
+    /// `file`.
+    pub async fn upload_opened_blob(
+        &self,
+        project: ProjectId,
+        reader: tokio::fs::File,
+        file: &FsPath,
+        hash: ContentHash,
+        progress: Progress<'_>,
+    ) -> Result<Uploaded> {
+        let key = keys::blob(project, &hash);
+        if self.exists(&key).await? {
+            return Ok(Uploaded::AlreadyPresent);
+        }
+        self.store_blob(&key, reader, file, hash, progress).await
+    }
+
+    async fn store_blob(
+        &self,
+        key: &Path,
+        mut reader: tokio::fs::File,
+        file: &FsPath,
+        hash: ContentHash,
+        progress: Progress<'_>,
+    ) -> Result<Uploaded> {
         let size = reader.metadata().await?.len();
         let uploaded = if size <= MULTIPART_THRESHOLD {
-            self.upload_whole(&key, &mut reader, file, hash, progress)
+            self.upload_whole(key, &mut reader, file, hash, progress)
                 .await
         } else {
-            self.upload_parts(&key, &mut reader, file, hash, progress)
+            self.upload_parts(key, &mut reader, file, hash, progress)
                 .await
         };
         match uploaded {
@@ -58,7 +86,7 @@ impl RemoteStore {
             Err(StoreError::AlreadyExists(_)) => Ok(Uploaded::AlreadyPresent),
             // A member may not overwrite, so a blob someone else stored in the
             // meantime is refused rather than reported as existing.
-            Err(StoreError::PermissionDenied(_)) if self.exists(&key).await? => {
+            Err(StoreError::PermissionDenied(_)) if self.exists(key).await? => {
                 Ok(Uploaded::AlreadyPresent)
             }
             Err(e) => Err(e),

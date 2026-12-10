@@ -265,27 +265,12 @@ function RunStep({
   onBack: () => void;
   onNext: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
   return (
     <>
       <p>
         Copy this command, click into the dark panel on the Google page, paste it and press Enter.
       </p>
-      <div className="setup-command">
-        <code>{setup.command}</code>
-        <button
-          type="button"
-          className="button button-small"
-          onClick={() => {
-            void navigator.clipboard.writeText(setup.command).then(() => {
-              setCopied(true);
-            });
-          }}
-        >
-          {copied ? <Check aria-hidden size={16} /> : <Copy aria-hidden size={16} />}
-          {copied ? "Copied" : "Copy command"}
-        </button>
-      </div>
+      <SetupCommand command={setup.command} />
       <h3>What happens there</h3>
       <ol className="expect-list">
         <li>
@@ -542,6 +527,27 @@ function DetailsStep({
         </button>
       </Footer>
     </form>
+  );
+}
+
+export function SetupCommand({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="setup-command">
+      <code>{command}</code>
+      <button
+        type="button"
+        className="button button-small"
+        onClick={() => {
+          void navigator.clipboard.writeText(command).then(() => {
+            setCopied(true);
+          });
+        }}
+      >
+        {copied ? <Check aria-hidden size={16} /> : <Copy aria-hidden size={16} />}
+        {copied ? "Copied" : "Copy command"}
+      </button>
+    </div>
   );
 }
 

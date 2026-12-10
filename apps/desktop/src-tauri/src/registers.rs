@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
+use register_core::access::LOCAL_DIR;
 use register_core::engine::{
     Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
-    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion,
-    Storage, TrashRetention, local,
+    MemberRights, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings,
+    SharedVersion, Storage, StorageSetup, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +80,8 @@ pub enum Unavailable {
     FolderMissing,
     /// The keychain no longer has access for it.
     NoAccess,
+    /// The owner's register, without the owner's access: it can be replaced.
+    OwnerAccessLost,
     Damaged,
 }
 
@@ -129,14 +132,34 @@ struct CreatedInvite {
     passphrase: Option<Secret>,
 }
 
+/// After the owner's access was replaced.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerAccessReplaced {
+    pub register: RegisterInfo,
+    /// What the storage's settings lack, in plain words.
+    pub storage_problems: Vec<String>,
+    /// False when the provider could not be asked whether the new access may invite and remove
+    /// people.
+    pub members_confirmed: bool,
+}
+
 /// What the window learns about an invite it asked for. The code itself stays here.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InviteMade {
     pub member: String,
-    /// Shown once, to be sent separately from the code.
-    pub passphrase: Option<String>,
+    /// Shown once, to be sent separately from the code. Only the window's answer serializes it.
+    #[serde(serialize_with = "expose_secret")]
+    pub passphrase: Option<Secret>,
     pub code_length: usize,
+}
+
+fn expose_secret<S: serde::Serializer>(
+    secret: &Option<Secret>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_some(&secret.as_ref().map(Secret::expose))
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -158,6 +181,8 @@ pub struct Registers {
     invite: Mutex<Option<PendingInvite>>,
     /// Kept between checking a setup code and creating the register, for the same reason.
     setup: Mutex<Option<OwnerSetup>>,
+    /// The same for replacing the owner's access to the register in a folder.
+    replacement: Mutex<Option<(PathBuf, OwnerSetup)>>,
     created: Mutex<Option<CreatedInvite>>,
     preferences_file: PathBuf,
     outlets: Arc<Outlets>,
@@ -195,6 +220,7 @@ impl Registers {
             picked: Mutex::default(),
             invite: Mutex::default(),
             setup: Mutex::default(),
+            replacement: Mutex::default(),
             created: Mutex::default(),
             preferences_file,
             outlets: Arc::new(outlets),
@@ -309,6 +335,59 @@ impl Registers {
 
     pub fn forget_setup_code(&self) {
         *lock(&self.setup) = None;
+        *lock(&self.replacement) = None;
+    }
+
+    /// For the owner of the register in `folder`, which is in the list: how to get a setup code
+    /// that replaces their access.
+    pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup, Problem> {
+        let folder = self.listed(folder)?;
+        Ok(self.engine.owner_access_setup(&folder)?)
+    }
+
+    /// Keeps a setup code for [`Self::replace_owner_access`] in `folder` until the next check.
+    pub fn check_owner_setup_code(&self, folder: &Path, code: &str) -> Result<(), Problem> {
+        *lock(&self.replacement) = None;
+        let folder = self.listed(folder)?;
+        if self.trial {
+            return Err(Problem::trial_only());
+        }
+        let setup = OwnerSetup::parse(code).map_err(Error::from)?;
+        *lock(&self.replacement) = Some((folder, setup));
+        Ok(())
+    }
+
+    /// Makes the setup code last checked for `folder` this computer's owner access to its
+    /// register, and opens the register with it; a trial needs no code. The code is kept when
+    /// this fails, to try again.
+    pub async fn replace_owner_access(
+        &self,
+        folder: &Path,
+    ) -> Result<OwnerAccessReplaced, Problem> {
+        let folder = self.listed(folder)?;
+        let setup = match self.trial {
+            true => local::setup(),
+            false => match &*lock(&self.replacement) {
+                Some((checked, setup)) if *checked == folder => setup.clone(),
+                _ => {
+                    return Err(Problem::new(
+                        "setup-code-invalid",
+                        "Paste the new setup code again.",
+                    ));
+                }
+            },
+        };
+        let replaced = self.engine.replace_owner_access(&folder, &setup).await?;
+        *lock(&self.replacement) = None;
+        let members_confirmed = replaced.member_rights == MemberRights::Confirmed;
+        let info = self.reopened(&folder, replaced.register);
+        Ok(OwnerAccessReplaced {
+            register: info,
+            members_confirmed,
+            storage_problems: (replaced.storage_problems.iter())
+                .map(ToString::to_string)
+                .collect(),
+        })
     }
 
     /// Creates a register in the storage of the setup code last checked; a trial needs none.
@@ -363,7 +442,7 @@ impl Registers {
         let code = register.invite(name, passphrase.as_ref()).await?;
         let made = InviteMade {
             member: name.trim().to_owned(),
-            passphrase: passphrase.as_ref().map(|p| p.expose().to_owned()),
+            passphrase: passphrase.clone(),
             code_length: code.expose().len(),
         };
         *lock(&self.created) = Some(CreatedInvite {
@@ -460,6 +539,29 @@ impl Registers {
         }
     }
 
+    /// For a member of the register in `folder`, which is in the list: makes the invite code last
+    /// checked this computer's access to it, and opens the register as the invited member. The
+    /// code is kept when this fails, to try again.
+    pub async fn join_again(&self, folder: &Path) -> Result<RegisterInfo, Problem> {
+        let folder = self.listed(folder)?;
+        let invite = lock(&self.invite).take().ok_or_else(|| {
+            Problem::new(
+                "invite-code-invalid",
+                "Paste the new invite code again, then check where it leads.",
+            )
+        })?;
+        let joined = (self.engine)
+            .join_again(&folder, invite.code.expose(), invite.passphrase.as_ref())
+            .await;
+        match joined {
+            Ok(register) => Ok(self.reopened(&folder, register)),
+            Err(e) => {
+                *lock(&self.invite) = Some(invite);
+                Err(e.into())
+            }
+        }
+    }
+
     /// Points an unavailable entry at the folder the register is in now.
     pub fn locate(&self, old: &Path, new: &Path) -> Result<RegisterInfo, Problem> {
         let new = self.picked(new)?;
@@ -511,8 +613,10 @@ impl Registers {
         Ok(())
     }
 
-    /// `path` if it is inside an open register, for showing in the file manager.
-    pub fn inside_open_register(&self, path: &Path) -> Result<PathBuf, Problem> {
+    /// `path`, canonical, if it is a folder the app hands out for showing in the file manager:
+    /// an open register's folder, a project folder directly inside it, or one of its backup and
+    /// leftover-download folders.
+    pub fn folder_to_show(&self, path: &Path) -> Result<PathBuf, Problem> {
         let not_there = || {
             Problem::new(
                 "folder-not-found",
@@ -520,11 +624,12 @@ impl Registers {
             )
         };
         let path = path.canonicalize().map_err(|_| not_there())?;
-        let inside = (lock(&self.entries).iter()).any(|entry| {
-            matches!(entry.state, State::Open { .. })
-                && (entry.folder.canonicalize()).is_ok_and(|root| path.starts_with(root))
-        });
-        inside.then_some(path).ok_or_else(not_there)
+        let handed_out = path.is_dir()
+            && (lock(&self.entries).iter()).any(|entry| {
+                matches!(entry.state, State::Open { .. })
+                    && (entry.folder.canonicalize()).is_ok_and(|root| is_handed_out(&root, &path))
+            });
+        handed_out.then_some(path).ok_or_else(not_there)
     }
 
     fn entry(&self, folder: PathBuf) -> Entry {
@@ -539,13 +644,34 @@ impl Registers {
             Err(e) => {
                 let reason = match e {
                     Error::NotARegister(_) => Unavailable::FolderMissing,
-                    Error::NotJoined | Error::PasswordStorageDamaged => Unavailable::NoAccess,
+                    Error::NotJoined
+                    | Error::PasswordStorageDamaged
+                    | Error::JoinAgainUnfinished => Unavailable::NoAccess,
+                    Error::OwnerAccessMissing => Unavailable::OwnerAccessLost,
                     _ => Unavailable::Damaged,
                 };
                 State::Unavailable(reason, e.into())
             }
         };
         Entry { folder, state }
+    }
+
+    /// Puts `register`, opened with new access, in place of the entry for `folder`. The register
+    /// that entry had open used the old access; its monitor stops with it.
+    fn reopened(&self, folder: &Path, register: Register) -> RegisterInfo {
+        let info = register.info();
+        {
+            let mut entries = lock(&self.entries);
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.folder == folder) {
+                let control = self.start_monitor(&register);
+                entry.state = State::Open {
+                    register: Box::new(register),
+                    control,
+                };
+            }
+        }
+        self.saved();
+        info
     }
 
     fn add(&self, folder: PathBuf, register: Register) -> RegisterInfo {
@@ -606,6 +732,14 @@ impl Registers {
         self.outlets.send(Event::RegistersChanged);
     }
 
+    /// `folder` if it is a register in the list, open or not.
+    fn listed(&self, folder: &Path) -> Result<PathBuf, Problem> {
+        (lock(&self.entries).iter())
+            .find(|entry| entry.folder == folder)
+            .map(|entry| entry.folder.clone())
+            .ok_or_else(Problem::not_open)
+    }
+
     fn picked(&self, folder: &Path) -> Result<PathBuf, Problem> {
         match lock(&self.picked).contains(folder) {
             true => Ok(folder.to_path_buf()),
@@ -653,12 +787,37 @@ fn invite_file_name(register: &str, member: &str) -> String {
     }
 }
 
+/// On Unix the mode is set whether or not the file existed. Windows has no mode bits: a new file
+/// takes the access rules of its folder and an existing one keeps its own.
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    io::Write::write_all(&mut options.open(path)?, bytes)
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    io::Write::write_all(&mut file, bytes)
+}
+
+/// `path` and `root` are canonical.
+fn is_handed_out(root: &Path, path: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return false;
+    };
+    let Some(parts) = (inside.components())
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let in_local = |first: &str| first.eq_ignore_ascii_case(LOCAL_DIR);
+    match parts[..] {
+        [] => true,
+        [project] => !in_local(project),
+        [local, "backups"] | [local, "backups" | "staging", _] => in_local(local),
+        _ => false,
+    }
 }
 
 impl Outlets {

@@ -25,8 +25,28 @@ pub enum Error {
     NewerApp,
     #[error("this computer has no access to this register; join it again with an invite code")]
     NotJoined,
+    #[error(
+        "this computer no longer has the owner's access to this register; replace it with a new \
+         setup code"
+    )]
+    OwnerAccessMissing,
     #[error("this computer has already joined this register")]
     AlreadyJoined,
+    #[error(
+        "creating this register did not finish; create it again in this folder with the same \
+         setup code"
+    )]
+    Unfinished,
+    #[error("joining this register again did not finish; join again with the new invite code")]
+    JoinAgainUnfinished,
+    #[error("this invite code is for another register")]
+    InviteForOtherRegister,
+    #[error("this invite code is for other storage than this register's")]
+    InviteForOtherStorage,
+    #[error("the storage did not accept the access in this invite code")]
+    InviteRefused,
+    #[error("this is the owner's register; replace the owner's access with a new setup code")]
+    OwnersRegister,
     #[error("the password storage of this computer is not available")]
     PasswordStorageUnavailable,
     #[error("the access details saved on this computer are damaged; join the register again")]
@@ -49,6 +69,17 @@ pub enum Error {
     StorageNotReady(Vec<BucketProblem>),
     #[error("this storage already holds a register")]
     StorageInUse,
+    #[error("this setup code is for other storage than this register's")]
+    OtherStorage,
+    #[error("this setup code's storage holds a different register")]
+    OtherRegister,
+    #[error(
+        "the storage did not accept the access in this setup code; if it was just made, wait a \
+         minute and try again"
+    )]
+    SetupCodeRefused,
+    #[error("the access in this setup code cannot manage the register's members")]
+    SetupCodeCannotManageMembers,
     #[error("the storage could not be reached; check the internet connection")]
     Offline,
     #[error("the storage refused access")]
@@ -73,6 +104,13 @@ pub enum Error {
     BlockedByFiles(Vec<FileProblem>),
     #[error("there are no changes to share")]
     NothingToShare,
+    #[error(
+        "the project has {files} files, more than one version can hold; split the folder into \
+         several projects, or remove files that need not be shared"
+    )]
+    TooManyFiles { files: usize },
+    #[error("the note is too long to be stored with the version; shorten it")]
+    NoteTooLong,
     #[error("someone shared a newer version first; get it, then try again")]
     NewerVersionExists,
     #[error("the project is already in the trash")]
@@ -100,6 +138,12 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    /// `0` is relative to the register folder.
+    #[error(
+        "{0:?} is a link to another place, so Register leaves what is behind it alone; put the \
+         folder itself there, then try again"
+    )]
+    Link(String),
     #[error("{} changed while it was being shared; try again", .0.display())]
     FileChanged(PathBuf),
     #[error("some files of the project are no longer stored")]
@@ -147,6 +191,12 @@ impl From<AccessError> for Error {
             AccessError::AlreadyJoined => Self::AlreadyJoined,
             AccessError::NotJoined => Self::NotJoined,
             AccessError::WrongRegister => Self::WrongRegister,
+            AccessError::OtherRegister => Self::InviteForOtherRegister,
+            AccessError::OtherStorage => Self::InviteForOtherStorage,
+            AccessError::InviteRefused => Self::InviteRefused,
+            AccessError::OwnersRegister => Self::OwnersRegister,
+            AccessError::Unfinished => Self::Unfinished,
+            AccessError::JoinAgainUnfinished => Self::JoinAgainUnfinished,
             AccessError::NewerFormat => Self::NewerApp,
             AccessError::ConfigInvalid { .. } => Self::SettingsDamaged,
             AccessError::KeychainUnavailable(_) | AccessError::KeychainEntryTooLarge => {
@@ -165,6 +215,11 @@ impl From<ProvisionError> for Error {
             ProvisionError::InvalidName => Self::InvalidName,
             ProvisionError::BucketNotReady(problems) => Self::StorageNotReady(problems),
             ProvisionError::BucketInUse => Self::StorageInUse,
+            ProvisionError::NotOwner => Self::NotOwner,
+            ProvisionError::OtherStorage => Self::OtherStorage,
+            ProvisionError::OtherRegister => Self::OtherRegister,
+            ProvisionError::SetupCodeRefused => Self::SetupCodeRefused,
+            ProvisionError::SetupCodeCannotManageMembers => Self::SetupCodeCannotManageMembers,
             ProvisionError::Unsupported => Self::Unsupported,
             ProvisionError::InvalidCredential => Self::CannotManageMembers,
             ProvisionError::PermissionDenied => Self::AccessDenied,
@@ -188,6 +243,8 @@ impl From<VersionsError> for Error {
             E::NameTaken(name) => Self::NameTaken(name),
             E::Blocked(problems) => Self::BlockedByFiles(FileProblem::list(&problems)),
             E::NothingToPublish => Self::NothingToShare,
+            E::TooManyFiles { files } => Self::TooManyFiles { files },
+            E::NoteTooLong => Self::NoteTooLong,
             E::AlreadyInTrash => Self::AlreadyInTrash,
             E::NotInTrash => Self::NotInTrash,
             E::InTrash => Self::InTrash,
@@ -196,6 +253,7 @@ impl From<VersionsError> for Error {
             E::FolderInUse(folder) => Self::FolderNotEmpty(folder),
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },
+            E::Link(path) => Self::Link(path),
             E::MissingContent => Self::MissingContent,
             E::DamagedVersion { number, reason, .. } => Self::DamagedVersion { number, reason },
             E::UnsupportedFormat { number, .. } => Self::NewerVersionFormat { number },

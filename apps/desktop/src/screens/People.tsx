@@ -4,6 +4,7 @@ import { useLive } from "../engine/context";
 import type { Member, RegisterInfo } from "../engine/types";
 import { RemoveAccessDialog } from "../dialogs/RemoveAccessDialog";
 import { Avatar, Notice, Skeleton, errorMessage } from "../ui/ui";
+import { OwnerAccessRefused, isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 
 export function People({ register, reload }: { register: RegisterInfo; reload: number }) {
   const [removing, setRemoving] = useState<Member | null>(null);
@@ -17,7 +18,8 @@ export function People({ register, reload }: { register: RegisterInfo; reload: n
     <main className="page narrow" aria-label="People">
       <p className="lead">
         Everyone here can open {register.name}, get its projects and share new versions. Each person
-        has their own invite code.
+        has their own invite code. Whoever holds a code can join as that person until you remove
+        them. A passphrase keeps a code from working on its own.
       </p>
       <ul className="people-list">
         <li className="person">
@@ -52,7 +54,10 @@ export function People({ register, reload }: { register: RegisterInfo; reload: n
           Nobody else yet. Choose “Invite someone” to share projects with another person.
         </p>
       )}
-      {members.state === "error" && (
+      {members.state === "error" && isOwnerAccessRefused(register, members.error) && (
+        <OwnerAccessRefused register={register} />
+      )}
+      {members.state === "error" && !isOwnerAccessRefused(register, members.error) && (
         <Notice tone="problem" icon={CircleAlert}>
           <p>{errorMessage(members.error)}</p>
           <button

@@ -81,10 +81,53 @@ impl From<Error> for Problem {
                  invite code and join again."
                     .to_owned(),
             ),
+            E::OwnerAccessMissing => (
+                "owner-access-missing",
+                "This computer no longer has your owner access to this register. Replace it \
+                 with a new setup code; your files and members stay as they are."
+                    .to_owned(),
+            ),
             E::AlreadyJoined => (
                 "already-joined",
                 "This computer has already joined this register. Open it from your list of \
                  registers."
+                    .to_owned(),
+            ),
+            E::Unfinished => (
+                "register-unfinished",
+                "Creating this register didn’t finish. Create it again with this folder and the \
+                 same setup code; Register then finishes it."
+                    .to_owned(),
+            ),
+            E::JoinAgainUnfinished => (
+                "not-joined",
+                "Joining this register again didn’t finish. Choose “Join again with a new invite \
+                 code” and paste the new code again."
+                    .to_owned(),
+            ),
+            E::InviteForOtherRegister => (
+                "invite-other",
+                "This invite code is for another register. Ask the owner of this register for a \
+                 new invite code."
+                    .to_owned(),
+            ),
+            E::InviteForOtherStorage => (
+                "invite-other",
+                "This invite code leads to other online storage than this register’s, so \
+                 Register won’t use it here. Ask the owner of this register for a new invite \
+                 code."
+                    .to_owned(),
+            ),
+            E::InviteRefused => (
+                "invite-refused",
+                "The online storage didn’t accept this invite code. If the owner made it just \
+                 now, wait a minute and try again. Otherwise ask them for a new one."
+                    .to_owned(),
+            ),
+            E::OwnersRegister => (
+                "not-a-member",
+                "This is your own register. Replace your owner access with a new setup code \
+                 instead."
                     .to_owned(),
             ),
             E::PasswordStorageUnavailable => (
@@ -128,6 +171,30 @@ impl From<Error> for Problem {
                 "storage-in-use",
                 "This online storage already holds a register. Run the setup page again to make \
                  new storage."
+                    .to_owned(),
+            ),
+            E::OtherStorage => (
+                "setup-code-other",
+                "This setup code is for other online storage than this register’s. Run the \
+                 command shown here for this register, then paste the code it prints."
+                    .to_owned(),
+            ),
+            E::OtherRegister => (
+                "setup-code-other",
+                "This setup code’s storage holds a different register. Run the command shown \
+                 here for this register, then paste the code it prints."
+                    .to_owned(),
+            ),
+            E::SetupCodeRefused => (
+                "setup-code-refused",
+                "The online storage didn’t accept this setup code. If you made it just now, wait \
+                 a minute and try again. Otherwise run the command again and paste the new code."
+                    .to_owned(),
+            ),
+            E::SetupCodeCannotManageMembers => (
+                "setup-code-cannot-manage",
+                "The access in this setup code can’t manage the people in this register. Run the \
+                 command shown here for this register, then paste the code it prints."
                     .to_owned(),
             ),
             E::Offline => (
@@ -189,6 +256,20 @@ impl From<Error> for Problem {
                 "nothing-to-share",
                 "There are no changes to share.".to_owned(),
             ),
+            E::TooManyFiles { files } => (
+                "too-many-files",
+                format!(
+                    "This project has {files} files, more than Register can share as one \
+                     version. Nothing was shared. Split the folder into several projects, or \
+                     remove files that don’t need to be shared, then try again."
+                ),
+            ),
+            E::NoteTooLong => (
+                "note-too-long",
+                "The note is too long to be shared with this version. Shorten it, then try \
+                 again."
+                    .to_owned(),
+            ),
             E::NewerVersionExists => (
                 "newer-version-exists",
                 "Someone shared a newer version first. Get it, then try again.".to_owned(),
@@ -238,6 +319,13 @@ impl From<Error> for Problem {
                 format!(
                     "“{path}” couldn’t be changed. If another app has it open, close it and try \
                      again."
+                ),
+            ),
+            E::Link(path) => (
+                "link",
+                format!(
+                    "“{path}” is a shortcut to a folder somewhere else, so Register won’t change \
+                     anything inside it. Put the real folder in its place, then try again."
                 ),
             ),
             E::FileChanged(path) => (

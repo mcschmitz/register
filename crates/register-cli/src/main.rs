@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -62,6 +62,9 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// For a member whose access stopped working: join the register in --register again with a
+    /// new invite code to it, read from standard input like `join`.
+    JoinAgain,
     /// Show the register.
     Info,
     /// List the projects.
@@ -144,13 +147,24 @@ enum Command {
     Staged,
     /// Delete a project's leftover content.
     RemoveStaged { project: String },
-    /// For the owner: give a new member access and print their invite code. Protects the
-    /// code with REGISTER_PASSPHRASE when it is set.
-    Invite { name: String },
+    /// For the owner: give a new member access and write their invite code to FILE, which
+    /// must not exist yet. Protects the code with REGISTER_PASSPHRASE when it is set.
+    Invite {
+        name: String,
+        #[arg(long)]
+        file: PathBuf,
+    },
     /// For the owner: list the members.
     Members,
     /// For the owner: take a member's access away.
     Revoke { member: String },
+    /// For the owner: give this computer new owner access, after the old one leaked, stopped
+    /// working or was lost. Reads the new setup code from standard input.
+    ReplaceOwnerAccess {
+        /// Only show how to get the new setup code.
+        #[arg(long)]
+        steps: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -248,6 +262,63 @@ async fn run(cli: &Cli) -> Outcome {
                 });
             }
         }
+        Command::JoinAgain => {
+            let code = read_input("invite code")?;
+            let register = engine
+                .join_again(&cli.register, &code, passphrase().as_ref())
+                .await?;
+            out.print(&register.info(), |info| {
+                format!("Joined {} again as {}", info.name, info.me.name)
+            });
+        }
+        Command::ReplaceOwnerAccess { steps: true } => {
+            let setup = engine.owner_access_setup(&cli.register)?;
+            out.print(&setup, |s| {
+                format!(
+                    "Open {} and run:\n\n{}\n\nThen run `register replace-owner-access` with the \
+                     setup code it prints.",
+                    s.url, s.command
+                )
+            });
+        }
+        Command::ReplaceOwnerAccess { steps: false } => {
+            let setup = match cli.local_storage {
+                Some(_) => local::setup(),
+                None => OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?,
+            };
+            let replaced = engine.replace_owner_access(&cli.register, &setup).await?;
+            let problems: Vec<String> = (replaced.storage_problems.iter())
+                .map(ToString::to_string)
+                .collect();
+            let members_confirmed = replaced.member_rights == engine::MemberRights::Confirmed;
+            let result = json!({
+                "register": replaced.register.info(),
+                "storageProblems": problems,
+                "membersConfirmed": members_confirmed,
+            });
+            out.print(&result, |_| {
+                let done = format!(
+                    "Replaced the owner access of {}",
+                    replaced.register.info().name
+                );
+                let done = match problems.is_empty() {
+                    true => done,
+                    false => format!(
+                        "{done}\nThe storage is not set up safely: {}. Restore these settings \
+                         at the provider.",
+                        problems.join(", ")
+                    ),
+                };
+                match members_confirmed {
+                    true => done,
+                    false => format!(
+                        "{done}\nThe provider could not say whether this access can invite and \
+                         remove members. If that fails, make a new setup code and replace the \
+                         owner access again."
+                    ),
+                }
+            });
+        }
         command => {
             let register = engine.open(&cli.register)?;
             on_register(&register, command, &out, progress).await?;
@@ -263,7 +334,11 @@ async fn on_register(
     progress: engine::OnProgress<'_>,
 ) -> Outcome {
     match command {
-        Command::SetupStorage { .. } | Command::Create { .. } | Command::Join { .. } => {}
+        Command::SetupStorage { .. }
+        | Command::Create { .. }
+        | Command::Join { .. }
+        | Command::JoinAgain
+        | Command::ReplaceOwnerAccess { .. } => {}
         Command::Info => out.print(&register.info(), |info| {
             let role = if info.is_owner { "owner" } else { "member" };
             format!(
@@ -480,10 +555,37 @@ async fn on_register(
                 .await?;
             out.print(&json!({}), |_| "Removed".into());
         }
-        Command::Invite { name } => {
-            let code = register.invite(name, passphrase().as_ref()).await?;
-            out.print(&json!({ "inviteCode": code.expose() }), |_| {
-                code.expose().to_owned()
+        Command::Invite { name, file } => {
+            let shown = file
+                .to_str()
+                .ok_or_else(|| Failure("the file name must be plain text (UTF-8)".into()))?;
+            let mut target = create_private(file)?;
+            let (member, code) = match register.invite_member(name, passphrase().as_ref()).await {
+                Ok(made) => made,
+                Err(error) => {
+                    drop(target);
+                    let _ = std::fs::remove_file(file);
+                    return Err(error.into());
+                }
+            };
+            if let Err(error) =
+                writeln!(target, "{}", code.expose()).and_then(|()| target.sync_all())
+            {
+                drop(target);
+                let _ = std::fs::remove_file(file);
+                return Err(Failure(match register.revoke(member).await {
+                    Ok(()) => {
+                        format!("could not write {shown}: {error}. The new access was removed.")
+                    }
+                    Err(revoke) => format!(
+                        "could not write {shown}: {error}. The new access could not be removed \
+                         either ({revoke}); remove member {} with `register revoke`.",
+                        member.0
+                    ),
+                }));
+            }
+            out.print(&json!({ "file": shown }), |_| {
+                format!("Wrote the invite code to {shown}")
             });
         }
         Command::Members => {
@@ -527,6 +629,18 @@ async fn find(register: &Register, project: &str) -> Result<ProjectId, Failure> 
     preferred
         .map(|p| p.id)
         .ok_or_else(|| Failure(format!("there is no single project named {project:?}")))
+}
+
+/// Fails when the file exists, so an earlier invite is never overwritten. Opened before the
+/// member is made, so a bad path leaves no access behind.
+fn create_private(path: &std::path::Path) -> Result<std::fs::File, Failure> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(path)
+        .map_err(|e| Failure(format!("could not create {}: {e}", path.display())))
 }
 
 fn read_input(what: &str) -> Result<String, Failure> {

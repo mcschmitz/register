@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to Register are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Register
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
+[docs/releasing.md](docs/releasing.md) says what counts as a breaking change for an app.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
+
+First version, for trying out with people you trust and projects you have another copy of.
+
+### Added
+
+- Registers: a shared place for project folders, kept in online storage the owner controls
+  (Google Cloud). The owner sets it up with one command at Google and a setup code; everyone else
+  joins with an invite code and needs no account anywhere.
+- Projects: make a folder a project, share its changes as a new version with a note, see every
+  version and who shared it, get the latest version, go back to an earlier one, download a
+  project that is not on this computer, and free up its space again.
+- Changes on both sides: when someone shared a new version while you were working, Register
+  shows which files clash and keeps both copies unless you choose otherwise.
+- Backups: Register never deletes a file whose content is not stored in the register; it moves
+  it aside first and lists it under Backups.
+- Who is working on what: the project list shows when someone else has unshared changes, tells
+  you when you are both changing the same project, and announces new versions, also through the
+  system's notifications.
+- Trash: move a project to the trash for everyone, put it back, or erase it for good. The owner
+  sets after how many days the trash is emptied (30 unless changed, or never).
+- People: the owner invites members, removes their access, and can replace the owner access
+  after it leaked or was lost. Invite codes are protected with a passphrase unless the owner
+  turns that off. A member whose access was removed can join again with a new invite.
+- Ableton Live projects: analysis and backup files are left out, and Register warns about
+  samples that are missing or lie outside the project folder.
+- Installers for macOS (Apple silicon and Intel) and Windows, and a check for newer versions in
+  copies built with an update address.
+- A trial without online storage, to try Register with a folder on one computer.
+- A command-line tool with the same operations.
+
+### Known limits
+
+- Google Cloud is the only online storage so far.
+- The installers are not signed: macOS and Windows ask for a confirmation before the first start.
+- Empty folders, the executable flag and extended attributes of files are not kept in a version.
+
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/mcschmitz/register/releases/tag/v0.1.0

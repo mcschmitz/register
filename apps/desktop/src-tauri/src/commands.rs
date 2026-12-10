@@ -19,7 +19,10 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::problem::Problem;
 use crate::progress::Throttled;
-use crate::registers::{Event, InviteMade, InvitePart, RegisterEntry, Registers};
+use crate::registers::{
+    Event, InviteMade, InvitePart, OwnerAccessReplaced, RegisterEntry, Registers,
+};
+use crate::updates::Updates;
 
 type Answer<T> = Result<T, Problem>;
 
@@ -27,12 +30,22 @@ type Answer<T> = Result<T, Problem>;
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     trial: bool,
+    version: String,
+    checks_for_updates: bool,
+    saves_private_files: bool,
 }
 
 #[tauri::command]
-pub fn app_info(registers: State<'_, Registers>) -> AppInfo {
+pub fn app_info(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    updates: State<'_, Updates>,
+) -> AppInfo {
     AppInfo {
         trial: registers.is_trial(),
+        version: app.package_info().version.to_string(),
+        checks_for_updates: updates.enabled(),
+        saves_private_files: cfg!(unix),
     }
 }
 
@@ -113,6 +126,37 @@ pub async fn create_register(
     .await
 }
 
+/// For the owner of the register in `folder`: opens the provider's page and returns the command
+/// that makes a new setup code there.
+#[tauri::command]
+pub fn open_owner_access_setup(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+) -> Answer<StorageSetup> {
+    let setup = registers.owner_access_setup(&folder)?;
+    open(app.opener().open_url(&setup.url, None::<&str>))?;
+    Ok(setup)
+}
+
+/// Keeps a new setup code for `replace_owner_access`, so the window can drop it.
+#[tauri::command]
+pub fn check_owner_setup_code(
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+    setup_code: String,
+) -> Answer<()> {
+    registers.check_owner_setup_code(&folder, &setup_code)
+}
+
+#[tauri::command]
+pub async fn replace_owner_access(
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+) -> Answer<OwnerAccessReplaced> {
+    registers.replace_owner_access(&folder).await
+}
+
 #[tauri::command]
 pub fn check_invite(
     registers: State<'_, Registers>,
@@ -135,6 +179,12 @@ pub async fn join_register(
     registers.join(&folder).await
 }
 
+/// For a member of the register in `folder`: joins it again with the invite code last checked.
+#[tauri::command]
+pub async fn join_again(registers: State<'_, Registers>, folder: PathBuf) -> Answer<RegisterInfo> {
+    registers.join_again(&folder).await
+}
+
 #[tauri::command]
 pub fn locate_register(
     registers: State<'_, Registers>,
@@ -149,15 +199,16 @@ pub fn forget_register(registers: State<'_, Registers>, folder: PathBuf) -> Answ
     registers.forget(&folder)
 }
 
-/// Opens a folder inside an open register in the file manager.
+/// Selects a folder the app handed out in the file manager. It is revealed, never opened: a
+/// project folder named like an application would otherwise start it.
 #[tauri::command]
 pub fn show_in_file_manager(
     app: AppHandle,
     registers: State<'_, Registers>,
     path: PathBuf,
 ) -> Answer<()> {
-    let path = registers.inside_open_register(&path)?;
-    open(app.opener().open_path(path.to_string_lossy(), None::<&str>))
+    let path = registers.folder_to_show(&path)?;
+    open(app.opener().reveal_item_in_dir(path))
 }
 
 #[tauri::command]

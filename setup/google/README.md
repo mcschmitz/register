@@ -13,6 +13,19 @@ script, and opens their Cloud Shell terminal to paste it into. See "Google Cloud
    add it and paste the command again. (New accounts may get Google's free trial credit.)
 4. Copy the setup code the script prints into the app, then close Cloud Shell.
 
+## Replacing the owner key
+
+After the owner key leaked or was lost, the app's "Replace owner access" shows the same kind of
+command with `--replace-owner-key <bucket>` added. In the project of that bucket the script
+deletes every user-managed key of `register-admin`, enables the account if it was disabled,
+creates one new key and prints a setup code for the app. It does not touch the bucket, its
+settings or the member accounts, and says what it changed. Run again, it deletes the key the
+previous run made, so only the last code works. The steps around it are under "Replace the owner
+key" in `docs/threat-model.md`.
+
+`crates/register-core/tests/setup_script.rs` runs this mode against a stand-in for `gcloud`;
+what Google does with the commands is in the checklist below.
+
 ## What it costs
 
 Billed by Google to the owner's billing account (list prices for `us-central1`, December 2026):
@@ -115,3 +128,13 @@ Run once with a fresh personal Google account, then with an account that has no 
 - [ ] After a member publishes, `gcloud logging read` (see "Who changed what") lists the
       member's service account creating the version record.
 - [ ] With a company Google Workspace account the script explains that keys are not allowed.
+- [ ] After `gcloud iam service-accounts disable` on `register-admin`, the owner's app reports
+      that the storage refused its owner access and leads to "Replace owner access".
+- [ ] The replacement command, pasted into Cloud Shell, lists and deletes the old keys, enables
+      the account, and its code is accepted by the app within a minute; the app then shows the
+      projects and the members.
+- [ ] Running the replacement command twice leaves one key
+      (`gcloud iam service-accounts keys list --iam-account=register-admin@… --managed-by=user`),
+      and the first code is refused.
+- [ ] After deleting the owner's keychain entry, the app lists the register as needing new owner
+      access and the replacement brings it back.

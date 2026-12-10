@@ -44,6 +44,11 @@ clock/<ulid>.json                     written and deleted again to read the stor
   published first: that is the only conflict signal, and it needs no locks or server. A create
   reported as existing still succeeded when the stored record is identical to the one sent (a
   retried request whose first attempt went through).
+- Every record is written with the size limit that reading applies (32 MiB), so no app writes
+  what apps refuse to read. A version record grows with its file list (about 150 bytes a file,
+  so around 200,000 files); a folder beyond that cannot be shared as one version, and the
+  person is told to split it into several projects or remove files. Records are not paged or
+  split.
 - Apps check every version record they read, since another member wrote it: it must match its
   key, use a supported `format`, name a single valid folder, list sorted unique paths, list
   no files when `deleted`, and be `deleted` when `erased`. A record that fails is shown as
@@ -61,6 +66,7 @@ clock/<ulid>.json                     written and deleted again to read the stor
 <register root>/
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
+    pending.json            a config not confirmed yet: a register being created or a member joining again
     projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
@@ -90,22 +96,50 @@ version.
 
 Scanning a project folder skips operating-system junk, temporary files, `.register/`, partial
 downloads and the profile's ignore patterns (globs, case-insensitive; no `/` matches a name at
-any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links are
-not followed. Invalid names, links, unreadable files and files that change while being read are
-reported and left out of `L`; names that clash by case are reported and kept. Hashes are reused
+any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links
+(symbolic links, and junctions on Windows) are not followed and are reported even where an
+ignore rule matches their name. Invalid names, links, unreadable files and files that change
+while being read are reported and left out of `L`; names that clash by case are reported and
+kept. Hashes are reused
 while a file's size and modification time are unchanged, except for files modified in the few
 seconds before the scan. Download, update and restore set the modification time of each file
 they write to ten seconds before it was written, just before moving it into the project folder,
 and keep its hash: the folder is known to match the version without reading the files again, the
 app's own writes do not count as changes, and any later change still gives the file a new time.
+Deleting a file from a backup never relies on these hashes (invariant 2).
+
+Every read, move, write and deletion below a project folder first checks that neither the
+project folder nor a folder between it and the path is a link, and is refused otherwise, naming
+the link. Files are read through an opener that also refuses a file that is itself a link, at
+the moment it opens it (`O_NOFOLLOW` on Linux and macOS; on Windows the reparse point itself,
+and a file that is another kind of reparse point, such as a cloud placeholder, is opened again
+the normal way to be read):
+scanning hashes, Live Set reads, copies into staging and uploads. Update, download and restore
+check every path they will touch once their content is staged and before anything moves, so a
+link that is already there leaves the folder as it was; each move checks again right before it
+happens, and undoing earlier moves after a refusal leaves a file in the backup or conflict copy
+rather than moving it back through a link. Removing a backed-up file keeps it instead when a
+folder on its way is a link, and tidying up emptied folders skips them. A project folder that is
+itself a link is refused: adding or downloading into one always was, and a link put in a project
+folder's place later stops every operation on the project, freeing up space included, until the
+folder is back. The project list shows such a project as unavailable, naming the link, and lists
+the others as usual. Apart from opening files, the check and the operation are two steps, so a
+folder swapped for a link in the microseconds between them is still followed
+(`docs/threat-model.md`).
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
   download leaves it).
-- **Publish**: only when `B` is the latest version. Upload missing blobs, then create version
-  `n+1` from `L`. If the create fails, run Update and let the user publish again.
+- **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
+  that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
+  files for one version" before anything is uploaded. Then upload missing blobs and create the
+  record. If the create fails, run Update and let the user publish again. Add project checks
+  the same way; restore builds its record and checks it before it changes the folder. The limit
+  covers the whole record, so a long note counts too: when the record would fit with a
+  one-byte note (the shortest the app accepts), the message asks for a shorter note instead of
+  blaming the file count.
 - **Update**: bring the folder to `R`, per path:
   - `L == B` → take `R`'s file (or remove it).
   - `R == B` → keep the local file; it stays an unpublished change.
@@ -224,15 +258,20 @@ recovers.
    once, before any member's next erase pass.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
-   is moved there first; it is deleted only when its content, read after the move, belongs to a
-   version the operation involves, its blob exists, and it has not changed since it was read.
+   is moved there first; it is deleted only when its content, read from that same file after the
+   move (not taken from the scan cache or from a file whose name differs only by case or accent
+   encoding), belongs to a version the operation involves, its blob exists, and it has not
+   changed since it was read.
 3. Every download is verified against its hash, written to a temporary file and renamed into
-   place. It stops once more bytes arrive than the version lists for the file.
+   place. It stops once more bytes arrive than the version lists for the file. Content an
+   interrupted run left in `.register/staging/` is read and hashed again before it is used, and
+   fetched again when it does not match.
 4. Paths from manifests are `RelPath`s: relative, no `..`, valid on macOS, Windows and Linux.
    Every problem a scan reports blocks publishing: a name that cannot be a `RelPath`, two paths
    that differ only by case, a link, an unreadable file, a file that changed while being read.
    Update leaves the paths named in those problems untouched and is refused if the newer version
-   changes one of them. A project folder is a single such name that no file system may take for
+   changes one of them. Nothing below a project folder is read, moved, written or deleted while
+   the project folder or a folder on the way is a link. A project folder is a single such name that no file system may take for
    `.register`: in any letter case, with characters HFS+ ignores, or as a Windows short name
    (`REGIST~1`). A folder about to be claimed, and the folder a local project record names, must
    not resolve to `.register` or inside it, whatever name reached it.
@@ -255,7 +294,11 @@ owner's app offers the trash setting; a member's key could write one too.
 
 An invite code is the register's location plus that member's credential, encoded as one string
 and optionally protected by a passphrase. Whoever holds it has that member's access until the
-owner revokes it; revoking deletes the credential at the provider.
+owner revokes it; revoking deletes the credential at the provider. The app says so wherever it
+shows invite codes: the join screen, the invite dialog and the People screen. The invite dialog
+starts with the passphrase on, tells the owner to send it a different way than the code, and
+warns when it is turned off. The command line writes the code to a file it creates and never
+prints it (see below).
 
 The code is `register1-` followed by base32 of the register's id and name, its location, the
 member's id and name and the credential, with a checksum against copy mistakes; letter case and
@@ -270,6 +313,22 @@ used. Joining checks that the bucket's `register.json` has the invited register 
 register this computer has already joined, then stores the credential in the keychain and writes
 `.register/config.json`.
 
+A member whose saved access is gone or refused (the owner removed it, or the keychain lost it)
+joins again from the register's folder with a new invite code (`Engine::join_again`), without the
+old access. The code must name the config's register id and its location exactly; a crafted code
+that reuses a known register id with other storage is refused, so it cannot send the folder's
+projects somewhere else. The `register.json` there, read with the new credential, must carry that
+id. Only then does the config change, to the new code's member id and name (the role stays
+member; an owner's folder is refused and uses a setup code instead). The new config is written
+to `pending.json` and `config.json` removed before the keychain entry is replaced, and
+`pending.json` becomes `config.json` last, so no app, older ones included, can open the folder
+with the new member and the old credential or the other way round. When the keychain refuses,
+the old config is put back; when a check fails nothing changes. While `pending.json` is there the
+folder does not open (`JoinAgainUnfinished`), and joining again with a code for it finishes.
+From then on this computer acts as the new member: versions it shares, and its activity, carry
+the new id and name, which match the member the owner's People screen lists. Versions shared
+before keep the old name in the history, and the old id's activity events expire as any do.
+
 Author names in versions are self-declared. The provider's audit log is the ground truth for who
 wrote or deleted an object, where its data-write log is on.
 
@@ -280,18 +339,56 @@ The setup code is `register-setup1-` followed by base32 of zlib-compressed JSON 
 and the admin credential; zlib's checksum catches copy mistakes, and case and line breaks are
 ignored. It is a secret like an invite code and gets the same validation. Creating the register
 first checks the bucket's settings with the admin credential, then saves the admin credential in
-the keychain (the owner's app uses it for everything), writes `.register/config.json` and creates
-`register.json`; it leaves nothing behind when it fails. Inviting creates a member credential
-through the provider-neutral `provision::Provisioner`; revoking deletes it at the provider.
+the keychain (the owner's app uses it for everything), writes the config to
+`.register/pending.json`, creates `register.json` (create-if-absent) and only then renames
+`pending.json` to `config.json`, so apps that do not know `pending.json` find no register until
+the storage confirmed it. When the storage holds another register, or answers clearly that it
+did not create the record (access refused, invalid location) on a first attempt, the keychain
+entry and the pending config are removed again. When the answer is unclear (no answer, a failed
+request), the request may have reached the storage, so both stay, and the folder does not open
+(`Unfinished`). Creating a register again in that folder with the same storage finishes it: the
+same record is created if absent, and a record with the same id counts as created; one with
+another id means the storage is in use, and the pending setup is removed. A refused retry keeps
+the pending setup too, since an earlier attempt may have created the record where the retry
+cannot see it. The register keeps the names of the first attempt. Inviting creates a member credential through the provider-neutral
+`provision::Provisioner`; revoking deletes it at the provider.
+
+After the admin credential leaked or was lost, the owner replaces it with a new setup code for
+the same register (`Engine::replace_owner_access`, for a register folder whose config names the
+owner). Before anything is saved, the code must name the config's location exactly, the
+`register.json` there, read with the new credential, must carry the register's id, the new
+credential must be able to read the bucket's settings, which a member's cannot, and it must be
+able to invite, list and remove members (`Provisioner::check_member_management`). On Google
+Cloud the app asks Google which rights the key holds (`testIamPermissions`), which changes
+nothing: on the bucket, reading and changing its access policy; on the key's own account
+(the setup grants these on the project, so they hold for every account), deleting accounts and
+creating their keys; on the project, through its Resource Manager API, which the setup turns on,
+creating and listing accounts. An answer without one of these rights refuses the code. A question
+that gets no answer (the API is off, the request fails) does not: the old credential may be gone,
+so refusing would leave the owner without access. The key is then accepted and the app says that
+member management could not be confirmed. Only then is
+the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
+stays. Settings the bucket lacks are reported rather than refused, since the old credential may
+have changed them. Nothing on the way uses the old credential: opening a register folder never
+contacts the storage, and an owner's folder without a usable keychain entry fails to open with
+its own error (`OwnerAccessMissing`), so the app can offer the replacement there. The app shows
+it in the owner's Settings, from a register in the list that lost the owner's access, and where
+the storage refuses an owner's access.
 
 ### Google Cloud
 
 The app shows one command and opens the owner's Cloud Shell terminal
 (`shell.cloud.google.com`), where they are already signed in. The command carries
 `setup/google/setup.sh` base64-encoded, so nothing is downloaded and the script always matches
-the app. The script asks for a region, creates a project that holds only Register, links the
+the app. The script asks for a region, creates a project that holds only Register (with the
+Storage, IAM and Resource Manager APIs on), links the
 owner's billing account, creates the bucket and the admin service account, and prints the setup
-code. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
+code. With `--replace-owner-key <bucket>` it instead deletes every user-managed key of that
+register's admin service account, enables the account if it was disabled, creates one key and
+prints a setup code with it; it changes neither the bucket nor the member accounts, and running
+it again only replaces the key it made. The app builds that command from the bucket in the
+register's config and refuses a name the setup could not have made, so the config file cannot
+put shell text into it. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
 $0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
 allowance for small registers. The app walks the owner through this one step at a time, with
@@ -341,21 +438,35 @@ visible yet.
 
 The app keeps its own list of register folders in its data folder (only folders, never
 credentials) and opens each at start. A folder that has moved or lost its access stays in the list
-as unavailable, so it can be found again or removed. Only one copy of the app runs at a time.
+as unavailable, so it can be found again or removed. A member's register without saved access in
+the list, and one whose storage refuses the member's access, offers "Join again with a new invite
+code", which joins again into the same folder. Only one copy of the app runs at a time.
 
 The window reaches the engine only through the Tauri commands in
 `apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new
-register's folder must have been picked in the native folder dialog, and folders to show in the
-file manager must lie inside an open register. A setup code or an invite code to join with passes
-through the window once: the app keeps the checked code until the register is created or joined, so
-the window can drop it. An invite code the owner makes never reaches the window: the app keeps the
+register's folder must have been picked in the native folder dialog, and the file manager is only
+asked to show folders the app hands out: an open register's folder, a project folder directly in
+it, and its backup and leftover-download folders. It selects the folder in its parent instead of
+opening it, so nothing is ever started and a project folder named like an application is only
+shown. A setup code or an invite code to join with passes
+through the window once: the app keeps the checked code until the register is created or joined
+(also when joining again), so the window can drop it. A setup code that replaces the owner's access is kept the same way, with
+the register folder it was checked for, until it is used or the window lets go of it; a failed
+attempt keeps it, so the owner can try again once Google applies a new key. An invite code the owner makes never reaches the window: the app keeps the
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
-dialog (readable only by the user where the system allows). A passphrase is made up by the app,
+dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
+set to owner-only even when the person chose an existing file; on Windows the file keeps the
+access rules of its folder, or its own if it existed, and the dialog says to choose a folder only
+the person can read and that replacing a file leaves its earlier readers with access). A passphrase is made up by the app,
 16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
 and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
-permissions of its own. Only the owner sees the People screen, where members are invited and
-their access removed. The trash retention chosen when creating a register is written as its first
+permissions of its own. The command line's `invite NAME --file FILE` creates FILE (owner-only
+on Unix, and it must not exist yet) before making the member, writes the code there and prints
+only the file's path, also with `--json`. A file name that is not UTF-8 is refused first; if the
+code cannot be written, the new member is revoked again and the error says so, or names the
+member to revoke when that fails too. Only the owner sees the People screen, where members
+are invited and their access removed. The trash retention chosen when creating a register is written as its first
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.
 
@@ -384,10 +495,19 @@ is kept in `preferences.json` in the app's data folder (the keychain folder in a
 holds for this computer only. When the system refuses notifications the window still shows
 everything.
 
+Release builds that were given an update address and the update key's public half (see
+`docs/releasing.md`) look for a newer version when the app starts and every 12 hours, through
+Tauri's updater, which Rust calls; the window has no updater permissions of its own. A newer
+version is announced in the window and installed only when the person agrees, after its signature
+has been checked against that key and found to name the announced version; the app then
+restarts. Other builds never look and say so in the settings. The version number lives only in
+the workspace `Cargo.toml`.
+
 `--local-storage` and `--local-keychain` start a trial: a folder stands in for the bucket, real
 setup and invite codes are refused, the window says so, and the list of registers is kept in the
-keychain folder, so each simulated computer has its own. Creating a register needs no setup code,
-and removing a member's access only takes them off the list.
+keychain folder, so each simulated computer has its own. Creating a register or replacing the owner's access
+needs no setup code, and removing a member's access only takes them off the list. Deleting the
+register's file from the keychain folder simulates a lost owner key.
 
 ## Code layout
 
@@ -409,10 +529,11 @@ the bucket (`engine::local`), swap them out. The `two_members` test runs two mem
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
-The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite;
-CI starts them, a plain `cargo test` skips it. The `google_cloud` test runs the contract and
-member provisioning, including a member deleting, against a real bucket; the manually started
-`Google Cloud` workflow runs it
+The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
+CI starts them on Linux for pull requests targeting `main`. Every pull request runs the core
+and UI unit tests on Ubuntu before merge. A plain `cargo test` skips the emulator suite.
+The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
+It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).
 
 ## Not in the first release

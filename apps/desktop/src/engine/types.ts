@@ -17,7 +17,17 @@ export interface Member {
 export interface AppInfo {
   /** Started with a local folder standing in for the online storage. */
   trial: boolean;
+  version: string;
+  /** False for builds made without an update address: they never look for newer versions. */
+  checksForUpdates: boolean;
+  /** False where a saved file takes the access rules of its folder (Windows). */
+  savesPrivateFiles: boolean;
 }
+
+export type UpdateCheck =
+  | { state: "off" }
+  | { state: "up-to-date" }
+  | { state: "available"; version: string; notes: string | null };
 
 export type StorageProvider = "google" | "amazon" | "azure";
 
@@ -46,7 +56,10 @@ export type RegisterEntry =
   | {
       state: "unavailable";
       folder: string;
-      reason: "folder-missing" | "no-access" | "damaged";
+      /** "owner-access-lost": the owner's register, without the owner's access; it can be
+       * replaced with `replaceOwnerAccess`. "no-access": a member's register without saved
+       * access; `joinAgain` gives it new access. */
+      reason: "folder-missing" | "no-access" | "owner-access-lost" | "damaged";
       message: string;
     };
 
@@ -57,7 +70,8 @@ export type ProjectStatus =
   | "local-changes"
   | "update-available"
   | "local-changes-and-update"
-  | "in-trash";
+  | "in-trash"
+  | "folder-unavailable";
 
 export interface ChangeCounts {
   added: number;
@@ -103,6 +117,8 @@ export interface ProjectSummary {
   erasedOn: string | null;
   /** The project folder, when the project is on this computer. */
   folder: string | null;
+  /** For "folder-unavailable": the shortcut in the way, relative to the register folder. */
+  link: string | null;
   /** Other members with unshared changes. */
   activity: Activity[];
 }
@@ -314,6 +330,14 @@ export interface StorageSetup {
   command: string;
 }
 
+export interface OwnerAccessReplaced {
+  register: RegisterInfo;
+  /** Safety settings the online storage lacks, in plain words. */
+  storageProblems: string[];
+  /** False when Google could not be asked whether the new access can add and remove people. */
+  membersConfirmed: boolean;
+}
+
 export interface Progress {
   phase: "preparing" | "uploading" | "downloading" | "finishing";
   doneBytes: number;
@@ -402,6 +426,12 @@ export type EngineErrorKind =
   | "storage-not-ready"
   | "storage-in-use"
   | "not-owner"
+  | "access-denied"
+  | "owner-access-missing"
+  | "setup-code-other"
+  | "setup-code-refused"
+  | "invite-other"
+  | "invite-refused"
   | (string & {});
 
 export class EngineError extends Error {
@@ -428,12 +458,25 @@ export interface Engine {
   forgetSetupCode(): Promise<void>;
   /** Creates a register in the storage of the setup code last checked. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
+  /** For the owner of the register in `folder`, open or not: opens the provider's page and
+   * returns the command that makes a new setup code there. */
+  openOwnerAccessSetup(folder: string): Promise<StorageSetup>;
+  /** The engine keeps the code for `replaceOwnerAccess`, so the UI can let go of it. Refused
+   * with "trial-mode" in a trial, which needs no code. `forgetSetupCode` lets go of it. */
+  checkOwnerSetupCode(folder: string, setupCode: string): Promise<void>;
+  /** Makes the setup code last checked this computer's owner access to the register in
+   * `folder`, and opens the register with it. The code stays kept when this fails. */
+  replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced>;
   /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
    * let go of it. */
   checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;
   forgetInvite(): Promise<void>;
   /** Joins with the invite code last checked. */
   joinRegister(folder: string): Promise<RegisterInfo>;
+  /** For a member of the register in `folder`, open or not: makes the invite code last checked
+   * this computer's access to it, if it is for the same register and online storage. The code
+   * stays kept when this fails. */
+  joinAgain(folder: string): Promise<RegisterInfo>;
   /** Points a register that could not be opened at the folder it is in now. */
   locateRegister(oldFolder: string, folder: string): Promise<RegisterInfo>;
   /** Takes a register that cannot be opened off the list; its files stay. */
@@ -526,6 +569,11 @@ export interface Engine {
   previewErase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
   /** For the owner: erases a project in the trash for good. */
   erase(register: RegisterId, project: ProjectId): Promise<ErasePreview>;
+
+  checkForUpdate(): Promise<UpdateCheck>;
+  /** Installs the version the last check found and restarts the app; resolves only when that
+   * fails to start. */
+  installUpdate(): Promise<undefined>;
 
   notificationSettings(): Promise<NotificationSettings>;
   /** Turning them on asks the system for permission where it expects to be asked. */

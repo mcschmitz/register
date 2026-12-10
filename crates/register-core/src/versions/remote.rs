@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io;
 use std::path::Path;
 use std::sync::PoisonError;
 
@@ -6,9 +7,9 @@ use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError, project_name};
-use crate::model::{FORMAT_VERSION, FileEntry, ProjectId, Version};
-use crate::scan::{Diff, diff};
-use crate::store::{CreateOutcome, Progress, StoreError, keys};
+use crate::model::{ContentHash, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
+use crate::scan::{self, Diff, diff};
+use crate::store::{CreateOutcome, Progress, StoreError, Uploaded, keys};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSummary {
@@ -176,9 +177,37 @@ impl Register {
     /// this very record, as after a retried request whose first attempt had succeeded.
     pub(super) async fn create_version(&self, version: &Version) -> Result<bool> {
         let key = keys::version(version.project, version.number);
-        match self.store.create_json(&key, version).await? {
+        let created = (self.store.create_json(&key, version).await)
+            .map_err(|e| self.record_error(e, version))?;
+        match created {
             CreateOutcome::Created => Ok(true),
             CreateOutcome::AlreadyExists => self.is_stored(version).await,
+        }
+    }
+
+    /// Refuses a version whose record readers would reject, before its files are uploaded.
+    pub(super) fn check_record_size(&self, version: &Version) -> Result<()> {
+        let key = keys::version(version.project, version.number);
+        (self.store.check_json_size(&key, version)).map_err(|e| self.record_error(e, version))
+    }
+
+    /// A long note is to blame only when the record would fit with a note of one byte, the
+    /// shortest the app accepts; otherwise only fewer files help.
+    fn record_error(&self, error: StoreError, version: &Version) -> VersionsError {
+        let StoreError::TooLarge(key) = error else {
+            return error.into();
+        };
+        let size = match self.store.json_size(&key, version) {
+            Ok(size) => size,
+            Err(e) => return e.into(),
+        };
+        let note = serde_json::to_string(&version.message).map_or(0, |note| note.len() as u64 - 2);
+        if size - note < self.store.max_json_size() {
+            VersionsError::NoteTooLong
+        } else {
+            VersionsError::TooManyFiles {
+                files: version.files.len(),
+            }
         }
     }
 
@@ -203,15 +232,36 @@ impl Register {
         progress: Progress<'_>,
     ) -> Result<()> {
         let mut seen = HashSet::new();
-        let blobs: Vec<_> = files
-            .iter()
+        let unique: Vec<(RelPath, ContentHash)> = (files.iter())
             .filter(|file| seen.insert(file.hash))
-            .map(|file| (file.path.to_native(folder), file.hash))
+            .map(|file| (file.path.clone(), file.hash))
             .collect();
-        self.store
-            .upload_blobs(project, blobs, PARALLEL_TRANSFERS, progress)
+        stream::iter(unique)
+            .map(|(path, hash)| self.upload_one(project, folder, path, hash, progress))
+            .buffered(PARALLEL_TRANSFERS)
+            .try_collect::<Vec<_>>()
             .await?;
         Ok(())
+    }
+
+    /// Opens the file as it uploads it, so that a link put on its way meanwhile is refused.
+    async fn upload_one(
+        &self,
+        project: ProjectId,
+        folder: &Path,
+        path: RelPath,
+        hash: ContentHash,
+        progress: Progress<'_>,
+    ) -> Result<Uploaded> {
+        let native = path.to_native(folder);
+        let root = folder.to_path_buf();
+        let reader = tokio::task::spawn_blocking(move || scan::open_inside(&root, &path))
+            .await
+            .map_err(io::Error::other)??;
+        let reader = tokio::fs::File::from_std(reader);
+        Ok((self.store)
+            .upload_opened_blob(project, reader, &native, hash, progress)
+            .await?)
     }
 
     pub(super) async fn all_stored(&self, project: ProjectId, files: &[FileEntry]) -> Result<bool> {

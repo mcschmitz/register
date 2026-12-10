@@ -12,7 +12,7 @@ use super::apply::{STAGING, staging_dir, step};
 use super::{PARALLEL_TRANSFERS, Register, Result};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, ProjectId, RelPath};
-use crate::scan::{self, IgnoreRules, ScanCache};
+use crate::scan::{self, IgnoreRules, Problem, ScanCache};
 use crate::store::keys;
 
 /// Files the app moved aside while they held content that is not stored in the register.
@@ -146,34 +146,44 @@ impl BackupDir {
     }
 
     /// Deletes the files whose content is confirmed as stored in the register and returns
-    /// what is left. A file is kept when its content is not in `known`, its blob is missing,
+    /// what is left. Every file is read for this: the project's scan cache would vouch for
+    /// a file replaced by other content of the same size and time. A file is kept when its
+    /// content is not in `known`, its blob is missing, its name clashes with another file's,
     /// the check fails, or it changed after it was read.
     pub async fn settle(
         self,
         register: &Register,
         project: ProjectId,
         known: &HashSet<ContentHash>,
-        cache: &ScanCache,
     ) -> Result<Option<Backup>> {
         let Some(dir) = self.dir else {
             return Ok(None);
         };
         let content = dir.join(&self.folder);
         let started = SystemTime::now();
-        // A project folder that is a link was moved as the link; what it points to stays.
+        // Nothing is deleted through a link, not even one in the project folder's place.
         let is_folder = (tokio::fs::symlink_metadata(&content).await).is_ok_and(|m| m.is_dir());
         let scanned = {
-            let (content, cache) = (content.clone(), cache.clone());
+            let content = content.clone();
             tokio::task::spawn_blocking(move || {
-                is_folder.then(|| scan::scan(&content, &IgnoreRules::default(), &cache))
+                let unread = ScanCache::default();
+                is_folder.then(|| scan::scan(&content, &IgnoreRules::default(), &unread))
             })
             .await
             .map_err(io::Error::other)?
         };
         let candidates: Vec<_> = match scanned {
-            Some(Ok(scan)) => (scan.files.into_iter())
-                .filter(|file| known.contains(&file.hash))
-                .collect(),
+            Some(Ok(scan)) => {
+                let clashing: HashSet<RelPath> = (scan.problems.into_iter())
+                    .flat_map(|problem| match problem {
+                        Problem::NameClash { paths } => paths,
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                (scan.files.into_iter())
+                    .filter(|file| known.contains(&file.hash) && !clashing.contains(&file.path))
+                    .collect()
+            }
             _ => Vec::new(),
         };
         let hashes: HashSet<ContentHash> = candidates.iter().map(|file| file.hash).collect();
@@ -187,6 +197,9 @@ impl BackupDir {
             .collect()
             .await;
         for file in candidates.iter().filter(|file| stored.contains(&file.hash)) {
+            if scan::refuse_links(&content, &file.path).is_err() {
+                continue;
+            }
             let native = file.path.to_native(&content);
             let unchanged = tokio::fs::symlink_metadata(&native).await.is_ok_and(|m| {
                 m.len() == file.size && m.modified().is_ok_and(|modified| modified < started)

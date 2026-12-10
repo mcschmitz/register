@@ -232,6 +232,7 @@ impl WorkingCopy {
             scan.files,
         );
         version.restored_from = restored_from;
+        self.register.check_record_size(&version)?;
         let folder = self.folder().ok_or(VersionsError::NotDownloaded)?;
         self.register
             .upload(self.project, &folder, &version.files, progress)
@@ -273,6 +274,7 @@ impl WorkingCopy {
         let version = self
             .register
             .new_version(self.project, 1, name, message, scan.files);
+        self.register.check_record_size(&version)?;
         self.register
             .upload(self.project, &path, &version.files, progress)
             .await?;
@@ -323,9 +325,12 @@ pub(super) async fn scan_folder(
     cache: ScanCache,
 ) -> Result<Scan> {
     let rules = rules.clone();
-    let scanned = tokio::task::spawn_blocking(move || scan::scan(&path, &rules, &cache))
-        .await
-        .map_err(io::Error::other)?;
+    let scanned = tokio::task::spawn_blocking(move || {
+        scan::refuse_link(&path)?;
+        scan::scan(&path, &rules, &cache)
+    })
+    .await
+    .map_err(io::Error::other)?;
     match scanned {
         Ok(scan) => Ok(scan),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

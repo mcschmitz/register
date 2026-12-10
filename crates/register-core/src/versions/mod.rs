@@ -30,7 +30,7 @@ use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
-use crate::scan::{IgnoreRules, Problem};
+use crate::scan::{IgnoreRules, LinkOnTheWay, Problem};
 use crate::store::{Progress, RemoteStore, StoreError};
 
 pub use backups::{Backup, Staged};
@@ -80,6 +80,10 @@ pub enum VersionsError {
     Blocked(Vec<Problem>),
     #[error("there are no changes to publish")]
     NothingToPublish,
+    #[error("the version would list {files} files, more than one version can hold")]
+    TooManyFiles { files: usize },
+    #[error("the note is too long for the version to be stored")]
+    NoteTooLong,
     #[error("the project is already in the trash")]
     AlreadyInTrash,
     #[error("the project is not in the trash")]
@@ -104,6 +108,11 @@ pub enum VersionsError {
         #[source]
         source: io::Error,
     },
+    /// The project folder, or a folder in it on the way to a file the operation needed, is a
+    /// link to another place, so nothing was done through it. The path is relative to the
+    /// register folder.
+    #[error("{0:?} is a link to another place; Register changes nothing through links")]
+    Link(String),
     #[error("some files of the project are no longer stored")]
     MissingContent,
     #[error("version {number} of the project is damaged: {reason}")]
@@ -119,10 +128,29 @@ pub enum VersionsError {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    Io(io::Error),
 }
 
 pub type Result<T, E = VersionsError> = std::result::Result<T, E>;
+
+impl From<io::Error> for VersionsError {
+    fn from(error: io::Error) -> Self {
+        match LinkOnTheWay::in_error(&error) {
+            Some(link) => Self::Link(link.0.clone()),
+            None => Self::Io(error),
+        }
+    }
+}
+
+impl VersionsError {
+    /// `path` is relative to the register folder.
+    pub(super) fn cannot_change(path: String, source: io::Error) -> Self {
+        match Self::from(source) {
+            Self::Io(source) => Self::CannotChangeFile { path, source },
+            link => link,
+        }
+    }
+}
 
 impl Register {
     pub fn new(root: impl Into<PathBuf>, store: RemoteStore, author: Author) -> Self {

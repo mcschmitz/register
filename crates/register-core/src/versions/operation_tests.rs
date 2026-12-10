@@ -471,6 +471,38 @@ async fn restore_publishes_an_old_version_as_previewed_and_keeps_unpublished_con
 }
 
 #[tokio::test]
+async fn restore_whose_record_would_be_too_large_changes_nothing_in_the_folder() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    write(&alex, "Song/Song.als", "set 2");
+    publish(&alex, v1.project, "second").await;
+    let v1_size = serde_json::to_vec(&v1).unwrap().len() as u64;
+    let tight = Register::new(
+        alex.root(),
+        store.clone().with_max_json_size(v1_size),
+        alex.author().clone(),
+    );
+    write(&alex, "Song/Song.als", "set 3 draft");
+    let mut copy = tight.working_copy(v1.project).await.unwrap();
+
+    let error = (copy.restore(1, "back", &IgnoreRules::default(), &no_progress))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, VersionsError::TooManyFiles { .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        project_files(&alex),
+        expect(&[("Samples/kick.wav", "kick 1"), ("Song.als", "set 3 draft")])
+    );
+    assert!(backed_up(&alex).is_empty());
+    assert_eq!(copy.checked_out().map(|v| v.number), Some(2));
+}
+
+#[tokio::test]
 async fn older_version_is_restored_on_top_of_a_damaged_latest_version() {
     let store = RemoteStore::in_memory();
     let (_alex_dir, alex) = member("Alex", &store);
@@ -593,6 +625,36 @@ async fn staged_content_of_an_interrupted_update_is_reported_and_removed() {
 }
 
 #[tokio::test]
+async fn damaged_content_staged_by_an_interrupted_update_is_not_installed() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let v1 = add_song(&alex).await;
+    let project = v1.project;
+    write(&alex, "Song/Song.als", "set 2");
+    publish(&alex, project, "").await;
+    let choices = Choices::new();
+    let mut copy = check_out_song(&bo, &v1).await;
+    CRASH_AFTER.set(Some(0));
+    let update = AssertUnwindSafe(copy.update(2, &choices, &rules, &no_progress));
+    assert!(update.catch_unwind().await.is_err());
+    CRASH_AFTER.set(None);
+    drop(copy);
+    let staged = (bo.root().join(".register/staging"))
+        .join(project.to_string())
+        .join(ContentHash::of(b"set 2").to_string());
+    std::fs::write(&staged, "set X").unwrap();
+
+    let mut copy = bo.working_copy(project).await.unwrap();
+    copy.update(2, &choices, &rules, &no_progress)
+        .await
+        .unwrap();
+
+    assert_eq!(project_files(&bo)["Song.als"], "set 2");
+}
+
+#[tokio::test]
 async fn update_to_a_trashed_version_leaves_the_folder_alone() {
     let store = RemoteStore::in_memory();
     let (_alex_dir, alex) = member("Alex", &store);
@@ -642,6 +704,55 @@ async fn free_up_space_keeps_what_is_not_stored_and_asks_first_for_unpublished_c
     assert_eq!(alex.backups().await.unwrap(), std::slice::from_ref(&kept));
     alex.remove_backup(&kept.id).await.unwrap();
     assert_eq!(alex.backups().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn free_up_space_keeps_a_replaced_file_whose_size_and_time_match_the_stored_one() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let v1 = add_song(&alex).await;
+    let mut copy = bo.working_copy(v1.project).await.unwrap();
+    copy.download(&rules, &no_progress).await.unwrap();
+    let native = bo.root().join("Song/Song.als");
+    let modified = std::fs::metadata(&native).unwrap().modified().unwrap();
+    std::fs::write(&native, "set X").unwrap();
+    let file = std::fs::File::options().write(true).open(&native).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+
+    copy.free_up_space(false, &rules).await.unwrap();
+
+    assert_eq!(backed_up(&bo), ["set X"]);
+}
+
+/// macOS stores both spellings as one file.
+#[cfg(not(target_vendor = "apple"))]
+#[tokio::test]
+async fn backup_files_whose_names_differ_only_by_accent_encoding_are_both_kept() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let project = ProjectId(Ulid::new());
+    let stored = ContentHash::of(b"kick 1");
+    let blob = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(blob.path(), "kick 1").unwrap();
+    (alex.store)
+        .upload_blobs(project, [(blob.path().to_owned(), stored)], 1, &no_progress)
+        .await
+        .unwrap();
+    let mut backup = backups::BackupDir::new(alex.root(), "Song");
+    let folder = backup.folder().await.unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Cafe\u{301}.wav"), "kick 1").unwrap();
+    std::fs::write(folder.join("Caf\u{e9}.wav"), "kick 2").unwrap();
+
+    let kept = backup
+        .settle(&alex, project, &HashSet::from([stored]))
+        .await;
+
+    assert_eq!(kept.unwrap().unwrap().files.len(), 2);
+    assert_eq!(backed_up(&alex), ["kick 1", "kick 2"]);
 }
 
 #[tokio::test]
@@ -739,6 +850,73 @@ async fn unreadable_paths_are_left_alone_and_stop_an_update_that_changes_them() 
     assert_eq!(contents(outside.path()), expect(&[("kick.wav", "kick 1")]));
     assert_eq!(project_files(&bo)["Song.als"], "set 2");
     assert_eq!(copy.checked_out().unwrap().number, 2);
+}
+
+#[tokio::test]
+async fn update_refuses_a_folder_that_became_a_link_and_leaves_everything_as_it_was() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let v1 = add_song(&alex).await;
+    let mut copy = check_out_song(&bo, &v1).await;
+    write(&alex, "Song/Samples/kick.wav", "kick 2");
+    write(&alex, "Song/Samples/snare.wav", "snare");
+    publish(&alex, v1.project, "").await;
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(library.path().join("kick.wav"), "my kick").unwrap();
+    let samples = bo.root().join("Song/Samples");
+    let swapped = std::sync::Once::new();
+    let swap_while_downloading = |_| {
+        swapped.call_once(|| {
+            std::fs::remove_dir_all(&samples).unwrap();
+            crate::scan::link_folder(library.path(), &samples);
+        });
+    };
+
+    let update = copy
+        .update(
+            2,
+            &Choices::new(),
+            &IgnoreRules::default(),
+            &swap_while_downloading,
+        )
+        .await;
+
+    assert!(
+        matches!(&update, Err(VersionsError::Link(path)) if path == "Song/Samples"),
+        "{update:?}"
+    );
+    assert_eq!(contents(library.path()), expect(&[("kick.wav", "my kick")]));
+    assert_eq!(project_files(&bo)["Song.als"], "set 1");
+    assert_eq!(bo.backups().await.unwrap(), []);
+    assert_eq!(copy.checked_out(), Some(&v1));
+}
+
+#[tokio::test]
+async fn a_project_folder_that_is_a_link_is_refused() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let v1 = add_song(&alex).await;
+    let mut copy = check_out_song(&bo, &v1).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let moved = elsewhere.path().join("Song");
+    std::fs::rename(bo.root().join("Song"), &moved).unwrap();
+    crate::scan::link_folder(&moved, &bo.root().join("Song"));
+
+    let freed = copy.free_up_space(true, &rules).await;
+
+    assert!(
+        matches!(&freed, Err(VersionsError::Link(path)) if path == "Song"),
+        "{freed:?}"
+    );
+    assert_eq!(
+        contents(&moved),
+        expect(&[("Samples/kick.wav", "kick 1"), ("Song.als", "set 1")])
+    );
+    assert!(bo.root().join("Song").is_symlink());
+    assert_eq!(copy.checked_out(), Some(&v1));
 }
 
 #[tokio::test]

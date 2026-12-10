@@ -18,6 +18,7 @@ import {
   type NewFolder,
   type NotificationSettings,
   type OnProgress,
+  type OwnerAccessReplaced,
   type Progress,
   type ProjectDetail,
   type ProjectList,
@@ -32,6 +33,7 @@ import {
   type StorageSetup,
   type StorageUsage,
   type TrashRetention,
+  type UpdateCheck,
   type VersionInfo,
 } from "./types";
 
@@ -75,6 +77,18 @@ export class TauriEngine implements Engine {
     return call<RegisterInfo>("create_register", { input });
   }
 
+  openOwnerAccessSetup(folder: string) {
+    return call<StorageSetup>("open_owner_access_setup", { folder });
+  }
+
+  checkOwnerSetupCode(folder: string, setupCode: string) {
+    return call<undefined>("check_owner_setup_code", { folder, setupCode });
+  }
+
+  replaceOwnerAccess(folder: string) {
+    return call<OwnerAccessReplaced>("replace_owner_access", { folder });
+  }
+
   checkInvite(inviteCode: string, passphrase: string | null) {
     return call<InviteDetails>("check_invite", { inviteCode, passphrase });
   }
@@ -85,6 +99,10 @@ export class TauriEngine implements Engine {
 
   joinRegister(folder: string) {
     return call<RegisterInfo>("join_register", { folder });
+  }
+
+  joinAgain(folder: string) {
+    return call<RegisterInfo>("join_again", { folder });
   }
 
   locateRegister(oldFolder: string, folder: string) {
@@ -255,6 +273,14 @@ export class TauriEngine implements Engine {
 
   erase(register: RegisterId, project: string) {
     return this.change<ErasePreview>(register, "erase", { register, project });
+  }
+
+  checkForUpdate() {
+    return call<UpdateCheck>("check_for_update");
+  }
+
+  installUpdate() {
+    return call<undefined>("install_update");
   }
 
   notificationSettings() {

@@ -27,6 +27,11 @@ pub trait Provisioner: Send + Sync {
     /// Settings the setup should have made and that are missing.
     async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError>;
 
+    /// Whether the credential may invite, list and remove members, found out without changing
+    /// anything. Fails with [`ProvisionError::PermissionDenied`] only when the provider said that
+    /// a right is missing; [`MemberRights::Unconfirmed`] when it could not be asked.
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError>;
+
     /// A new credential that can read, list, create and delete objects in the
     /// bucket and nothing else.
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError>;
@@ -36,6 +41,20 @@ pub trait Provisioner: Send + Sync {
     /// Deletes the member's credential at the provider. Succeeds when the
     /// member has none.
     async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberRights {
+    Confirmed,
+    Unconfirmed,
+}
+
+/// What replacing the owner's access found out about the new access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerAccessChecked {
+    /// Settings the storage should have and lacks.
+    pub storage_problems: Vec<BucketProblem>,
+    pub member_rights: MemberRights,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +90,16 @@ pub enum ProvisionError {
     BucketNotReady(Vec<BucketProblem>),
     #[error("this storage already holds a register")]
     BucketInUse,
+    #[error("only the owner of the register can do this")]
+    NotOwner,
+    #[error("this setup code is for other storage than this register's")]
+    OtherStorage,
+    #[error("this setup code's storage holds a different register")]
+    OtherRegister,
+    #[error("the storage did not accept the setup code's access")]
+    SetupCodeRefused,
+    #[error("the setup code's access cannot manage the register's members")]
+    SetupCodeCannotManageMembers,
     #[error("members cannot be managed from the app for this kind of storage yet")]
     Unsupported,
     #[error("the saved access details cannot manage members")]
@@ -116,10 +145,13 @@ pub fn connect(
     provisioner(&config.location, &entry.credential()?)
 }
 
-/// Writes `register.json` into the bucket from `setup`, saves the admin
-/// credential in the keychain and the config into `root`. `store` and
-/// `provisioner` act with the setup's credential. Leaves nothing behind when
-/// it fails.
+/// Writes `register.json` into the bucket from `setup`, saves the admin credential in the keychain
+/// and the config into `root`. `store` and `provisioner` act with the setup's credential.
+///
+/// The config stays pending until the storage confirmed the record. When the storage clearly did
+/// not create it, nothing is left behind; when its answer was unclear, the pending config stays,
+/// and calling this again for the same folder and storage finishes that register (under the names
+/// first given) or, when the storage holds another register, removes it.
 pub async fn create_register(
     setup: &OwnerSetup,
     name: &str,
@@ -132,58 +164,147 @@ pub async fn create_register(
     if !is_valid_name(name) || !is_valid_name(owner_name) {
         return Err(ProvisionError::InvalidName);
     }
-    if RegisterConfig::path(root)
-        .try_exists()
-        .map_err(AccessError::from)?
-    {
-        return Err(AccessError::AlreadyARegister(root.to_path_buf()).into());
-    }
+    let pending = pending_in(root, &setup.location)?;
     let problems = provisioner.bucket_problems().await?;
     if !problems.is_empty() {
         return Err(ProvisionError::BucketNotReady(problems));
     }
-    let record = RegisterRecord {
-        format: FORMAT_VERSION,
-        id: RegisterId(Ulid::new()),
-        name: name.trim().to_owned(),
-    };
-    let config = RegisterConfig {
-        format: FORMAT_VERSION,
-        register: record.id,
-        name: record.name.clone(),
-        location: setup.location.clone(),
-        member: Author {
-            id: MemberId(Ulid::new()),
-            name: owner_name.trim().to_owned(),
-        },
-        role: Role::Owner,
-    };
-    keychain.set(record.id, &KeychainEntry::of(&setup.credential))?;
-    let written = match config.save(root) {
-        Ok(()) => store.create_json(&keys::register(), &record).await,
-        Err(e) => {
-            keychain.delete(record.id)?;
-            return Err(e.into());
+    let resumed = pending.is_some();
+    let config = match pending {
+        Some(config) => {
+            keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
+            config
+        }
+        None => {
+            let config = RegisterConfig {
+                format: FORMAT_VERSION,
+                register: RegisterId(Ulid::new()),
+                name: name.trim().to_owned(),
+                location: setup.location.clone(),
+                member: Author {
+                    id: MemberId(Ulid::new()),
+                    name: owner_name.trim().to_owned(),
+                },
+                role: Role::Owner,
+            };
+            keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
+            if let Err(e) = config.save_pending(root) {
+                keychain.delete(config.register)?;
+                return Err(e.into());
+            }
+            config
         }
     };
-    let failure = match written {
-        Ok(CreateOutcome::Created) => return Ok(config),
-        Ok(CreateOutcome::AlreadyExists) => ProvisionError::BucketInUse,
-        Err(e) => e.into(),
+    let record = RegisterRecord {
+        format: FORMAT_VERSION,
+        id: config.register,
+        name: config.name.clone(),
     };
-    remove_config(root)?;
-    keychain.delete(record.id)?;
+    let failure = match create_record(store, &record).await {
+        Created::Yes => {
+            RegisterConfig::confirm(root)?;
+            return Ok(config);
+        }
+        Created::OtherRegister => ProvisionError::BucketInUse,
+        // An earlier attempt may have created the record, which this one could not see.
+        Created::Refused(e) if resumed => return Err(e.into()),
+        Created::Refused(e) => e.into(),
+        Created::Unclear(e) => return Err(e.into()),
+    };
+    RegisterConfig::remove_pending(root)?;
+    keychain.delete(config.register)?;
     Err(failure)
 }
 
-fn remove_config(root: &Path) -> Result<(), AccessError> {
-    let path = RegisterConfig::path(root);
-    std::fs::remove_file(&path)?;
-    if let Some(dir) = path.parent() {
-        // Only succeeds if the setup left nothing else in it.
-        let _ = std::fs::remove_dir(dir);
+/// The owner's pending config in `root` for the storage at `location`, if there is one. Any other
+/// register there is in the way.
+fn pending_in(
+    root: &Path,
+    location: &RemoteLocation,
+) -> Result<Option<RegisterConfig>, AccessError> {
+    match RegisterConfig::load_pending(root) {
+        Ok(Some(config)) if config.role == Role::Owner && config.location == *location => {
+            Ok(Some(config))
+        }
+        Ok(None) if !RegisterConfig::exists_in(root)? => Ok(None),
+        _ => Err(AccessError::AlreadyARegister(root.to_path_buf())),
     }
-    Ok(())
+}
+
+enum Created {
+    Yes,
+    /// The storage holds another register, or something unreadable in its place.
+    OtherRegister,
+    /// The storage answered that it did not create the record.
+    Refused(StoreError),
+    /// The record may or may not have been created.
+    Unclear(StoreError),
+}
+
+/// Creates `record` if absent. A record with the same id that is already there counts as
+/// created: an earlier attempt, or a retried request, got through.
+async fn create_record(store: &RemoteStore, record: &RegisterRecord) -> Created {
+    match store.create_json(&keys::register(), record).await {
+        Ok(CreateOutcome::Created) => return Created::Yes,
+        Ok(CreateOutcome::AlreadyExists) => {}
+        Err(e @ (StoreError::PermissionDenied(_) | StoreError::InvalidLocation(_))) => {
+            return Created::Refused(e);
+        }
+        Err(e) => return Created::Unclear(e),
+    }
+    match store.read_json::<RegisterRecord>(&keys::register()).await {
+        Ok(existing) if existing.id == record.id => Created::Yes,
+        Ok(_) | Err(StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            Created::OtherRegister
+        }
+        Err(e) => Created::Unclear(e),
+    }
+}
+
+/// Makes the setup's credential the owner's access to the register `config` describes, once the
+/// setup names the same storage, the storage holds this register and the credential can manage
+/// it and its members. Needs nothing from the access it replaces. `store` and `provisioner` act
+/// with the setup's credential. A check of the member rights that cannot be carried out does not
+/// refuse the code, since the old access may be gone; the result says so. The saved access stays
+/// as it was when anything fails.
+pub async fn replace_owner_access(
+    config: &RegisterConfig,
+    setup: &OwnerSetup,
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<OwnerAccessChecked, ProvisionError> {
+    if config.role != Role::Owner {
+        return Err(ProvisionError::NotOwner);
+    }
+    if setup.location != config.location {
+        return Err(ProvisionError::OtherStorage);
+    }
+    let record: RegisterRecord = match store.read_json(&keys::register()).await {
+        Ok(record) => record,
+        Err(StoreError::NotFound(_)) => return Err(ProvisionError::OtherRegister),
+        Err(StoreError::PermissionDenied(_)) => return Err(ProvisionError::SetupCodeRefused),
+        Err(e) => return Err(e.into()),
+    };
+    if record.id != config.register {
+        return Err(ProvisionError::OtherRegister);
+    }
+    let storage_problems = match provisioner.bucket_problems().await {
+        Err(ProvisionError::PermissionDenied) => return Err(ProvisionError::SetupCodeRefused),
+        other => other?,
+    };
+    let member_rights = match provisioner.check_member_management().await {
+        Ok(rights) => rights,
+        Err(ProvisionError::PermissionDenied) => {
+            return Err(ProvisionError::SetupCodeCannotManageMembers);
+        }
+        Err(_) => MemberRights::Unconfirmed,
+    };
+    keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
+    Ok(OwnerAccessChecked {
+        storage_problems,
+        member_rights,
+    })
 }
 
 /// Creates a credential for a new member and returns their invite.

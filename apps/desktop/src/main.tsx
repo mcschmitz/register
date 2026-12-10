@@ -2,7 +2,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { TasksProvider } from "./app/tasks";
-import { applyStoredTheme } from "./app/theme";
 import { EngineProvider } from "./engine/context";
 import type { Engine } from "./engine/types";
 import "./styles.css";
@@ -19,11 +18,10 @@ async function chooseEngine(): Promise<Engine> {
     scenario: params.get("scenario") === "empty" ? "empty" : "demo",
     delayScale: Number(params.get("speed") ?? 1),
     trial: params.has("trial"),
+    newerVersion: params.get("newer") ?? undefined,
     simulateOthers: params.has("others"),
   });
 }
-
-applyStoredTheme();
 
 const root = document.getElementById("root");
 if (root) {

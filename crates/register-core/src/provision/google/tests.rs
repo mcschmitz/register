@@ -10,7 +10,7 @@ fn provisioner(google: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
         attempts: 4,
         first_delay: Duration::ZERO,
     };
-    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), retry)
+    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), ADMIN.into(), retry)
 }
 
 fn member(name: &str) -> Author {
@@ -158,4 +158,13 @@ fn setup_command_carries_the_script_unchanged() {
         !SETUP_SCRIPT.contains('\r'),
         "the script needs LF line endings"
     );
+}
+
+#[test]
+fn owner_key_command_names_the_bucket_and_refuses_what_a_shell_would_run() {
+    assert_eq!(
+        replace_owner_key_command(BUCKET),
+        Some(format!("{} --replace-owner-key {BUCKET}", setup_command()))
+    );
+    assert_eq!(replace_owner_key_command("register-x; rm -rf ~"), None);
 }

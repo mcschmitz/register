@@ -41,6 +41,10 @@ impl Provisioner for FakeMembers {
         Ok(Vec::new())
     }
 
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        Ok(MemberRights::Confirmed)
+    }
+
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
         let key = serde_json::json!({
             "type": "service_account",
@@ -261,4 +265,54 @@ async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
     assert_eq!(read(alexs, "Song/Song.als"), "kim 1");
     let usage = kim.storage_usage().await.unwrap();
     assert_eq!(usage.projects.len(), 1);
+}
+
+/// Makes `link` a symbolic link to the folder `original`; on Windows a junction.
+fn link_folder(original: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(original, link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(original)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_project_folder_that_is_a_link_is_listed_as_unavailable_next_to_the_others() {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = Engine::new(Arc::new(MemoryKeychain::default()), provider)
+        .create_register(&setup, "Band", "Kim", folder.path())
+        .await
+        .unwrap();
+    write(folder.path(), "Song/Song.als", "song");
+    write(folder.path(), "Beat/Beat.als", "beat");
+    kim.add("Song", "first", &no_progress).await.unwrap();
+    kim.add("Beat", "first", &no_progress).await.unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::rename(folder.path().join("Beat"), elsewhere.path().join("Beat")).unwrap();
+    link_folder(&elsewhere.path().join("Beat"), &folder.path().join("Beat"));
+
+    let list = kim.projects().await.unwrap();
+
+    let listed: Vec<_> = (list.projects.iter())
+        .map(|p| (p.name.as_str(), p.status, p.link.as_deref()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Beat", ProjectStatus::FolderUnavailable, Some("Beat")),
+            ("Song", ProjectStatus::UpToDate, None),
+        ]
+    );
 }

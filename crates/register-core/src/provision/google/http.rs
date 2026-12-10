@@ -14,6 +14,7 @@ use crate::store::Secret;
 
 const STORAGE: &str = "https://storage.googleapis.com/storage/v1";
 const IAM: &str = "https://iam.googleapis.com/v1";
+const RESOURCE_MANAGER: &str = "https://cloudresourcemanager.googleapis.com/v1";
 const POLICY_VERSION: u32 = 3;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -229,6 +230,13 @@ struct AccountPage {
 }
 
 #[derive(Deserialize)]
+struct Permissions {
+    /// Left out when the caller holds none of them.
+    #[serde(default)]
+    permissions: Vec<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct KeyResource {
     private_key_data: String,
@@ -254,6 +262,46 @@ impl GoogleApi for HttpGoogleApi {
             &[("optionsRequestedPolicyVersion", &version)],
         );
         self.call_json(Method::GET, url, None).await
+    }
+
+    async fn bucket_permissions(
+        &self,
+        bucket: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        let query: Vec<(&str, &str)> = permissions.iter().map(|p| ("permissions", *p)).collect();
+        let url = url(STORAGE, &["b", bucket, "iam", "testPermissions"], &query);
+        let held: Permissions = self.call_json(Method::GET, url, None).await?;
+        Ok(held.permissions)
+    }
+
+    async fn account_permissions(
+        &self,
+        project: &str,
+        email: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        let resource = format!("{email}:testIamPermissions");
+        let url = url(
+            IAM,
+            &["projects", project, "serviceAccounts", &resource],
+            &[],
+        );
+        let body = serde_json::json!({ "permissions": permissions });
+        let held: Permissions = self.call_json(Method::POST, url, Some(body)).await?;
+        Ok(held.permissions)
+    }
+
+    async fn project_permissions(
+        &self,
+        project: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        let resource = format!("{project}:testIamPermissions");
+        let url = url(RESOURCE_MANAGER, &["projects", &resource], &[]);
+        let body = serde_json::json!({ "permissions": permissions });
+        let held: Permissions = self.call_json(Method::POST, url, Some(body)).await?;
+        Ok(held.permissions)
     }
 
     async fn set_bucket_policy(&self, bucket: &str, policy: &Policy) -> Result<(), ApiError> {

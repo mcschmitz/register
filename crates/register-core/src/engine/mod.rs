@@ -30,13 +30,15 @@ pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKey
 pub use crate::activity::{Control, Settings};
 pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath, TrashRetention};
 pub use crate::profile::{LiveVersion, Warning};
-pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner, SetupCodeError};
+pub use crate::provision::{
+    BucketProblem, MemberAccess, MemberRights, OwnerSetup, Provisioner, SetupCodeError,
+};
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
 
 use crate::access::{self, RegisterConfig, Role};
 use crate::maintenance::Maintenance;
 use crate::provision::{self, ProvisionError, google};
-use crate::store::StoreError;
+use crate::store::{Bucket, StoreError};
 use crate::versions;
 
 /// Reaches a register's storage and, for the owner, the account at the storage provider.
@@ -87,6 +89,16 @@ pub fn storage_setup(provider: StorageProvider) -> Result<StorageSetup> {
     }
 }
 
+/// A register whose owner access was replaced, opened with the new access.
+pub struct OwnerAccessReplaced {
+    pub register: Register,
+    /// Settings the storage should have and lacks, for the owner to restore at the provider.
+    pub storage_problems: Vec<BucketProblem>,
+    /// Unconfirmed when the provider could not be asked whether the new access may invite and
+    /// remove members.
+    pub member_rights: MemberRights,
+}
+
 /// One per application. Holds where credentials are kept and how storage is reached.
 #[derive(Clone)]
 pub struct Engine {
@@ -105,7 +117,8 @@ impl Engine {
     }
 
     /// Opens a register folder this computer created or joined. Fails with
-    /// [`Error::NotJoined`] when the keychain has no access for it.
+    /// [`Error::NotJoined`] when the keychain has no access for it, and with
+    /// [`Error::Unfinished`] or [`Error::JoinAgainUnfinished`] while a config is pending.
     pub fn open(&self, folder: &Path) -> Result<Register> {
         let config = RegisterConfig::load(folder)?;
         let credential = self.credential(&config)?;
@@ -120,7 +133,8 @@ impl Engine {
     }
 
     /// Makes `folder` a new register in the storage a setup code describes, owned by this
-    /// computer.
+    /// computer. When the storage's answer was unclear, `folder` keeps a pending register
+    /// that calling this again with the same storage finishes.
     pub async fn create_register(
         &self,
         setup: &OwnerSetup,
@@ -141,6 +155,44 @@ impl Engine {
         )
         .await?;
         self.open(folder)
+    }
+
+    /// For the owner of the register in `folder`: how to get a setup code that replaces this
+    /// computer's owner access. Works without that access.
+    pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup> {
+        let config = RegisterConfig::load(folder)?;
+        if config.role != Role::Owner {
+            return Err(Error::NotOwner);
+        }
+        match &config.location.bucket {
+            Bucket::Gcs { bucket } if config.location.prefix.is_empty() => Ok(StorageSetup {
+                url: google::CLOUD_SHELL_URL.to_owned(),
+                command: google::replace_owner_key_command(bucket).ok_or(Error::InvalidLocation)?,
+            }),
+            _ => Err(Error::Unsupported),
+        }
+    }
+
+    /// For the owner of the register in `folder`: makes a new setup code for the same register
+    /// this computer's owner access, then opens the register with it. Works without the old
+    /// access, also when the folder cannot be opened for lack of it; when it fails, the old
+    /// access stays.
+    pub async fn replace_owner_access(
+        &self,
+        folder: &Path,
+        setup: &OwnerSetup,
+    ) -> Result<OwnerAccessReplaced> {
+        let config = RegisterConfig::load(folder)?;
+        let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
+        let store = self.provider.store(&setup.location, &setup.credential)?;
+        let checked =
+            provision::replace_owner_access(&config, setup, &*provisioner, &store, &*self.keychain)
+                .await?;
+        Ok(OwnerAccessReplaced {
+            register: self.open(folder)?,
+            storage_problems: checked.storage_problems,
+            member_rights: checked.member_rights,
+        })
     }
 
     /// What `code` leads to, for showing before joining.
@@ -170,9 +222,29 @@ impl Engine {
         }
     }
 
+    /// For a member of the register in `folder`: makes an invite code to the same register, in
+    /// the same storage, this computer's access to it, then opens the register as the invited
+    /// member. Works without the old access; when it fails, the old access stays.
+    pub async fn join_again(
+        &self,
+        folder: &Path,
+        code: &str,
+        passphrase: Option<&Secret>,
+    ) -> Result<Register> {
+        let invite = InviteCode::parse(code)?.open(passphrase)?;
+        let store = self.provider.store(&invite.location, &invite.credential)?;
+        access::join_again(&invite, folder, &store, &*self.keychain).await?;
+        self.open(folder)
+    }
+
     fn credential(&self, config: &RegisterConfig) -> Result<Credential> {
-        let entry = (self.keychain.get(config.register)?).ok_or(Error::NotJoined)?;
-        Ok(entry.credential()?)
+        let entry = (self.keychain.get(config.register)?).ok_or(Error::NotJoined);
+        match (entry.and_then(|entry| Ok(entry.credential()?)), config.role) {
+            (Err(Error::NotJoined | Error::PasswordStorageDamaged), Role::Owner) => {
+                Err(Error::OwnerAccessMissing)
+            }
+            (result, _) => result,
+        }
     }
 }
 
@@ -209,9 +281,27 @@ impl Register {
     /// For the owner: creates access for a new member and returns their invite code. With a
     /// passphrase the code only opens with it.
     pub async fn invite(&self, name: &str, passphrase: Option<&Secret>) -> Result<InviteCode> {
+        Ok(self.invite_member(name, passphrase).await?.1)
+    }
+
+    /// Like [`Self::invite`], and also returns the new member's id so a caller that fails to
+    /// deliver the code can revoke exactly that access. A passphrase that cannot be used
+    /// revokes it here.
+    pub async fn invite_member(
+        &self,
+        name: &str,
+        passphrase: Option<&Secret>,
+    ) -> Result<(MemberId, InviteCode)> {
         let provisioner = self.provisioner()?;
         let invite = provision::invite(&self.config, name, &*provisioner).await?;
-        Ok(invite.encode(passphrase)?)
+        let member = invite.member.id;
+        match invite.encode(passphrase) {
+            Ok(code) => Ok((member, code)),
+            Err(error) => {
+                let _ = provisioner.revoke(member).await;
+                Err(error.into())
+            }
+        }
     }
 
     /// For the owner: the members who have access.

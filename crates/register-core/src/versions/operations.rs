@@ -13,7 +13,7 @@ use super::{
 };
 use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, RelPath, Version};
-use crate::scan::{Diff, IgnoreRules, Problem, ScanCache};
+use crate::scan::{self, Diff, IgnoreRules, Problem, ScanCache};
 use crate::store::Progress;
 
 #[derive(Debug)]
@@ -194,9 +194,8 @@ impl WorkingCopy {
         } = self.plan_restore(number, rules).await?;
         let source = prepared.target.clone();
         let record = already.clone().unwrap_or_else(|| source.clone());
-        let applied = self.finish(prepared, record, progress).await?;
-        let outcome = if already.is_some() {
-            RestoreOutcome::AlreadyLatest
+        let new_version = if already.is_some() {
+            None
         } else {
             let mut version = self.register.new_version(
                 self.project,
@@ -206,10 +205,16 @@ impl WorkingCopy {
                 source.files,
             );
             version.restored_from = Some(number);
-            match self.commit(version).await? {
+            self.register.check_record_size(&version)?;
+            Some(version)
+        };
+        let applied = self.finish(prepared, record, progress).await?;
+        let outcome = match new_version {
+            None => RestoreOutcome::AlreadyLatest,
+            Some(version) => match self.commit(version).await? {
                 PublishOutcome::Published(version) => RestoreOutcome::Published(version),
                 PublishOutcome::SomeonePublishedFirst => RestoreOutcome::SomeonePublishedFirst,
-            }
+            },
         };
         Ok(Restored {
             outcome,
@@ -291,24 +296,19 @@ impl WorkingCopy {
             }
             let mut backup = BackupDir::new(&self.register.root, &folder);
             let moved = match backup.folder().await {
-                Ok(dest) => tokio::fs::rename(&path, dest).await,
+                Ok(dest) => match scan::refuse_link(&path) {
+                    Ok(()) => tokio::fs::rename(&path, dest).await,
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             if let Err(source) = moved {
                 backup.discard_if_empty().await;
-                return Err(VersionsError::CannotChangeFile {
-                    path: folder,
-                    source,
-                });
+                return Err(VersionsError::cannot_change(folder, source));
             }
             step();
-            let cache = self
-                .state
-                .as_ref()
-                .map(|s| s.cache.clone())
-                .unwrap_or_default();
             let known = hashes(&base.files).collect();
-            kept = (backup.settle(&self.register, self.project, &known, &cache)).await?;
+            kept = (backup.settle(&self.register, self.project, &known)).await?;
         }
         remove_staging(&self.register.root, self.project).await?;
         self.state = None;
@@ -445,16 +445,12 @@ impl WorkingCopy {
         version: Version,
         progress: Progress<'_>,
     ) -> Result<Applied> {
-        let cache = (self.state.as_ref())
-            .map(|state| state.cache.clone())
-            .unwrap_or_default();
         let target = Target {
             register: &self.register,
             project: self.project,
             folder: &prepared.folder,
             local: &prepared.local,
             known: &prepared.known,
-            cache: &cache,
         };
         let (backup, placed) = target.apply(&prepared.plan, progress).await?;
         step();

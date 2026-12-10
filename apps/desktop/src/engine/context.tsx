@@ -5,7 +5,7 @@ const EngineContext = createContext<{ engine: Engine; app: AppInfo } | null>(nul
 
 export function EngineProvider({
   engine,
-  app = { trial: false },
+  app = { trial: false, version: "0.1.0", checksForUpdates: false, savesPrivateFiles: true },
   children,
 }: {
   engine: Engine;

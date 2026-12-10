@@ -20,6 +20,7 @@ import {
   type NewFolder,
   type NotificationSettings,
   type OnProgress,
+  type OwnerAccessReplaced,
   type ProjectDetail,
   type ProjectList,
   type ProjectStatus,
@@ -35,6 +36,7 @@ import {
   type StorageUsage,
   type TrashRetention,
   type UnreadableProject,
+  type UpdateCheck,
   type VersionInfo,
   type Warning,
 } from "./types";
@@ -95,6 +97,8 @@ export interface MockOptions {
   /** Multiplies simulated transfer time; 0 finishes at once. */
   delayScale?: number;
   trial?: boolean;
+  /** A newer version the update check finds. */
+  newerVersion?: string;
   /** Others start and share work a few seconds after the start, as the monitor would report. */
   simulateOthers?: boolean;
 }
@@ -107,8 +111,10 @@ export class MockEngine implements Engine {
   private listeners = new Set<(event: EngineEvent) => void>();
   private readonly delayScale: number;
   private readonly trial: boolean;
+  private readonly newerVersion: string | undefined;
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
+  private ownerSetup: string | null = null;
   private created: InviteMade | null = null;
   private notifications: NotificationSettings = { enabled: true, blocked: false };
   private nextId = 1;
@@ -116,6 +122,7 @@ export class MockEngine implements Engine {
   constructor(options: MockOptions = {}) {
     this.delayScale = options.delayScale ?? 1;
     this.trial = options.trial ?? false;
+    this.newerVersion = options.newerVersion;
     const demo = options.scenario !== "empty";
     this.registers = demo ? demoRegisters() : [];
     if (demo && options.simulateOthers) this.simulateOthers();
@@ -128,12 +135,31 @@ export class MockEngine implements Engine {
             message:
               "This folder isn’t a register folder. If you moved the register, choose where it is now.",
           },
+          {
+            state: "unavailable",
+            folder: "/Users/mia/Registers/Spring Catalogue",
+            reason: "no-access",
+            message:
+              "This computer no longer has access to this register. Ask the owner for a new invite code and join again.",
+          },
+          {
+            state: "unavailable",
+            folder: "/Users/mia/Registers/Tour Mixes",
+            reason: "owner-access-lost",
+            message:
+              "This computer no longer has your owner access to this register. Replace it with a new setup code; your files and members stay as they are.",
+          },
         ]
       : [];
   }
 
   appInfo(): Promise<AppInfo> {
-    return this.settle({ trial: this.trial });
+    return this.settle({
+      trial: this.trial,
+      version: "0.1.0",
+      checksForUpdates: true,
+      savesPrivateFiles: true,
+    });
   }
 
   listRegisters(): Promise<RegisterEntry[]> {
@@ -182,7 +208,50 @@ export class MockEngine implements Engine {
 
   forgetSetupCode(): Promise<void> {
     this.setup = null;
+    this.ownerSetup = null;
     return this.settle(undefined);
+  }
+
+  openOwnerAccessSetup(): Promise<StorageSetup> {
+    return this.settle({
+      url: "https://shell.cloud.google.com/?show=terminal",
+      command:
+        'bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup --replace-owner-key register-k3x9q2mz',
+    });
+  }
+
+  async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
+    this.ownerSetup = null;
+    await this.checkSetupCode(setupCode);
+    this.setup = null;
+    this.ownerSetup = folder;
+  }
+
+  async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {
+    await this.wait(600);
+    if (!this.trial && this.ownerSetup !== folder) {
+      throw new EngineError("setup-code-invalid", "Paste the new setup code again.");
+    }
+    this.ownerSetup = null;
+    const open = this.registers.find((r) => r.info.folder === folder);
+    if (open)
+      return structuredClone({ register: open.info, storageProblems: [], membersConfirmed: true });
+    this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
+    const register = emptyRegister({
+      id: this.id("reg"),
+      name: folder.split("/").at(-1) ?? folder,
+      folder,
+      me: ME,
+      isOwner: true,
+      storage: { provider: "google", name: "register-k3x9q2mz", host: null },
+    });
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return structuredClone({
+      register: register.info,
+      storageProblems: [],
+      membersConfirmed: true,
+    });
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
@@ -273,6 +342,30 @@ export class MockEngine implements Engine {
         "none",
       ),
     );
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return register.info;
+  }
+
+  async joinAgain(folder: string): Promise<RegisterInfo> {
+    await this.wait(600);
+    if (!this.checkedInvite) {
+      throw new EngineError(
+        "invite-code-invalid",
+        "Paste the new invite code again, then check where it leads.",
+      );
+    }
+    this.checkedInvite = null;
+    this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
+    this.registers = this.registers.filter((r) => r.info.folder !== folder);
+    const register = emptyRegister({
+      id: "reg-tour",
+      name: INVITED_REGISTER,
+      folder,
+      me: { id: this.id("mem"), name: "Mia" },
+      isOwner: false,
+      storage: { provider: "google", name: "register-alex-q2v8", host: null },
+    });
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
     return register.info;
@@ -724,6 +817,24 @@ export class MockEngine implements Engine {
     return preview;
   }
 
+  checkForUpdate(): Promise<UpdateCheck> {
+    return this.settle(
+      this.newerVersion
+        ? {
+            state: "available",
+            version: this.newerVersion,
+            notes: "Faster downloads of large projects.",
+          }
+        : { state: "up-to-date" },
+    );
+  }
+
+  /** The real app restarts into the new version; the mock only takes the time. */
+  async installUpdate(): Promise<undefined> {
+    await this.wait(1500);
+    return undefined;
+  }
+
   notificationSettings(): Promise<NotificationSettings> {
     return this.settle(this.notifications);
   }
@@ -994,6 +1105,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     trashedAt: latest.deleted ? latest.createdAt : null,
     erasedOn: latest.deleted ? erasedOn(latest) : null,
     folder: p.local ? `${register.info.folder}/${p.name}` : null,
+    link: null,
     activity: p.activity,
   };
 }

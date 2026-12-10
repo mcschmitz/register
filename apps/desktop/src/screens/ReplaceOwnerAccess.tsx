@@ -1,0 +1,259 @@
+import { CircleAlert, CircleCheck, ExternalLink, KeyRound, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { TopBar } from "../app/TopBar";
+import { href, navigate } from "../app/route";
+import { useTasks } from "../app/tasks";
+import { useAppInfo, useEngine } from "../engine/context";
+import {
+  EngineError,
+  type OwnerAccessReplaced,
+  type RegisterInfo,
+  type StorageSetup,
+} from "../engine/types";
+import { Notice, errorMessage } from "../ui/ui";
+import { SetupCommand } from "./CreateRegister";
+
+export function WhenToReplace() {
+  return (
+    <p>
+      Use this when your owner access may be in someone else’s hands, for example after losing a
+      computer, or when Register says it stopped working. Google Cloud makes a new setup code and
+      turns off every older one; you paste it here. Your projects and the people you share with stay
+      as they are.
+    </p>
+  );
+}
+
+/** Failures after which the new code, kept by the engine, is worth trying again. */
+const tryAgain = new Set(["setup-code-refused", "offline", "storage-failed"]);
+
+/** The steps that give this computer new owner access to the register in `folder`. */
+export function ReplaceOwnerAccess({
+  folder,
+  onReplaced,
+}: {
+  folder: string;
+  onReplaced?: (replaced: OwnerAccessReplaced) => void;
+}) {
+  const engine = useEngine();
+  const { trial } = useAppInfo();
+  const [setup, setSetup] = useState<StorageSetup | null>(null);
+  const [code, setCode] = useState("");
+  const [kept, setKept] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [done, setDone] = useState<OwnerAccessReplaced | null>(null);
+  const ids = { code: useId(), hint: useId() };
+
+  // The engine holds a checked code until the access is replaced; leaving lets go of it.
+  useEffect(
+    () => () => {
+      if (!trial) void engine.forgetSetupCode();
+    },
+    [engine, trial],
+  );
+
+  if (done) {
+    return (
+      <>
+        <Notice tone="info" icon={CircleCheck}>
+          Your owner access is replaced. Setup codes made before this one no longer work.
+        </Notice>
+        {done.storageProblems.length > 0 && (
+          <Notice tone="warn" icon={TriangleAlert}>
+            The online storage is missing safety settings: {done.storageProblems.join(", ")}. They
+            may have been changed with the old access. Restore them in Google Cloud.
+          </Notice>
+        )}
+        {!done.membersConfirmed && (
+          <Notice tone="warn" icon={TriangleAlert}>
+            Google Cloud couldn’t confirm that this access can add and remove people. If inviting or
+            removing someone fails, run the command again and paste the new setup code.
+          </Notice>
+        )}
+      </>
+    );
+  }
+
+  const replace = async () => {
+    setWorking(true);
+    setError(null);
+    try {
+      if (!trial && !kept) {
+        await engine.checkOwnerSetupCode(folder, code);
+        setCode("");
+        setKept(true);
+      }
+      const replaced = await engine.replaceOwnerAccess(folder);
+      setDone(replaced);
+      onReplaced?.(replaced);
+    } catch (caught) {
+      setError(caught);
+      if (!(caught instanceof EngineError && tryAgain.has(caught.kind))) {
+        setKept(false);
+      }
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const problem = error !== null && (
+    <Notice tone="problem" icon={CircleAlert}>
+      {errorMessage(error)}
+    </Notice>
+  );
+
+  if (trial) {
+    return (
+      <>
+        <p className="muted">In this trial no setup code is needed.</p>
+        {problem}
+        <div className="button-row">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={working}
+            onClick={() => void replace()}
+          >
+            {working ? "Replacing…" : "Replace owner access"}
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <ol className="expect-list owner-access-steps">
+      <li>
+        <p>Open Google Cloud and sign in with the Google account you created this register with.</p>
+        <div className="button-row">
+          <button
+            type="button"
+            className={setup ? "button" : "button button-primary"}
+            onClick={() => {
+              setError(null);
+              engine.openOwnerAccessSetup(folder).then(setSetup, setError);
+            }}
+          >
+            <ExternalLink aria-hidden size={18} />
+            {setup ? "Open it again" : "Open Google Cloud"}
+          </button>
+        </div>
+      </li>
+      <li>
+        <p>
+          Copy this command, click into the dark panel on the Google page, paste it and press Enter.
+          It shows a new setup code; copy all of it.
+        </p>
+        {setup ? (
+          <SetupCommand command={setup.command} />
+        ) : (
+          <p className="muted small">The command appears here once Google Cloud is open.</p>
+        )}
+      </li>
+      <li>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void replace();
+          }}
+        >
+          {kept ? (
+            <p className="muted">Register has the new setup code.</p>
+          ) : (
+            <div className="field">
+              <label className="field-label" htmlFor={ids.code}>
+                New setup code
+              </label>
+              <textarea
+                id={ids.code}
+                rows={4}
+                value={code}
+                spellCheck={false}
+                autoComplete="off"
+                aria-describedby={ids.hint}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                }}
+              />
+              <span id={ids.hint} className="muted small">
+                It starts with “register-setup1-”. Keep it to yourself.
+              </span>
+            </div>
+          )}
+          {problem}
+          <div className="button-row">
+            {kept && (
+              <button
+                type="button"
+                className="button"
+                disabled={working}
+                onClick={() => {
+                  void engine.forgetSetupCode();
+                  setKept(false);
+                  setError(null);
+                }}
+              >
+                Use another code
+              </button>
+            )}
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={working || (!kept && !code.trim())}
+            >
+              {working ? "Replacing…" : kept ? "Try again" : "Replace owner access"}
+            </button>
+          </div>
+        </form>
+      </li>
+    </ol>
+  );
+}
+
+/** For a register that cannot be opened because this computer lost the owner's access. */
+export function OwnerAccessScreen({ folder }: { folder: string }) {
+  const tasks = useTasks();
+  const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
+  return (
+    <>
+      <TopBar back={{ href: href({ screen: "registers" }), label: "Back" }} />
+      <main className="page narrow">
+        <h1>Replace owner access</h1>
+        <p className="lead">
+          This computer no longer has your owner access to {name}, so Register can’t open it.
+        </p>
+        <WhenToReplace />
+        <section className="wizard-card" aria-label="Steps">
+          <ReplaceOwnerAccess
+            folder={folder}
+            onReplaced={(replaced) => {
+              if (replaced.storageProblems.length > 0 || !replaced.membersConfirmed) return;
+              tasks.notify("Your owner access is replaced.");
+              navigate({ screen: "register", registerId: replaced.register.id });
+            }}
+          />
+        </section>
+      </main>
+    </>
+  );
+}
+
+/** Shown instead of a failure when the storage refuses the owner's access. */
+export function OwnerAccessRefused({ register }: { register: RegisterInfo }) {
+  return (
+    <Notice tone="problem" icon={KeyRound}>
+      <p>
+        The online storage refused your owner access. If you turned it off in Google Cloud, or it
+        may be in someone else’s hands, replace it.
+      </p>
+      <a className="link-button" href={href({ screen: "settings", registerId: register.id })}>
+        Replace owner access
+      </a>
+    </Notice>
+  );
+}
+
+export function isOwnerAccessRefused(register: RegisterInfo, error: unknown): boolean {
+  return register.isOwner && error instanceof EngineError && error.kind === "access-denied";
+}

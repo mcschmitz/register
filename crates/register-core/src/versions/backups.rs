@@ -12,7 +12,7 @@ use super::apply::{STAGING, staging_dir, step};
 use super::{PARALLEL_TRANSFERS, Register, Result};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, ProjectId, RelPath};
-use crate::scan::{self, IgnoreRules, ScanCache};
+use crate::scan::{self, IgnoreRules, Problem, ScanCache};
 use crate::store::keys;
 
 /// Files the app moved aside while they held content that is not stored in the register.
@@ -148,8 +148,8 @@ impl BackupDir {
     /// Deletes the files whose content is confirmed as stored in the register and returns
     /// what is left. Every file is read for this: the project's scan cache would vouch for
     /// a file replaced by other content of the same size and time. A file is kept when its
-    /// content is not in `known`, its blob is missing, the check fails, or it changed after
-    /// it was read.
+    /// content is not in `known`, its blob is missing, its name clashes with another file's,
+    /// the check fails, or it changed after it was read.
     pub async fn settle(
         self,
         register: &Register,
@@ -173,9 +173,17 @@ impl BackupDir {
             .map_err(io::Error::other)?
         };
         let candidates: Vec<_> = match scanned {
-            Some(Ok(scan)) => (scan.files.into_iter())
-                .filter(|file| known.contains(&file.hash))
-                .collect(),
+            Some(Ok(scan)) => {
+                let clashing: HashSet<RelPath> = (scan.problems.into_iter())
+                    .flat_map(|problem| match problem {
+                        Problem::NameClash { paths } => paths,
+                        _ => Vec::new(),
+                    })
+                    .collect();
+                (scan.files.into_iter())
+                    .filter(|file| known.contains(&file.hash) && !clashing.contains(&file.path))
+                    .collect()
+            }
             _ => Vec::new(),
         };
         let hashes: HashSet<ContentHash> = candidates.iter().map(|file| file.hash).collect();

@@ -225,9 +225,10 @@ recovers.
    once, before any member's next erase pass.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
-   is moved there first; it is deleted only when its content, read from the file after the move
-   (not taken from the scan cache), belongs to a version the operation involves, its blob exists,
-   and it has not changed since it was read.
+   is moved there first; it is deleted only when its content, read from that same file after the
+   move (not taken from the scan cache or from a file whose name differs only by case or accent
+   encoding), belongs to a version the operation involves, its blob exists, and it has not
+   changed since it was read.
 3. Every download is verified against its hash, written to a temporary file and renamed into
    place. It stops once more bytes arrive than the version lists for the file. Content an
    interrupted run left in `.register/staging/` is read and hashed again before it is used, and

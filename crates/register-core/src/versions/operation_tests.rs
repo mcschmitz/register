@@ -695,6 +695,34 @@ async fn free_up_space_keeps_a_replaced_file_whose_size_and_time_match_the_store
     assert_eq!(backed_up(&bo), ["set X"]);
 }
 
+/// macOS stores both spellings as one file.
+#[cfg(not(target_vendor = "apple"))]
+#[tokio::test]
+async fn backup_files_whose_names_differ_only_by_accent_encoding_are_both_kept() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let project = ProjectId(Ulid::new());
+    let stored = ContentHash::of(b"kick 1");
+    let blob = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(blob.path(), "kick 1").unwrap();
+    (alex.store)
+        .upload_blobs(project, [(blob.path().to_owned(), stored)], 1, &no_progress)
+        .await
+        .unwrap();
+    let mut backup = backups::BackupDir::new(alex.root(), "Song");
+    let folder = backup.folder().await.unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Cafe\u{301}.wav"), "kick 1").unwrap();
+    std::fs::write(folder.join("Caf\u{e9}.wav"), "kick 2").unwrap();
+
+    let kept = backup
+        .settle(&alex, project, &HashSet::from([stored]))
+        .await;
+
+    assert_eq!(kept.unwrap().unwrap().files.len(), 2);
+    assert_eq!(backed_up(&alex), ["kick 1", "kick 2"]);
+}
+
 #[tokio::test]
 async fn file_that_cannot_be_moved_stops_the_update_with_nothing_changed() {
     let store = RemoteStore::in_memory();

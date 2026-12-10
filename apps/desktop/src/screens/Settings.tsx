@@ -1,4 +1,4 @@
-import { Bell, CircleAlert, HardDrive, Trash2 } from "lucide-react";
+import { Bell, CircleAlert, HardDrive, KeyRound, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
@@ -11,6 +11,7 @@ import type {
 import { describeStorage, formatSize, plural } from "../format";
 import { Notice, Skeleton, errorMessage } from "../ui/ui";
 import { AboutApp } from "./AboutApp";
+import { ReplaceOwnerAccess, WhenToReplace } from "./ReplaceOwnerAccess";
 import { RetentionSelect, describeRetention } from "./trashRetention";
 
 export function Settings({ register }: { register: RegisterInfo }) {
@@ -36,8 +37,40 @@ export function Settings({ register }: { register: RegisterInfo }) {
         </h2>
         <NotificationChoice />
       </section>
+      {register.isOwner && (
+        <section className="settings-section" id="owner-access">
+          <h2>
+            <KeyRound aria-hidden size={18} /> Owner access
+          </h2>
+          <OwnerAccess register={register} />
+        </section>
+      )}
       <AboutApp />
     </main>
+  );
+}
+
+function OwnerAccess({ register }: { register: RegisterInfo }) {
+  const [replacing, setReplacing] = useState(false);
+  return (
+    <>
+      <WhenToReplace />
+      {replacing ? (
+        <ReplaceOwnerAccess folder={register.folder} />
+      ) : (
+        <div className="button-row">
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              setReplacing(true);
+            }}
+          >
+            Replace owner access…
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

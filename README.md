@@ -24,6 +24,17 @@ pnpm moon run :format :lint :test
 `?newer=0.2.0` for an available update, `?others` for other members starting and sharing work a
 few seconds in).
 
+Ubuntu runs the Rust core and UI unit tests on every pull request, including each new push.
+Pull requests targeting `main` also run full checks on Linux, macOS and Windows and the Linux
+storage emulator suite. The `checks / Required CI` job reports their combined result.
+See the [pull request guidelines](.agents/rules/pull-requests.md).
+
+To build installers, tag the release commit on `main` `v<version>` (the version in `Cargo.toml`,
+for example `v0.1.0`) and push the tag: **Desktop app** builds the macOS disk image and Windows
+installer and creates a draft release with them. Run **Desktop app** manually for a selected ref
+to get the same files from the workflow run's artifacts within 14 days. Signing and updates are
+optional; [docs/releasing.md](docs/releasing.md) says what each needs.
+
 ## Trying the app without a cloud account
 
 Started with `--local-storage` and `--local-keychain`, the app keeps registers in a folder on this

@@ -20,6 +20,7 @@ import {
   type NewFolder,
   type NotificationSettings,
   type OnProgress,
+  type OwnerAccessReplaced,
   type ProjectDetail,
   type ProjectList,
   type ProjectStatus,
@@ -113,6 +114,7 @@ export class MockEngine implements Engine {
   private readonly newerVersion: string | undefined;
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
+  private ownerSetup: string | null = null;
   private created: InviteMade | null = null;
   private notifications: NotificationSettings = { enabled: true, blocked: false };
   private nextId = 1;
@@ -132,6 +134,13 @@ export class MockEngine implements Engine {
             reason: "folder-missing",
             message:
               "This folder isn’t a register folder. If you moved the register, choose where it is now.",
+          },
+          {
+            state: "unavailable",
+            folder: "/Users/mia/Registers/Tour Mixes",
+            reason: "owner-access-lost",
+            message:
+              "This computer no longer has your owner access to this register. Replace it with a new setup code; your files and members stay as they are.",
           },
         ]
       : [];
@@ -187,7 +196,45 @@ export class MockEngine implements Engine {
 
   forgetSetupCode(): Promise<void> {
     this.setup = null;
+    this.ownerSetup = null;
     return this.settle(undefined);
+  }
+
+  openOwnerAccessSetup(): Promise<StorageSetup> {
+    return this.settle({
+      url: "https://shell.cloud.google.com/?show=terminal",
+      command:
+        'bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup --replace-owner-key register-k3x9q2mz',
+    });
+  }
+
+  async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
+    this.ownerSetup = null;
+    await this.checkSetupCode(setupCode);
+    this.setup = null;
+    this.ownerSetup = folder;
+  }
+
+  async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {
+    await this.wait(600);
+    if (!this.trial && this.ownerSetup !== folder) {
+      throw new EngineError("setup-code-invalid", "Paste the new setup code again.");
+    }
+    this.ownerSetup = null;
+    const open = this.registers.find((r) => r.info.folder === folder);
+    if (open) return structuredClone({ register: open.info, storageProblems: [] });
+    this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
+    const register = emptyRegister({
+      id: this.id("reg"),
+      name: folder.split("/").at(-1) ?? folder,
+      folder,
+      me: ME,
+      isOwner: true,
+      storage: { provider: "google", name: "register-k3x9q2mz", host: null },
+    });
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return structuredClone({ register: register.info, storageProblems: [] });
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {

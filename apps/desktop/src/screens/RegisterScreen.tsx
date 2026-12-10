@@ -17,6 +17,7 @@ import { Backups } from "./Backups";
 import { NotOwner, People } from "./People";
 import { ProjectDetail } from "./ProjectDetail";
 import { ProjectList } from "./ProjectList";
+import { OwnerAccessRefused, isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 import { Settings } from "./Settings";
 
 export type DialogRequest =
@@ -184,7 +185,11 @@ export function RegisterScreen({
         </div>
       ) : projects.state === "error" ? (
         <main className="page">
-          <p role="alert">{errorMessage(projects.error)}</p>
+          {isOwnerAccessRefused(register, projects.error) ? (
+            <OwnerAccessRefused register={register} />
+          ) : (
+            <p role="alert">{errorMessage(projects.error)}</p>
+          )}
         </main>
       ) : (
         <main className="page">

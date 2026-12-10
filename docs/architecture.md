@@ -284,6 +284,19 @@ the keychain (the owner's app uses it for everything), writes `.register/config.
 `register.json`; it leaves nothing behind when it fails. Inviting creates a member credential
 through the provider-neutral `provision::Provisioner`; revoking deletes it at the provider.
 
+After the admin credential leaked or was lost, the owner replaces it with a new setup code for
+the same register (`Engine::replace_owner_access`, for a register folder whose config names the
+owner). Before anything is saved, the code must name the config's location exactly, the
+`register.json` there, read with the new credential, must carry the register's id, and the new
+credential must be able to read the bucket's settings, which a member's cannot. Only then is
+the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
+stays. Settings the bucket lacks are reported rather than refused, since the old credential may
+have changed them. Nothing on the way uses the old credential: opening a register folder never
+contacts the storage, and an owner's folder without a usable keychain entry fails to open with
+its own error (`OwnerAccessMissing`), so the app can offer the replacement there. The app shows
+it in the owner's Settings, from a register in the list that lost the owner's access, and where
+the storage refuses an owner's access.
+
 ### Google Cloud
 
 The app shows one command and opens the owner's Cloud Shell terminal
@@ -291,7 +304,12 @@ The app shows one command and opens the owner's Cloud Shell terminal
 `setup/google/setup.sh` base64-encoded, so nothing is downloaded and the script always matches
 the app. The script asks for a region, creates a project that holds only Register, links the
 owner's billing account, creates the bucket and the admin service account, and prints the setup
-code. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
+code. With `--replace-owner-key <bucket>` it instead deletes every user-managed key of that
+register's admin service account, enables the account if it was disabled, creates one key and
+prints a setup code with it; it changes neither the bucket nor the member accounts, and running
+it again only replaces the key it made. The app builds that command from the bucket in the
+register's config and refuses a name the setup could not have made, so the config file cannot
+put shell text into it. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
 $0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
 allowance for small registers. The app walks the owner through this one step at a time, with
@@ -346,12 +364,19 @@ as unavailable, so it can be found again or removed. Only one copy of the app ru
 The window reaches the engine only through the Tauri commands in
 `apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new
-register's folder must have been picked in the native folder dialog, and folders to show in the
-file manager must lie inside an open register. A setup code or an invite code to join with passes
+register's folder must have been picked in the native folder dialog, and the file manager is only
+asked to show folders the app hands out: an open register's folder, a project folder directly in
+it, and its backup and leftover-download folders. It selects the folder in its parent instead of
+opening it, so nothing is ever started and a project folder named like an application is only
+shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined, so
-the window can drop it. An invite code the owner makes never reaches the window: the app keeps the
+the window can drop it. A setup code that replaces the owner's access is kept the same way, with
+the register folder it was checked for, until it is used or the window lets go of it; a failed
+attempt keeps it, so the owner can try again once Google applies a new key. An invite code the owner makes never reaches the window: the app keeps the
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
-dialog (readable only by the user where the system allows). A passphrase is made up by the app,
+dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
+set to owner-only even when the person chose an existing file; on Windows the file keeps the
+access rules of its folder, or its own if it existed). A passphrase is made up by the app,
 16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
 and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
 permissions of its own. Only the owner sees the People screen, where members are invited and
@@ -394,8 +419,9 @@ the workspace `Cargo.toml`.
 
 `--local-storage` and `--local-keychain` start a trial: a folder stands in for the bucket, real
 setup and invite codes are refused, the window says so, and the list of registers is kept in the
-keychain folder, so each simulated computer has its own. Creating a register needs no setup code,
-and removing a member's access only takes them off the list.
+keychain folder, so each simulated computer has its own. Creating a register or replacing the owner's access
+needs no setup code, and removing a member's access only takes them off the list. Deleting the
+register's file from the keychain folder simulates a lost owner key.
 
 ## Code layout
 
@@ -417,10 +443,11 @@ the bucket (`engine::local`), swap them out. The `two_members` test runs two mem
 
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
-The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite;
-CI starts them, a plain `cargo test` skips it. The `google_cloud` test runs the contract and
-member provisioning, including a member deleting, against a real bucket; the manually started
-`Google Cloud` workflow runs it
+The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
+CI starts them on Linux for pull requests targeting `main`. Every pull request runs the core
+and UI unit tests on Ubuntu before merge. A plain `cargo test` skips the emulator suite.
+The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
+It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).
 
 ## Not in the first release

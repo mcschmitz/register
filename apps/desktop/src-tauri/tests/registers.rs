@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use register_core::engine::{ActivityUpdate, Engine, TrashRetention, local};
-use register_desktop::{Event, InvitePart, RegisterEntry, Registers, Unavailable};
+use register_core::engine::{ActivityUpdate, Engine, Secret, TrashRetention, local};
+use register_desktop::{Event, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable};
 use tempfile::TempDir;
 use tokio::sync::mpsc;
 
@@ -143,7 +143,7 @@ async fn saves_an_invite_that_opens_only_with_its_generated_passphrase() {
         .unwrap();
 
     let made = owner.invite(band.id, "Alex", true).await.unwrap();
-    let passphrase = made.passphrase.unwrap();
+    let passphrase = made.passphrase.unwrap().expose().to_owned();
     let groups: Vec<&str> = passphrase.split('-').collect();
     assert!(groups.len() == 4 && groups.iter().all(|g| g.len() == 4));
     assert_eq!(
@@ -196,7 +196,7 @@ async fn lets_only_the_owner_see_and_remove_members() {
 }
 
 #[tokio::test]
-async fn shows_only_folders_inside_open_registers() {
+async fn shows_only_the_folders_it_hands_out() {
     let (storage, home, outside) = (
         TempDir::new().unwrap(),
         TempDir::new().unwrap(),
@@ -207,14 +207,76 @@ async fn shows_only_folders_inside_open_registers() {
     app.create("Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
-    std::fs::create_dir(folder.join("Song")).unwrap();
+    let project = folder.join("Song.app");
+    std::fs::create_dir_all(project.join("Contents")).unwrap();
+    std::fs::write(project.join("Contents/run"), "").unwrap();
+    std::fs::write(folder.join("notes.txt"), "").unwrap();
+    let backup = folder.join(".register/backups/2026-01-01T00-00-00.000Z");
+    let staged = folder.join(".register/staging/01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::create_dir_all(&staged).unwrap();
 
-    assert!(app.inside_open_register(&folder.join("Song")).is_ok());
-    assert!(
-        app.inside_open_register(&folder.join("Song/../../.."))
-            .is_err()
+    for handed_out in [&folder, &project, &backup, &staged] {
+        assert!(app.folder_to_show(handed_out).is_ok(), "{handed_out:?}");
+    }
+    for refused in [
+        folder.join("notes.txt"),
+        project.join("Contents"),
+        project.join("Contents/run"),
+        folder.join(".register"),
+        folder.join(".register/config.json"),
+        folder.join(".register/staging"),
+        folder.join("Song.app/../../.."),
+        outside.path().to_path_buf(),
+    ] {
+        assert!(app.folder_to_show(&refused).is_err(), "{refused:?}");
+    }
+}
+
+#[tokio::test]
+async fn keeps_the_passphrase_out_of_debug_output_but_gives_it_to_the_window() {
+    let made = InviteMade {
+        member: "Alex".to_owned(),
+        passphrase: Some(Secret::new("kx7m-p2qd-9hzt-c4wn")),
+        code_length: 100,
+    };
+
+    assert!(!format!("{made:?}").contains("kx7m"));
+    assert!(!format!("{made:#?}").contains("kx7m"));
+    let sent = serde_json::to_value(&made).unwrap();
+    assert_eq!(sent["passphrase"], "kx7m-p2qd-9hzt-c4wn");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn saves_an_invite_over_an_existing_file_for_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let app = computer(storage.path(), home.path());
+    let folder = picked(&app, home.path().join("Band"));
+    let band = app
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    app.invite(band.id, "Alex", false).await.unwrap();
+    let file = home.path().join("invite.txt");
+    std::fs::write(
+        &file,
+        "old and much longer than any invite code could ever be",
+    )
+    .unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    app.save_created_invite(&file).unwrap();
+
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let code = app.created_invite(InvitePart::Code).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        format!("{}\n", code.expose())
     );
-    assert!(app.inside_open_register(outside.path()).is_err());
 }
 
 #[tokio::test]
@@ -258,4 +320,34 @@ async fn keeps_the_notification_setting_on_this_computer() {
     drop(app);
     assert!(!computer(storage.path(), home.path()).notifications());
     assert!(computer(storage.path(), other.path()).notifications());
+}
+
+#[tokio::test]
+async fn an_owner_who_lost_access_gets_the_register_back_from_the_list() {
+    let (storage, home, files) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let app = computer(storage.path(), home.path());
+    let folder = picked(&app, files.path().join("Band"));
+    let band = (app.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+        .await
+        .unwrap();
+    drop(app);
+    std::fs::remove_file(home.path().join("keys").join(band.id.to_string())).unwrap();
+    let app = computer(storage.path(), home.path());
+    let [RegisterEntry::Unavailable { reason, .. }] = &app.list()[..] else {
+        panic!("expected one unavailable register");
+    };
+    assert_eq!(*reason, Unavailable::OwnerAccessLost);
+
+    let elsewhere = app.replace_owner_access(files.path()).await.unwrap_err();
+    let replaced = app.replace_owner_access(&folder).await.unwrap();
+
+    assert_eq!(elsewhere.kind, "register-not-open");
+    assert_eq!(replaced.register.id, band.id);
+    assert!(replaced.storage_problems.is_empty());
+    assert!(matches!(&app.list()[..], [RegisterEntry::Open { .. }]));
+    app.members(band.id).await.unwrap();
 }

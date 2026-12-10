@@ -3,6 +3,7 @@
 # admin service account, then prints the setup code to paste into the Register app.
 # The app embeds this file in the command it asks the owner to paste (provision::google).
 # Usage: bash setup.sh [region]
+#        bash setup.sh --replace-owner-key BUCKET     (an existing register's new owner key)
 #        bash setup.sh --setup-code BUCKET KEY_FILE   (only prints a code; used for test fixtures)
 set -euo pipefail
 umask 077
@@ -26,6 +27,67 @@ fi
 say() { printf '\n%s\n' "$*"; }
 fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 
+signed_in() {
+  local account
+  account=$(gcloud config get-value account 2>/dev/null || true)
+  [[ -n "$account" ]] || fail "Cloud Shell is not signed in. Reload the page and allow Cloud Shell to use your account."
+}
+
+no_keys_allowed() {
+  fail "Your Google account does not allow app keys. If your account belongs to a company or school, ask its administrator to allow service account keys for project $1, then run this again."
+}
+
+# After the owner key leaked or was lost: removes every key of the owner account, turns the account
+# back on if it was turned off, and prints a setup code with one new key. Leaves the storage and the
+# members alone. Running it again replaces the key it made before.
+replace_owner_key() {
+  local bucket="$1"
+  [[ "$bucket" =~ ^[a-z0-9_-]{3,63}$ ]] || fail "\"$bucket\" is not the name of Register storage. Copy the command from the Register app again."
+  # The setup gives the project the bucket's name.
+  local project="$bucket"
+  local admin="register-admin@$project.iam.gserviceaccount.com"
+  signed_in
+  local disabled
+  disabled=$(gcloud iam service-accounts describe "$admin" --project="$project" --format='value(disabled)' 2>/dev/null) ||
+    fail "Register's owner access for storage $bucket was not found. Check that you are signed in with the Google account that set up this register."
+
+  say "Removing every key of Register's owner access ..."
+  local keys key removed=0
+  keys=$(gcloud iam service-accounts keys list --iam-account="$admin" --project="$project" --managed-by=user --format='value(name.basename())')
+  for key in $keys; do
+    gcloud iam service-accounts keys delete "$key" --iam-account="$admin" --project="$project" --quiet
+    removed=$((removed + 1))
+  done
+  local turned_on=false
+  if [[ "${disabled,,}" == true ]]; then
+    say "Turning Register's owner access back on ..."
+    gcloud iam service-accounts enable "$admin" --project="$project" --quiet
+    turned_on=true
+  fi
+
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  gcloud iam service-accounts keys create "$work/key.json" --iam-account="$admin" --project="$project" --quiet 2>/dev/null ||
+    no_keys_allowed "$project"
+
+  say "Done. What changed:"
+  echo "- Removed $removed old key(s). Setup codes printed before no longer work."
+  if $turned_on; then
+    echo "- Turned Register's owner access back on; it had been turned off."
+  fi
+  echo "- Made one new key, in the setup code below."
+  echo "Your files, the storage settings and the people with access were not changed."
+  say "Copy the whole setup code below into Register, in the register's Settings under \"Replace owner access\". Keep it to yourself: it gives full access to your Register storage. Close this window afterwards."
+  echo
+  setup_code "$bucket" "$work/key.json"
+  echo
+}
+
+if [[ "${1:-}" == --replace-owner-key ]]; then
+  replace_owner_key "${2:-}"
+  exit
+fi
+
 region="${1:-}"
 if [[ -z "$region" ]]; then
   say "Where should your files be stored? Pick the place closest to you and the people you share with."
@@ -42,8 +104,7 @@ if [[ -z "$region" ]]; then
   done
 fi
 
-account=$(gcloud config get-value account 2>/dev/null || true)
-[[ -n "$account" ]] || fail "Cloud Shell is not signed in. Reload the page and allow Cloud Shell to use your account."
+signed_in
 
 suffix=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8 || true)
 project="register-$suffix"
@@ -125,9 +186,8 @@ with open(sys.argv[1], "w") as file:
 PY
 gcloud projects set-iam-policy "$project" "$work/policy.json" --quiet >/dev/null
 
-if ! gcloud iam service-accounts keys create "$work/key.json" --iam-account="$admin" --quiet 2>/dev/null; then
-  fail "Your Google account does not allow app keys. If your account belongs to a company or school, ask its administrator to allow service account keys for project $project, then run this again."
-fi
+gcloud iam service-accounts keys create "$work/key.json" --iam-account="$admin" --quiet 2>/dev/null ||
+  no_keys_allowed "$project"
 
 say "Done. Copy the whole setup code below into the Register app. Keep it to yourself: it gives full access to your Register storage. Close this window afterwards."
 echo

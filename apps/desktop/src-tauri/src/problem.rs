@@ -81,6 +81,12 @@ impl From<Error> for Problem {
                  invite code and join again."
                     .to_owned(),
             ),
+            E::OwnerAccessMissing => (
+                "owner-access-missing",
+                "This computer no longer has your owner access to this register. Replace it \
+                 with a new setup code; your files and members stay as they are."
+                    .to_owned(),
+            ),
             E::AlreadyJoined => (
                 "already-joined",
                 "This computer has already joined this register. Open it from your list of \
@@ -128,6 +134,24 @@ impl From<Error> for Problem {
                 "storage-in-use",
                 "This online storage already holds a register. Run the setup page again to make \
                  new storage."
+                    .to_owned(),
+            ),
+            E::OtherStorage => (
+                "setup-code-other",
+                "This setup code is for other online storage than this register’s. Run the \
+                 command shown here for this register, then paste the code it prints."
+                    .to_owned(),
+            ),
+            E::OtherRegister => (
+                "setup-code-other",
+                "This setup code’s storage holds a different register. Run the command shown \
+                 here for this register, then paste the code it prints."
+                    .to_owned(),
+            ),
+            E::SetupCodeRefused => (
+                "setup-code-refused",
+                "The online storage didn’t accept this setup code. If you made it just now, wait \
+                 a minute and try again. Otherwise run the command again and paste the new code."
                     .to_owned(),
             ),
             E::Offline => (

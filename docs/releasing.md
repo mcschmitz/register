@@ -21,10 +21,29 @@ Signing only takes those one-time warnings away for people who download the app.
 The app has one version number: `version` under `[workspace.package]` in the root `Cargo.toml`.
 The window, the installers and the update check all read it from there.
 
+Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html), `major.minor.patch`:
+
+- **Patch** (0.1.0 → 0.1.1): fixes only. Everyone can keep working together whatever patch they
+  have.
+- **Minor** (0.1.1 → 0.2.0): something new that copies of the previous version still work next
+  to.
+- **Major** (1.4.0 → 2.0.0): a breaking change. For Register that means a new version writes
+  something to a register or to a register's folder that the previous version cannot read
+  (`FORMAT_VERSION` goes up), so everyone in a register has to update together, or a feature
+  people rely on is removed.
+- Before 1.0.0 the minor number takes the place of the major: a breaking change raises it
+  (0.1.3 → 0.2.0), and anything else may be a patch.
+
+[CHANGELOG.md](../CHANGELOG.md) lists what each version changed, in the
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format. A pull request that changes
+something people will notice adds a line under `Unreleased`.
+
 To release:
 
-1. Change the version in `Cargo.toml` (and let `cargo check` update `Cargo.lock`) in a pull
-   request into `development`, and promote it to `main`.
+1. In a pull request into `development`: change the version in `Cargo.toml` (and let
+   `cargo check` update `Cargo.lock`); in `CHANGELOG.md` rename `Unreleased` to the version with
+   today's date, start a new empty `Unreleased` above it and update the links at the bottom.
+   Promote it to `main`.
 2. Tag the release commit on `main` `v<version>` and push the tag:
    `git tag v0.2.0 && git push origin v0.2.0`.
 3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS

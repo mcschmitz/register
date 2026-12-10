@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use object_store::ObjectStore;
 use object_store::gcp::GoogleCloudStorageBuilder;
 use register_core::model::{Author, MemberId, ProjectId};
-use register_core::provision;
+use register_core::provision::{self, ProvisionError};
 use register_core::store::{
     Bucket, CreateOutcome, Credential, RemoteLocation, RemoteStore, Secret, StoreError, keys,
 };
@@ -108,6 +108,7 @@ async fn invited_member_can_add_and_erase_files_until_revoked() {
     let admin = Credential::GcsServiceAccountKey(Secret::new(var("REGISTER_TEST_GCS_OWNER_KEY")));
     let provisioner = provision::provisioner(&location(), &admin).unwrap();
     assert_eq!(provisioner.bucket_problems().await.unwrap(), []);
+    provisioner.check_member_management().await.unwrap();
     let author = Author {
         id: MemberId(Ulid::new()),
         name: "CI member".into(),
@@ -129,6 +130,11 @@ async fn invited_member_can_add_and_erase_files_until_revoked() {
     .await;
     store.delete(&key(1)).await.unwrap();
     assert!(!store.exists(&key(1)).await.unwrap());
+    let as_member = provision::provisioner(&location(), &credential).unwrap();
+    assert!(matches!(
+        as_member.check_member_management().await,
+        Err(ProvisionError::PermissionDenied)
+    ));
 
     provisioner.revoke(author.id).await.unwrap();
 

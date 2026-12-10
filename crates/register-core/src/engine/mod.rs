@@ -112,9 +112,13 @@ impl Engine {
     }
 
     /// Opens a register folder this computer created or joined. Fails with
-    /// [`Error::NotJoined`] when the keychain has no access for it.
+    /// [`Error::NotJoined`] when the keychain has no access for it, and with
+    /// [`Error::Unfinished`] while creating it has not finished.
     pub fn open(&self, folder: &Path) -> Result<Register> {
         let config = RegisterConfig::load(folder)?;
+        if config.unfinished {
+            return Err(Error::Unfinished);
+        }
         let credential = self.credential(&config)?;
         let store = self.provider.store(&config.location, &credential)?;
         let versions = versions::Register::new(folder, store, config.member.clone());
@@ -127,7 +131,8 @@ impl Engine {
     }
 
     /// Makes `folder` a new register in the storage a setup code describes, owned by this
-    /// computer.
+    /// computer. When the storage's answer was unclear, `folder` keeps an unfinished register
+    /// that calling this again with the same storage finishes.
     pub async fn create_register(
         &self,
         setup: &OwnerSetup,
@@ -212,6 +217,21 @@ impl Engine {
             Err(access::AccessError::Store(StoreError::NotFound(_))) => Err(Error::WrongRegister),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// For a member of the register in `folder`: makes an invite code to the same register, in
+    /// the same storage, this computer's access to it, then opens the register as the invited
+    /// member. Works without the old access; when it fails, the old access stays.
+    pub async fn join_again(
+        &self,
+        folder: &Path,
+        code: &str,
+        passphrase: Option<&Secret>,
+    ) -> Result<Register> {
+        let invite = InviteCode::parse(code)?.open(passphrase)?;
+        let store = self.provider.store(&invite.location, &invite.credential)?;
+        access::join_again(&invite, folder, &store, &*self.keychain).await?;
+        self.open(folder)
     }
 
     fn credential(&self, config: &RegisterConfig) -> Result<Credential> {

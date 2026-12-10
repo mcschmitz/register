@@ -62,6 +62,10 @@ pub struct RegisterConfig {
     /// Files written before roles existed belong to members.
     #[serde(default)]
     pub role: Role,
+    /// Written before the register's record is created in the storage, and cleared once the
+    /// storage confirmed it. Such a register cannot be opened until creating it is finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unfinished: bool,
 }
 
 /// The owner's app holds the admin credential and manages members.

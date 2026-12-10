@@ -263,6 +263,14 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
             .collect())
     }
 
+    /// The bucket's policy, which inviting and removing members edit, and the project's service
+    /// accounts, which are the members.
+    async fn check_member_management(&self) -> Result<(), ProvisionError> {
+        self.api.bucket_policy(&self.bucket).await?;
+        self.api.service_accounts(&self.project).await?;
+        Ok(())
+    }
+
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
         let account = self
             .api

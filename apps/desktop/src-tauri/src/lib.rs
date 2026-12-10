@@ -128,6 +128,7 @@ pub fn run(mode: Mode) {
             commands::check_invite,
             commands::forget_invite,
             commands::join_register,
+            commands::join_again,
             commands::locate_register,
             commands::forget_register,
             commands::show_in_file_manager,

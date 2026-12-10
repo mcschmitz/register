@@ -57,7 +57,8 @@ export type RegisterEntry =
       state: "unavailable";
       folder: string;
       /** "owner-access-lost": the owner's register, without the owner's access; it can be
-       * replaced with `replaceOwnerAccess`. */
+       * replaced with `replaceOwnerAccess`. "no-access": a member's register without saved
+       * access; `joinAgain` gives it new access. */
       reason: "folder-missing" | "no-access" | "owner-access-lost" | "damaged";
       message: string;
     };
@@ -427,6 +428,8 @@ export type EngineErrorKind =
   | "owner-access-missing"
   | "setup-code-other"
   | "setup-code-refused"
+  | "invite-other"
+  | "invite-refused"
   | (string & {});
 
 export class EngineError extends Error {
@@ -468,6 +471,10 @@ export interface Engine {
   forgetInvite(): Promise<void>;
   /** Joins with the invite code last checked. */
   joinRegister(folder: string): Promise<RegisterInfo>;
+  /** For a member of the register in `folder`, open or not: makes the invite code last checked
+   * this computer's access to it, if it is for the same register and online storage. The code
+   * stays kept when this fails. */
+  joinAgain(folder: string): Promise<RegisterInfo>;
   /** Points a register that could not be opened at the folder it is in now. */
   locateRegister(oldFolder: string, folder: string): Promise<RegisterInfo>;
   /** Takes a register that cannot be opened off the list; its files stay. */

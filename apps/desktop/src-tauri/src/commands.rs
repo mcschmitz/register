@@ -179,6 +179,12 @@ pub async fn join_register(
     registers.join(&folder).await
 }
 
+/// For a member of the register in `folder`: joins it again with the invite code last checked.
+#[tauri::command]
+pub async fn join_again(registers: State<'_, Registers>, folder: PathBuf) -> Answer<RegisterInfo> {
+    registers.join_again(&folder).await
+}
+
 #[tauri::command]
 pub fn locate_register(
     registers: State<'_, Registers>,

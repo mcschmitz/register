@@ -62,6 +62,9 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// For a member whose access stopped working: join the register in --register again with a
+    /// new invite code to it, read from standard input like `join`.
+    JoinAgain,
     /// Show the register.
     Info,
     /// List the projects.
@@ -259,6 +262,15 @@ async fn run(cli: &Cli) -> Outcome {
                 });
             }
         }
+        Command::JoinAgain => {
+            let code = read_input("invite code")?;
+            let register = engine
+                .join_again(&cli.register, &code, passphrase().as_ref())
+                .await?;
+            out.print(&register.info(), |info| {
+                format!("Joined {} again as {}", info.name, info.me.name)
+            });
+        }
         Command::ReplaceOwnerAccess { steps: true } => {
             let setup = engine.owner_access_setup(&cli.register)?;
             out.print(&setup, |s| {
@@ -315,6 +327,7 @@ async fn on_register(
         Command::SetupStorage { .. }
         | Command::Create { .. }
         | Command::Join { .. }
+        | Command::JoinAgain
         | Command::ReplaceOwnerAccess { .. } => {}
         Command::Info => out.print(&register.info(), |info| {
             let role = if info.is_owner { "owner" } else { "member" };

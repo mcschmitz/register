@@ -5,6 +5,7 @@ export type Route =
   | { screen: "create" }
   | { screen: "join" }
   | { screen: "owner-access"; folder: string }
+  | { screen: "join-again"; folder: string }
   | { screen: "register"; registerId: string; projectId?: string }
   | { screen: "trash"; registerId: string; projectId?: string }
   | { screen: "backups"; registerId: string }
@@ -17,6 +18,7 @@ export function parseRoute(hash: string): Route {
   if (first === "create") return { screen: "create" };
   if (first === "join") return { screen: "join" };
   if (first === "owner-access" && registerId) return { screen: "owner-access", folder: registerId };
+  if (first === "join-again" && registerId) return { screen: "join-again", folder: registerId };
   if (first === "r" && registerId) {
     if (third === "trash") {
       return { screen: "trash", registerId, projectId: parts[3] };
@@ -38,7 +40,8 @@ export function href(route: Route): string {
     case "join":
       return `#/${route.screen}`;
     case "owner-access":
-      return `#/owner-access/${e(route.folder)}`;
+    case "join-again":
+      return `#/${route.screen}/${e(route.folder)}`;
     case "register":
       return route.projectId
         ? `#/r/${e(route.registerId)}/p/${e(route.projectId)}`

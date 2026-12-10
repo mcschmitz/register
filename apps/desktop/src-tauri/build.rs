@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "check_invite",
     "forget_invite",
     "join_register",
+    "join_again",
     "locate_register",
     "forget_register",
     "show_in_file_manager",

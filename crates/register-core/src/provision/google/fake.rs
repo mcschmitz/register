@@ -30,6 +30,9 @@ pub(crate) struct State {
     /// The key in use may not read the bucket's settings, as with a member's key or a key
     /// Google no longer accepts.
     pub bucket_denied: bool,
+    /// The key in use may read the bucket's settings but not its policy or the project's
+    /// service accounts.
+    pub members_denied: bool,
 }
 
 impl Default for FakeGoogle {
@@ -57,6 +60,7 @@ impl Default for FakeGoogle {
             conflicting_writes: 0,
             key_creation_fails: false,
             bucket_denied: false,
+            members_denied: false,
         }))
     }
 }
@@ -105,6 +109,9 @@ impl GoogleApi for FakeGoogle {
     async fn bucket_policy(&self, bucket: &str) -> Result<Policy, ApiError> {
         assert_eq!(bucket, BUCKET);
         let state = self.state();
+        if state.members_denied {
+            return Err(ApiError::Denied);
+        }
         Ok(Policy {
             etag: Some(state.policy_version.to_string()),
             ..state.policy.clone()
@@ -168,8 +175,11 @@ impl GoogleApi for FakeGoogle {
 
     async fn service_accounts(&self, project: &str) -> Result<Vec<ServiceAccount>, ApiError> {
         assert_eq!(project, PROJECT);
-        Ok(self
-            .state()
+        let state = self.state();
+        if state.members_denied {
+            return Err(ApiError::Denied);
+        }
+        Ok(state
             .accounts
             .iter()
             .map(|(email, display_name)| ServiceAccount {

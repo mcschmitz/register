@@ -101,6 +101,10 @@ export class TauriEngine implements Engine {
     return call<RegisterInfo>("join_register", { folder });
   }
 
+  joinAgain(folder: string) {
+    return call<RegisterInfo>("join_again", { folder });
+  }
+
   locateRegister(oldFolder: string, folder: string) {
     return call<RegisterInfo>("locate_register", { old: oldFolder, folder });
   }

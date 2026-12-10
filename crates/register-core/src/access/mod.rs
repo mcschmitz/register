@@ -31,6 +31,16 @@ pub enum AccessError {
     NotJoined,
     #[error("the invite code does not belong to the register it points to")]
     WrongRegister,
+    #[error("this invite code is for another register")]
+    OtherRegister,
+    #[error("this invite code is for other storage than this register's")]
+    OtherStorage,
+    #[error("the storage did not accept the invite code's access")]
+    InviteRefused,
+    #[error("this is the owner's register; replace the owner's access with a setup code instead")]
+    OwnersRegister,
+    #[error("creating this register did not finish; create it again in this folder")]
+    Unfinished,
     #[error("this register was made by a newer version of Register")]
     NewerFormat,
     #[error("the register settings in {} could not be read", .path.display())]
@@ -82,6 +92,7 @@ pub async fn join(
         location: invite.location.clone(),
         member: invite.member.clone(),
         role: Role::Member,
+        unfinished: false,
     };
     keychain.set(invite.register, &KeychainEntry::of(&invite.credential))?;
     if let Err(e) = config.save(root) {
@@ -89,6 +100,52 @@ pub async fn join(
         return Err(e);
     }
     Ok(config)
+}
+
+/// Makes an invite to the register in `root`, in the same storage, this computer's access to it,
+/// once `store`, connected with the invite, holds that register. From then on this computer acts
+/// as the invited member. Needs nothing from the access it replaces. The keychain is written
+/// last; the saved access and the config stay as they were when anything fails.
+pub async fn join_again(
+    invite: &Invite,
+    root: &Path,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<RegisterConfig, AccessError> {
+    let config = RegisterConfig::load(root)?;
+    if config.role == Role::Owner {
+        return Err(AccessError::OwnersRegister);
+    }
+    if invite.register != config.register {
+        return Err(AccessError::OtherRegister);
+    }
+    // A crafted code with this register's id must not send its saved access to other storage.
+    if invite.location != config.location {
+        return Err(AccessError::OtherStorage);
+    }
+    let record: RegisterRecord = match store.read_json(&keys::register()).await {
+        Ok(record) => record,
+        Err(StoreError::NotFound(_)) => return Err(AccessError::WrongRegister),
+        Err(StoreError::PermissionDenied(_)) => return Err(AccessError::InviteRefused),
+        Err(e) => return Err(e.into()),
+    };
+    if record.id != config.register {
+        return Err(AccessError::WrongRegister);
+    }
+    if record.format > FORMAT_VERSION {
+        return Err(AccessError::NewerFormat);
+    }
+    let joined = RegisterConfig {
+        name: record.name,
+        member: invite.member.clone(),
+        ..config.clone()
+    };
+    joined.save(root)?;
+    if let Err(e) = keychain.set(config.register, &KeychainEntry::of(&invite.credential)) {
+        let _ = config.save(root);
+        return Err(e);
+    }
+    Ok(joined)
 }
 
 pub fn connect(

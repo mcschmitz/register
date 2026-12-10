@@ -18,6 +18,7 @@
     "allow-check-invite",
     "allow-forget-invite",
     "allow-join-register",
+    "allow-join-again",
     "allow-locate-register",
     "allow-forget-register",
     "allow-show-in-file-manager",

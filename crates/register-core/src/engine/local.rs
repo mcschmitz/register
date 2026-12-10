@@ -98,6 +98,10 @@ impl Provisioner for Members {
         Ok(Vec::new())
     }
 
+    async fn check_member_management(&self) -> Result<(), ProvisionError> {
+        self.load().map(drop)
+    }
+
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
         let mut members = self.load()?;
         members.push(member.clone());

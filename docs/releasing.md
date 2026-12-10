@@ -23,18 +23,18 @@ The window, the installers and the update check all read it from there.
 
 To release:
 
-1. Change the version in `Cargo.toml` (and let `cargo check` update `Cargo.lock`), and merge that
-   to `main`.
-2. Tag that commit `v<version>` and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The **Release** workflow refuses a tag that does not match the version, builds the macOS disk
-   image and the Windows installer, and creates a draft release with them. Publishing the draft
-   is done by hand.
+1. Change the version in `Cargo.toml` (and let `cargo check` update `Cargo.lock`) in a pull
+   request into `development`, and promote it to `main`.
+2. Tag the release commit on `main` `v<version>` and push the tag:
+   `git tag v0.2.0 && git push origin v0.2.0`.
+3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS
+   disk image and the Windows installer, and creates a draft release with them. Publishing the
+   draft is done by hand.
 4. If updates are set up, upload the update files (below), the installers first and
    `latest.json` last.
 
-Starting the Release workflow by hand builds the same files as run artifacts, without a release.
-The nightly **Desktop app** workflow builds the same way but never gets the secrets, so its files
-are always unsigned and never check for updates.
+Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
+the secrets allow, and keeps them as the run's artifacts for 14 days, without a release.
 
 | System | File | Notes |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ do. The realistic options today:
 The workflow is wired for **Artifact Signing**: it is the cheapest, renews its short-lived
 certificates by itself and needs no hardware. If the owner is not eligible, an OV or IV
 certificate with cloud signing is the next choice; its issuer's signing tool then replaces the
-`signCommand` in the "Prepare signing for Windows" step of `.github/workflows/desktop-bundle.yml`.
+`signCommand` in the "Prepare signing for Windows" step of `.github/workflows/desktop-app.yml`.
 
 For Artifact Signing the owner creates, in the Azure portal: an Artifact Signing account, an
 identity validation, a certificate profile of type *Public Trust*, and an app registration
@@ -178,7 +178,7 @@ files first and `latest.json` last, so no app finds an announcement before its f
 
 A private repository's release files cannot be downloaded by the app, so the update files need a
 public place. The workflow does not upload them anywhere yet; once one of these is chosen, a step
-in `release.yml` can do it.
+in `desktop-app.yml` can do it.
 
 | Option | Cost | What becomes public | What CI needs |
 | --- | --- | --- | --- |

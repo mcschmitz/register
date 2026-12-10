@@ -1,13 +1,7 @@
 # Pull requests
 
 - Description: a few lines on what changed and what was not verified.
-- Add the `all-platforms` label when you open the pull request if the change adds or changes:
-  - code compiled only on some systems (`cfg(windows)`, `cfg(unix)`);
-  - file operations: renaming, moving or deleting files, file times, permissions, folder
-    watching, path or name handling;
-  - the desktop crate's (`apps/desktop/src-tauri`) Rust dependencies, `build.rs` or
-    capabilities.
-
-  Not for interface-only TypeScript, docs, CI configuration or cloud-storage logic, nor for
-  keychain code: tests use fakes, so no system checks it. The label starts the macOS and Windows
-  checks; adding it after opening runs every check again.
+- Open feature pull requests into `development`. Opening or reopening any pull request and
+  pushing commits to it runs the Rust core and UI unit tests on Ubuntu.
+- Open a pull request from `development` into `main` to promote a release batch. Every pull
+  request targeting `main` also runs full checks on all three platforms and the emulators.

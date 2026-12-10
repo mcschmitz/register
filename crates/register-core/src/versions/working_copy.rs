@@ -232,6 +232,7 @@ impl WorkingCopy {
             scan.files,
         );
         version.restored_from = restored_from;
+        self.register.check_record_size(&version)?;
         let folder = self.folder().ok_or(VersionsError::NotDownloaded)?;
         self.register
             .upload(self.project, &folder, &version.files, progress)
@@ -273,6 +274,7 @@ impl WorkingCopy {
         let version = self
             .register
             .new_version(self.project, 1, name, message, scan.files);
+        self.register.check_record_size(&version)?;
         self.register
             .upload(self.project, &path, &version.files, progress)
             .await?;

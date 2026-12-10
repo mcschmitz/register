@@ -314,6 +314,29 @@ async fn oversized_record_is_refused_before_reading_it() {
     assert!(matches!(error, StoreError::TooLarge(_)), "{error:?}");
 }
 
+#[tokio::test]
+async fn record_is_stored_up_to_the_size_readers_accept() {
+    let key = keys::register();
+    let store = RemoteStore::in_memory().with_max_json_size(64);
+    let at_the_limit = "x".repeat(62);
+
+    let outcome = store.create_json(&key, &at_the_limit).await.unwrap();
+
+    assert_eq!(outcome, CreateOutcome::Created);
+    assert_eq!(store.read_json::<String>(&key).await.unwrap(), at_the_limit);
+}
+
+#[tokio::test]
+async fn record_above_the_size_readers_accept_is_refused_and_not_stored() {
+    let key = keys::register();
+    let store = RemoteStore::in_memory().with_max_json_size(64);
+
+    let error = store.create_json(&key, &"x".repeat(63)).await.unwrap_err();
+
+    assert!(matches!(error, StoreError::TooLarge(_)), "{error:?}");
+    assert!(!store.exists(&key).await.unwrap());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn downloaded_file_gets_the_permissions_of_a_newly_created_file() {

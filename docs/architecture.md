@@ -44,6 +44,11 @@ clock/<ulid>.json                     written and deleted again to read the stor
   published first: that is the only conflict signal, and it needs no locks or server. A create
   reported as existing still succeeded when the stored record is identical to the one sent (a
   retried request whose first attempt went through).
+- Every record is written with the size limit that reading applies (32 MiB), so no app writes
+  what apps refuse to read. A version record grows with its file list (about 150 bytes a file,
+  so around 200,000 files); a folder beyond that cannot be shared as one version, and the
+  person is told to split it into several projects or remove files. Records are not paged or
+  split.
 - Apps check every version record they read, since another member wrote it: it must match its
   key, use a supported `format`, name a single valid folder, list sorted unique paths, list
   no files when `deleted`, and be `deleted` when `erased`. A record that fails is shown as
@@ -126,8 +131,11 @@ folder swapped for a link in the microseconds between them is still followed
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
   download leaves it).
-- **Publish**: only when `B` is the latest version. Upload missing blobs, then create version
-  `n+1` from `L`. If the create fails, run Update and let the user publish again.
+- **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
+  that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
+  files for one version" before anything is uploaded. Then upload missing blobs and create the
+  record. If the create fails, run Update and let the user publish again. Add project and
+  restore check the same way.
 - **Update**: bring the folder to `R`, per path:
   - `L == B` → take `R`'s file (or remove it).
   - `R == B` → keep the local file; it stays an unpublished change.

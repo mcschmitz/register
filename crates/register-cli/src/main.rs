@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -144,9 +144,13 @@ enum Command {
     Staged,
     /// Delete a project's leftover content.
     RemoveStaged { project: String },
-    /// For the owner: give a new member access and print their invite code. Protects the
-    /// code with REGISTER_PASSPHRASE when it is set.
-    Invite { name: String },
+    /// For the owner: give a new member access and write their invite code to FILE, which
+    /// must not exist yet. Protects the code with REGISTER_PASSPHRASE when it is set.
+    Invite {
+        name: String,
+        #[arg(long)]
+        file: PathBuf,
+    },
     /// For the owner: list the members.
     Members,
     /// For the owner: take a member's access away.
@@ -528,10 +532,19 @@ async fn on_register(
                 .await?;
             out.print(&json!({}), |_| "Removed".into());
         }
-        Command::Invite { name } => {
-            let code = register.invite(name, passphrase().as_ref()).await?;
-            out.print(&json!({ "inviteCode": code.expose() }), |_| {
-                code.expose().to_owned()
+        Command::Invite { name, file } => {
+            let mut target = create_private(file)?;
+            let written = match register.invite(name, passphrase().as_ref()).await {
+                Ok(code) => writeln!(target, "{}", code.expose()),
+                Err(error) => {
+                    drop(target);
+                    let _ = std::fs::remove_file(file);
+                    return Err(error.into());
+                }
+            };
+            written.map_err(|e| Failure(format!("could not write {}: {e}", file.display())))?;
+            out.print(&json!({ "file": file }), |_| {
+                format!("Wrote the invite code to {}", file.display())
             });
         }
         Command::Members => {
@@ -575,6 +588,18 @@ async fn find(register: &Register, project: &str) -> Result<ProjectId, Failure> 
     preferred
         .map(|p| p.id)
         .ok_or_else(|| Failure(format!("there is no single project named {project:?}")))
+}
+
+/// Fails when the file exists, so an earlier invite is never overwritten. Opened before the
+/// member is made, so a bad path leaves no access behind.
+fn create_private(path: &std::path::Path) -> Result<std::fs::File, Failure> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(path)
+        .map_err(|e| Failure(format!("could not create {}: {e}", path.display())))
 }
 
 fn read_input(what: &str) -> Result<String, Failure> {

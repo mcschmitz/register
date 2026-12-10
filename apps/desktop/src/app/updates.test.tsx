@@ -9,7 +9,10 @@ import { TasksProvider } from "./tasks";
 function renderApp(engine: MockEngine, checksForUpdates: boolean) {
   window.location.hash = "#/r/reg-harbour-lane/settings";
   render(
-    <EngineProvider engine={engine} app={{ trial: false, version: "0.1.0", checksForUpdates }}>
+    <EngineProvider
+      engine={engine}
+      app={{ trial: false, version: "0.1.0", checksForUpdates, savesPrivateFiles: true }}
+    >
       <TasksProvider>
         <App />
       </TasksProvider>

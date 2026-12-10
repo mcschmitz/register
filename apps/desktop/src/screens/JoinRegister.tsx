@@ -70,7 +70,8 @@ export function JoinRegister() {
       <main className="page narrow">
         <h1>Join with an invite code</h1>
         <p className="lead">
-          The person who invited you sent you a code. It works only for you, so don’t pass it on.
+          The person who invited you sent you a code. Keep it to yourself: anyone who has it can
+          join as you and see everything in the register, until the owner removes your access.
         </p>
         {details === null ? (
           <form

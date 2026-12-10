@@ -35,7 +35,9 @@ Two things limit the damage in the bucket:
 
 ### Someone who gets an invite code
 
-**Without a passphrase**, the code is the member key.
+**Without a passphrase**, the code is the member key. The app starts every invite with a
+passphrase and says plainly that an unprotected code lets whoever holds it join as that member
+until the owner removes them.
 
 - **They can:** join, read everything, and do whatever a hostile member can (next section).
 - **Prevents:** the code reaches only this bucket and does not reveal the owner key.
@@ -45,6 +47,10 @@ Two things limit the damage in the bucket:
   - Reads are not logged, so assume they have every project.
   - A copied code can stay in clipboard history (Windows can sync it to other devices) and in
     chat history.
+  - A saved invite file is owner-only on Linux and macOS. On Windows it takes the access rules of
+    the folder it is saved in, so anyone who can read that folder can read it. The dialog says so.
+  - The command line writes the code to a file it creates and never prints it, so it stays out of
+    terminal scrollback and logs.
 - **Afterwards:** [After a leaked invite](#after-a-leaked-invite).
 
 **With a passphrase**, they also need the passphrase.
@@ -256,7 +262,7 @@ A project another member, or anyone with a member key, published.
 
 1. Remove the member the invite was for, as above. An invite nobody used yet appears in People
    too.
-2. Make a new invite with a passphrase, and send the passphrase another way.
+2. Make a new invite with a passphrase (the app's default), and send the passphrase another way.
 3. See what the leaked key did. Use the commands in `setup/google/README.md` under "Who
    changed what", adding `AND protoPayload.authenticationInfo.principalEmail:"m-<member id>"`
    with the id in lower case.

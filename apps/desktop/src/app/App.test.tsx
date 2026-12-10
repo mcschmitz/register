@@ -194,7 +194,7 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Invite someone" }));
     const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
     await user.type(within(dialog).getByLabelText("Their name"), "Robin");
-    await user.click(within(dialog).getByRole("checkbox", { name: /passphrase/ }));
+    expect(within(dialog).getByRole("checkbox", { name: /passphrase/ })).toBeChecked();
     await user.click(within(dialog).getByRole("button", { name: "Make invite" }));
     const ready = await screen.findByRole("dialog", { name: "Invite for Robin" });
     expect(within(ready).getByRole("region", { name: "Passphrase" })).toHaveTextContent(
@@ -213,6 +213,18 @@ describe("App", () => {
     await user.click(within(confirm).getByRole("button", { name: "Remove access" }));
     await screen.findByText("Alex no longer has access to Harbour Lane Studio.");
     expect(within(people).queryByText("Alex")).not.toBeInTheDocument();
+  });
+
+  it("says what an unprotected code allows when the passphrase is turned off", async () => {
+    const { user } = renderApp(`${studio}/people`);
+    await user.click(await screen.findByRole("button", { name: "Invite someone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invite someone" });
+    await user.type(within(dialog).getByLabelText("Their name"), "Robin");
+    await user.click(within(dialog).getByRole("checkbox", { name: /passphrase/ }));
+    expect(dialog).toHaveTextContent("anyone who gets the code can join");
+    await user.click(within(dialog).getByRole("button", { name: "Make invite" }));
+    const ready = await screen.findByRole("dialog", { name: "Invite for Robin" });
+    expect(within(ready).queryByRole("region", { name: "Passphrase" })).not.toBeInTheDocument();
   });
 
   it("keeps the owner’s controls from other members", async () => {

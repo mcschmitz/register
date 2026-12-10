@@ -18,7 +18,8 @@ export function People({ register, reload }: { register: RegisterInfo; reload: n
     <main className="page narrow" aria-label="People">
       <p className="lead">
         Everyone here can open {register.name}, get its projects and share new versions. Each person
-        has their own invite code.
+        has their own invite code. Whoever holds a code can join as that person until you remove
+        them. A passphrase keeps a code from working on its own.
       </p>
       <ul className="people-list">
         <li className="person">

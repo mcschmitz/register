@@ -20,6 +20,8 @@ export interface AppInfo {
   version: string;
   /** False for builds made without an update address: they never look for newer versions. */
   checksForUpdates: boolean;
+  /** False where a saved file takes the access rules of its folder (Windows). */
+  savesPrivateFiles: boolean;
 }
 
 export type UpdateCheck =

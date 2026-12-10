@@ -178,7 +178,7 @@ impl Register {
     pub(super) async fn create_version(&self, version: &Version) -> Result<bool> {
         let key = keys::version(version.project, version.number);
         let created = (self.store.create_json(&key, version).await)
-            .map_err(|e| too_many_files(e, version))?;
+            .map_err(|e| self.record_error(e, version))?;
         match created {
             CreateOutcome::Created => Ok(true),
             CreateOutcome::AlreadyExists => self.is_stored(version).await,
@@ -188,7 +188,27 @@ impl Register {
     /// Refuses a version whose record readers would reject, before its files are uploaded.
     pub(super) fn check_record_size(&self, version: &Version) -> Result<()> {
         let key = keys::version(version.project, version.number);
-        (self.store.check_json_size(&key, version)).map_err(|e| too_many_files(e, version))
+        (self.store.check_json_size(&key, version)).map_err(|e| self.record_error(e, version))
+    }
+
+    /// A long note is to blame only when the record would fit with a note of one byte, the
+    /// shortest the app accepts; otherwise only fewer files help.
+    fn record_error(&self, error: StoreError, version: &Version) -> VersionsError {
+        let StoreError::TooLarge(key) = error else {
+            return error.into();
+        };
+        let size = match self.store.json_size(&key, version) {
+            Ok(size) => size,
+            Err(e) => return e.into(),
+        };
+        let note = serde_json::to_string(&version.message).map_or(0, |note| note.len() as u64 - 2);
+        if size - note < self.store.max_json_size() {
+            VersionsError::NoteTooLong
+        } else {
+            VersionsError::TooManyFiles {
+                files: version.files.len(),
+            }
+        }
     }
 
     pub(super) async fn is_stored(&self, version: &Version) -> Result<bool> {
@@ -278,15 +298,6 @@ impl Register {
             .collect();
         versions.sort_unstable_by_key(|(number, _)| *number);
         Ok(versions)
-    }
-}
-
-fn too_many_files(error: StoreError, version: &Version) -> VersionsError {
-    match error {
-        StoreError::TooLarge(_) => VersionsError::TooManyFiles {
-            files: version.files.len(),
-        },
-        other => other.into(),
     }
 }
 

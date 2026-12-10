@@ -82,6 +82,8 @@ pub enum VersionsError {
     NothingToPublish,
     #[error("the version would list {files} files, more than one version can hold")]
     TooManyFiles { files: usize },
+    #[error("the note is too long for the version to be stored")]
+    NoteTooLong,
     #[error("the project is already in the trash")]
     AlreadyInTrash,
     #[error("the project is not in the trash")]

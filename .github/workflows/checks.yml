@@ -11,27 +11,41 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       platforms: ${{ steps.scope.outputs.platforms }}
+      targets: ${{ steps.scope.outputs.targets }}
+      webview: ${{ steps.scope.outputs.webview }}
+      rust: ${{ steps.scope.outputs.rust }}
+      emulators: ${{ steps.scope.outputs.emulators }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
       - id: scope
-        env:
-          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
-          ALL_PLATFORMS: ${{ contains(github.event.pull_request.labels.*.name, 'all-platforms') }}
+        run: python3 .github/scripts/ci_scope.py | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+      - name: Validate workflow routing
+        if: steps.scope.outputs.workflows == 'true'
+        run: python3 -m unittest discover -s .github/scripts
+      - name: Lint GitHub Actions workflows
+        if: steps.scope.outputs.workflows == 'true'
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            platforms=all
-          elif [[ "$GITHUB_BASE_REF" == development ]]; then
-            platforms=linux
-            if [[ "$ALL_PLATFORMS" == true ]]; then platforms=all; fi
-          elif [[ "$GITHUB_BASE_REF" == main && "$GITHUB_HEAD_REF" == development && "$SAME_REPOSITORY" == true ]]; then
-            platforms=all
-          else
-            echo "Promote this repository's development branch into main."
-            exit 1
-          fi
-          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 .github/workflows/*.yml
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: steps.scope.outputs.moon == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.scope.outputs.moon == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Validate Moon workspace
+        if: steps.scope.outputs.moon == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm moon query projects > /dev/null
 
   check:
     needs: scope
+    if: needs.scope.outputs.platforms != 'none'
     outputs:
       linux: ${{ steps.passed.outputs.Linux }}
       macos: ${{ steps.passed.outputs.macOS }}
@@ -47,7 +61,7 @@ jobs:
           # moon compares against the base branch even with --force.
           fetch-depth: 0
       - name: Install webview libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.scope.outputs.webview == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev
@@ -57,15 +71,24 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: rustup show
+        if: needs.scope.outputs.rust == 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.scope.outputs.rust == 'true'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm moon run :format :lint :test --force
+      - name: Check affected projects
+        shell: bash
+        env:
+          TARGETS: ${{ needs.scope.outputs.targets }}
+        run: |
+          read -ra targets <<< "$TARGETS"
+          pnpm moon run "${targets[@]}" --force
       - id: passed
         shell: bash
         run: echo "$RUNNER_OS=success" >> "$GITHUB_OUTPUT"
 
   emulators:
     needs: scope
+    if: needs.scope.outputs.emulators == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -142,7 +165,7 @@ jobs:
     needs: [scope, check, emulators]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every selected check and the emulator suite
+      - name: Require the selected checks
         env:
           CHECKS: ${{ needs.check.result }}
           EMULATORS: ${{ needs.emulators.result }}
@@ -150,8 +173,18 @@ jobs:
           MACOS: ${{ needs.check.outputs.macos }}
           WINDOWS: ${{ needs.check.outputs.windows }}
           PLATFORMS: ${{ needs.scope.outputs.platforms }}
+          RUN_EMULATORS: ${{ needs.scope.outputs.emulators }}
           SCOPE: ${{ needs.scope.result }}
         run: |
           echo "Scope=$SCOPE ($PLATFORMS) checks=$CHECKS Linux=$LINUX macOS=$MACOS Windows=$WINDOWS emulators=$EMULATORS"
-          [[ "$SCOPE" == success && "$CHECKS" == success && "$EMULATORS" == success && "$LINUX" == success &&
-             ( "$PLATFORMS" == linux || ( "$PLATFORMS" == all && "$MACOS" == success && "$WINDOWS" == success ) ) ]]
+          [[ "$SCOPE" == success ]] || exit 1
+          case "$RUN_EMULATORS:$EMULATORS" in
+            true:success|false:skipped) ;;
+            *) exit 1 ;;
+          esac
+          case "$PLATFORMS" in
+            none) [[ "$CHECKS" == skipped ]] ;;
+            linux) [[ "$CHECKS" == success && "$LINUX" == success ]] ;;
+            all) [[ "$CHECKS" == success && "$LINUX" == success && "$MACOS" == success && "$WINDOWS" == success ]] ;;
+            *) exit 1 ;;
+          esac

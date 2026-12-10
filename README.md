@@ -23,8 +23,9 @@ pnpm moon run :format :lint :test
 `?others` for other members starting and sharing work a few seconds in).
 
 Feature pull requests target `development`. Promote a release batch by opening a pull request
-from `development` into `main`. The `checks / Required CI` check covers the selected platforms
-and the emulator suite. See the [pull request guidelines](.agents/rules/pull-requests.md).
+from `development` into `main`. On feature pull requests, the changed files determine which checks must pass.
+Release promotions require all three platforms and the emulator suite. Both report the result
+as `checks / Required CI`. See the [pull request guidelines](.agents/rules/pull-requests.md).
 
 To build installers, tag the release commit on `main` (for example, `v0.1.0`) and push the tag,
 or run **Desktop app** manually for a selected ref. Download the macOS disk image and Windows

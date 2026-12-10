@@ -2,8 +2,8 @@ name: CI
 
 on:
   pull_request:
-    branches: [development, main]
-    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
   workflow_dispatch:
 
 permissions:
@@ -11,10 +11,7 @@ permissions:
 
 jobs:
   checks:
-    if: >-
-      (github.event.action != 'edited' || github.event.changes.base.ref) &&
-      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-       (github.base_ref == 'development' && github.event.label.name == 'all-platforms'))
+    if: github.event.action != 'edited' || github.event.changes.base.ref
     concurrency:
       group: ci-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: true

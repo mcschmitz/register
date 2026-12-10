@@ -22,10 +22,10 @@ pnpm moon run :format :lint :test
 (add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start,
 `?others` for other members starting and sharing work a few seconds in).
 
-Feature pull requests target `development`. Promote a release batch by opening a pull request
-from `development` into `main`. On feature pull requests, the changed files determine which checks must pass.
-Release promotions require all three platforms and the emulator suite. Both report the result
-as `checks / Required CI`. See the [pull request guidelines](.agents/rules/pull-requests.md).
+After a pull request merges into `development`, Ubuntu runs the Rust core and UI unit tests.
+To check a release candidate, open a pull request from this repository's `development` branch
+into `main`. Its `checks / Required CI` job requires full checks on Linux, macOS and Windows
+and the Linux emulator suite. See the [pull request guidelines](.agents/rules/pull-requests.md).
 
 To build installers, tag the release commit on `main` (for example, `v0.1.0`) and push the tag,
 or run **Desktop app** manually for a selected ref. Download the macOS disk image and Windows

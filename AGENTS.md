@@ -29,9 +29,8 @@ moon toolchain plugins.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
 - User-facing text avoids Git vocabulary and cloud jargon.
 - Never log, print or serialize credentials or invite codes.
-- Feature pull requests target `development`. CI checks the affected projects on Linux and
-  runs emulators for storage changes. Docs alone need only the scope and required CI jobs.
-  Label a feature pull request `all-platforms` for a full run. Promotions
-  from this repository's `development` to `main` always run all three platforms and the emulators.
+- Feature pull requests target `development`. After each merge, Ubuntu runs the core and UI
+  unit tests. Release pull requests from this repository's `development` to `main` run full
+  checks on Linux, macOS and Windows plus the emulator suite on Linux.
   Code touching paths, file metadata or the keychain must work on all three.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch.

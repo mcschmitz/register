@@ -41,6 +41,8 @@ pub enum AccessError {
     OwnersRegister,
     #[error("creating this register did not finish; create it again in this folder")]
     Unfinished,
+    #[error("joining this register again did not finish; join again with the new invite code")]
+    JoinAgainUnfinished,
     #[error("this register was made by a newer version of Register")]
     NewerFormat,
     #[error("the register settings in {} could not be read", .path.display())]
@@ -70,7 +72,7 @@ pub async fn join(
     store: &RemoteStore,
     keychain: &dyn Keychain,
 ) -> Result<RegisterConfig, AccessError> {
-    if RegisterConfig::path(root).try_exists()? {
+    if RegisterConfig::exists_in(root)? {
         return Err(AccessError::AlreadyARegister(root.to_path_buf()));
     }
     // A crafted code reusing a known register id must not replace that
@@ -92,7 +94,6 @@ pub async fn join(
         location: invite.location.clone(),
         member: invite.member.clone(),
         role: Role::Member,
-        unfinished: false,
     };
     keychain.set(invite.register, &KeychainEntry::of(&invite.credential))?;
     if let Err(e) = config.save(root) {
@@ -104,15 +105,27 @@ pub async fn join(
 
 /// Makes an invite to the register in `root`, in the same storage, this computer's access to it,
 /// once `store`, connected with the invite, holds that register. From then on this computer acts
-/// as the invited member. Needs nothing from the access it replaces. The keychain is written
-/// last; the saved access and the config stay as they were when anything fails.
+/// as the invited member. Needs nothing from the access it replaces.
+///
+/// The new config is written as pending and the register's config removed before the keychain
+/// changes, so no app can open the folder with the new member and the old access, or the other
+/// way round. The pending config becomes the register's config last. When the keychain refuses,
+/// the old config is put back; when this stops part-way, the folder stays closed until joining
+/// again finishes.
 pub async fn join_again(
     invite: &Invite,
     root: &Path,
     store: &RemoteStore,
     keychain: &dyn Keychain,
 ) -> Result<RegisterConfig, AccessError> {
-    let config = RegisterConfig::load(root)?;
+    let (config, earlier) = match RegisterConfig::load_pending(root)? {
+        Some(pending) if pending.role == Role::Member => (pending, None),
+        Some(_) => return Err(AccessError::Unfinished),
+        None => {
+            let config = RegisterConfig::load(root)?;
+            (config.clone(), Some(config))
+        }
+    };
     if config.role == Role::Owner {
         return Err(AccessError::OwnersRegister);
     }
@@ -138,13 +151,23 @@ pub async fn join_again(
     let joined = RegisterConfig {
         name: record.name,
         member: invite.member.clone(),
-        ..config.clone()
+        ..config
     };
-    joined.save(root)?;
-    if let Err(e) = keychain.set(config.register, &KeychainEntry::of(&invite.credential)) {
-        let _ = config.save(root);
+    joined.save_pending(root)?;
+    if earlier.is_some()
+        && let Err(e) = std::fs::remove_file(RegisterConfig::path(root))
+    {
+        RegisterConfig::remove_pending(root)?;
+        return Err(e.into());
+    }
+    if let Err(e) = keychain.set(joined.register, &KeychainEntry::of(&invite.credential)) {
+        if let Some(earlier) = earlier {
+            earlier.save(root)?;
+            RegisterConfig::remove_pending(root)?;
+        }
         return Err(e);
     }
+    RegisterConfig::confirm(root)?;
     Ok(joined)
 }
 

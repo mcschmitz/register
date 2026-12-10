@@ -49,6 +49,17 @@ pub fn replace_owner_key_command(bucket: &str) -> Option<String> {
 const MEMBER_ACCOUNT_PREFIX: &str = "m-";
 /// Made by the setup script in the owner's project: read, list, create and delete objects.
 const MEMBER_ROLE: &str = "registerMemberFiles";
+/// What inviting and removing members needs on the bucket and on member accounts, from the
+/// setup script's roles. Creating and listing accounts are granted on the project only; listing
+/// is checked by listing.
+const BUCKET_PERMISSIONS: [&str; 2] = [
+    "storage.buckets.getIamPolicy",
+    "storage.buckets.setIamPolicy",
+];
+const ACCOUNT_PERMISSIONS: [&str; 2] = [
+    "iam.serviceAccounts.delete",
+    "iam.serviceAccountKeys.create",
+];
 const DISPLAY_NAME_MAX_BYTES: usize = 100;
 
 /// How long to wait out Google's eventual consistency: a new service account
@@ -74,6 +85,9 @@ pub struct GoogleProvisioner<A> {
     api: A,
     project: String,
     bucket: String,
+    /// The account the key belongs to. Its project-level rights hold on every account in the
+    /// project, so they are checked on it.
+    admin: String,
     retry: Retry,
 }
 
@@ -82,23 +96,30 @@ impl GoogleProvisioner<HttpGoogleApi> {
     /// one the setup script created.
     pub fn connect(bucket: &str, key: &Secret) -> Result<Self, ProvisionError> {
         #[derive(Deserialize)]
-        struct KeyProject {
+        struct KeyAccount {
             project_id: String,
+            client_email: String,
         }
-        let project = serde_json::from_str::<KeyProject>(key.expose())
-            .map_err(|_| ProvisionError::InvalidCredential)?
-            .project_id;
+        let account = serde_json::from_str::<KeyAccount>(key.expose())
+            .map_err(|_| ProvisionError::InvalidCredential)?;
         let api = HttpGoogleApi::new(bucket, key)?;
-        Ok(Self::new(api, project, bucket.to_owned(), Retry::default()))
+        Ok(Self::new(
+            api,
+            account.project_id,
+            bucket.to_owned(),
+            account.client_email,
+            Retry::default(),
+        ))
     }
 }
 
 impl<A: GoogleApi> GoogleProvisioner<A> {
-    pub fn new(api: A, project: String, bucket: String, retry: Retry) -> Self {
+    pub fn new(api: A, project: String, bucket: String, admin: String, retry: Retry) -> Self {
         Self {
             api,
             project,
             bucket,
+            admin,
             retry,
         }
     }
@@ -263,10 +284,21 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
             .collect())
     }
 
-    /// The bucket's policy, which inviting and removing members edit, and the project's service
-    /// accounts, which are the members.
+    /// Asks Google which of the needed rights the key holds, which changes nothing, and lists the
+    /// project's service accounts, which are the members.
     async fn check_member_management(&self) -> Result<(), ProvisionError> {
-        self.api.bucket_policy(&self.bucket).await?;
+        let on_bucket = (self.api)
+            .bucket_permissions(&self.bucket, &BUCKET_PERMISSIONS)
+            .await?;
+        let on_accounts = (self.api)
+            .account_permissions(&self.project, &self.admin, &ACCOUNT_PERMISSIONS)
+            .await?;
+        let held = |needed: &[&str], granted: &[String]| {
+            needed.iter().all(|p| granted.iter().any(|g| g == p))
+        };
+        if !held(&BUCKET_PERMISSIONS, &on_bucket) || !held(&ACCOUNT_PERMISSIONS, &on_accounts) {
+            return Err(ProvisionError::PermissionDenied);
+        }
         self.api.service_accounts(&self.project).await?;
         Ok(())
     }

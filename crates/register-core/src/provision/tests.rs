@@ -47,11 +47,12 @@ enum NextCreate {
     Refused,
 }
 
-/// An in-memory bucket whose next create of an object can go wrong.
+/// An in-memory bucket whose next create of an object can go wrong, and that can refuse reads.
 #[derive(Debug)]
 struct Flaky {
     inner: InMemory,
     next: Mutex<NextCreate>,
+    reads_refused: Mutex<bool>,
 }
 
 impl Flaky {
@@ -59,6 +60,7 @@ impl Flaky {
         let flaky = Arc::new(Self {
             inner: InMemory::new(),
             next: Mutex::new(next),
+            reads_refused: Mutex::new(false),
         });
         let store = RemoteStore::new(flaky.clone(), "").unwrap();
         (flaky, store)
@@ -111,6 +113,12 @@ impl ObjectStore for Flaky {
         location: &Key,
         options: object_store::GetOptions,
     ) -> object_store::Result<object_store::GetResult> {
+        if *self.reads_refused.lock().unwrap() {
+            return Err(object_store::Error::PermissionDenied {
+                path: location.to_string(),
+                source: "refused".into(),
+            });
+        }
         self.inner.get_opts(location, options).await
     }
 
@@ -151,7 +159,7 @@ fn google_with(fake: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
         attempts: 1,
         first_delay: Duration::ZERO,
     };
-    GoogleProvisioner::new(fake, PROJECT.into(), BUCKET.into(), retry)
+    GoogleProvisioner::new(fake, PROJECT.into(), BUCKET.into(), ADMIN.into(), retry)
 }
 
 fn admin_key(credential: &Credential) -> &str {
@@ -307,19 +315,15 @@ async fn create(
 }
 
 #[tokio::test]
-async fn an_unclear_answer_keeps_an_unfinished_register_that_trying_again_finishes() {
+async fn an_unclear_answer_keeps_a_pending_register_that_trying_again_finishes() {
     for next in [NextCreate::AnswerLost, NextCreate::FailsUnclearly] {
         let root = tempfile::tempdir().unwrap();
         let (_, store) = Flaky::store(next);
         let keychain = MemoryKeychain::default();
 
         let error = create(root.path(), &store, &keychain).await.unwrap_err();
-        let unfinished = RegisterConfig::load(root.path()).unwrap();
-        let engine = crate::engine::Engine::new(
-            Arc::new(MemoryKeychain::default()),
-            Arc::new(crate::engine::Cloud),
-        );
-        let opened = engine.open(root.path()).err().unwrap();
+        let pending = RegisterConfig::load_pending(root.path()).unwrap().unwrap();
+        let opened = RegisterConfig::load(root.path()).unwrap_err();
         let config = create_register(
             &setup(),
             "Other name",
@@ -336,19 +340,10 @@ async fn an_unclear_answer_keeps_an_unfinished_register_that_trying_again_finish
             matches!(error, ProvisionError::Store(_)),
             "{next:?}: {error:?}"
         );
-        assert!(unfinished.unfinished, "{next:?}");
-        assert!(
-            matches!(opened, crate::engine::Error::Unfinished),
-            "{opened:?}"
-        );
-        assert_eq!(
-            config,
-            RegisterConfig {
-                unfinished: false,
-                ..unfinished
-            }
-        );
+        assert!(matches!(opened, AccessError::Unfinished), "{opened:?}");
+        assert_eq!(config, pending);
         assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
+        assert_eq!(RegisterConfig::load_pending(root.path()).unwrap(), None);
         let record: RegisterRecord = store.read_json(&keys::register()).await.unwrap();
         assert_eq!((record.id, record.name.as_str()), (config.register, "Band"));
         assert!(keychain.get(config.register).unwrap().is_some());
@@ -356,7 +351,45 @@ async fn an_unclear_answer_keeps_an_unfinished_register_that_trying_again_finish
 }
 
 #[tokio::test]
-async fn trying_again_removes_the_unfinished_register_when_the_storage_holds_another() {
+async fn a_pending_register_is_hidden_from_apps_that_do_not_know_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, store) = Flaky::store(NextCreate::AnswerLost);
+
+    create(root.path(), &store, &MemoryKeychain::default())
+        .await
+        .unwrap_err();
+
+    assert!(!RegisterConfig::path(root.path()).exists());
+}
+
+#[tokio::test]
+async fn a_refused_retry_keeps_the_pending_register_for_a_later_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (flaky, store) = Flaky::store(NextCreate::AnswerLost);
+    let keychain = MemoryKeychain::default();
+    create(root.path(), &store, &keychain).await.unwrap_err();
+    let pending = RegisterConfig::load_pending(root.path()).unwrap().unwrap();
+    *flaky.next.lock().unwrap() = NextCreate::Refused;
+    *flaky.reads_refused.lock().unwrap() = true;
+
+    let refused = create(root.path(), &store, &keychain).await.unwrap_err();
+    let kept = RegisterConfig::load_pending(root.path()).unwrap();
+    *flaky.reads_refused.lock().unwrap() = false;
+    let config = create(root.path(), &store, &keychain).await.unwrap();
+
+    assert!(
+        matches!(
+            refused,
+            ProvisionError::Store(StoreError::PermissionDenied(_))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(kept, Some(pending.clone()));
+    assert_eq!(config, pending);
+}
+
+#[tokio::test]
+async fn trying_again_removes_the_pending_register_when_the_storage_holds_another() {
     let root = tempfile::tempdir().unwrap();
     let (_, store) = Flaky::store(NextCreate::FailsUnclearly);
     let keychain = CountingKeychain::default();
@@ -489,8 +522,14 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         .unwrap();
     let refusing = FakeGoogle::default();
     refusing.state().bucket_denied = true;
-    let cannot_manage_members = FakeGoogle::default();
-    cannot_manage_members.state().members_denied = true;
+    let cannot_change_members = FakeGoogle::default();
+    cannot_change_members.state().withheld = vec![
+        "storage.buckets.setIamPolicy",
+        "iam.serviceAccountKeys.create",
+        "iam.serviceAccounts.delete",
+    ];
+    let cannot_list_members = FakeGoogle::default();
+    cannot_list_members.state().withheld = vec!["iam.serviceAccounts.list"];
 
     let attempts = [
         (&member, &replacement(), google(), &store),
@@ -501,7 +540,13 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         (
             &config,
             &replacement(),
-            google_with(cannot_manage_members),
+            google_with(cannot_change_members),
+            &store,
+        ),
+        (
+            &config,
+            &replacement(),
+            google_with(cannot_list_members),
             &store,
         ),
     ];
@@ -520,6 +565,7 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         ProvisionError::OtherRegister,
         ProvisionError::OtherRegister,
         ProvisionError::SetupCodeRefused,
+        ProvisionError::SetupCodeCannotManageMembers,
         ProvisionError::SetupCodeCannotManageMembers,
     ];
     assert_eq!(errors, expected.map(|e| e.to_string()));

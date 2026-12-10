@@ -60,8 +60,8 @@ clock/<ulid>.json                     written and deleted again to read the stor
 ```
 <register root>/
   .register/
-    config.json             register id and name, remote location, member id and name, owner or member,
-                            and whether creating the register is unfinished — no secrets
+    config.json             register id and name, remote location, member id and name, owner or member — no secrets
+    pending.json            a config not confirmed yet: a register being created or a member joining again
     projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
@@ -307,9 +307,13 @@ joins again from the register's folder with a new invite code (`Engine::join_aga
 old access. The code must name the config's register id and its location exactly; a crafted code
 that reuses a known register id with other storage is refused, so it cannot send the folder's
 projects somewhere else. The `register.json` there, read with the new credential, must carry that
-id. Only then is the config rewritten with the new code's member id and name (the role stays
-member; an owner's folder is refused and uses a setup code instead), and the keychain entry
-replaced last; when that fails, the config is put back, and when a check fails nothing changes.
+id. Only then does the config change, to the new code's member id and name (the role stays
+member; an owner's folder is refused and uses a setup code instead). The new config is written
+to `pending.json` and `config.json` removed before the keychain entry is replaced, and
+`pending.json` becomes `config.json` last, so no app, older ones included, can open the folder
+with the new member and the old credential or the other way round. When the keychain refuses,
+the old config is put back; when a check fails nothing changes. While `pending.json` is there the
+folder does not open (`JoinAgainUnfinished`), and joining again with a code for it finishes.
 From then on this computer acts as the new member: versions it shares, and its activity, carry
 the new id and name, which match the member the owner's People screen lists. Versions shared
 before keep the old name in the history, and the old id's activity events expire as any do.
@@ -324,16 +328,18 @@ The setup code is `register-setup1-` followed by base32 of zlib-compressed JSON 
 and the admin credential; zlib's checksum catches copy mistakes, and case and line breaks are
 ignored. It is a secret like an invite code and gets the same validation. Creating the register
 first checks the bucket's settings with the admin credential, then saves the admin credential in
-the keychain (the owner's app uses it for everything), writes `.register/config.json` marked
-unfinished, creates `register.json` (create-if-absent) and clears the mark. When the storage
-answers clearly that it did not create the record (access refused, invalid location) or holds
-another register, the keychain entry and the config are removed again. When the answer is
-unclear (no answer, a failed request), the request may have reached the storage, so the
-unfinished config and the keychain entry stay. An unfinished register cannot be opened. Creating
-a register again in that folder with the same storage finishes it: the same record is created if
-absent, and a record with the same id counts as created; one with another id means the storage
-is in use, and the unfinished setup is removed. The register keeps the names of the first
-attempt. Inviting creates a member credential through the provider-neutral
+the keychain (the owner's app uses it for everything), writes the config to
+`.register/pending.json`, creates `register.json` (create-if-absent) and only then renames
+`pending.json` to `config.json`, so apps that do not know `pending.json` find no register until
+the storage confirmed it. When the storage holds another register, or answers clearly that it
+did not create the record (access refused, invalid location) on a first attempt, the keychain
+entry and the pending config are removed again. When the answer is unclear (no answer, a failed
+request), the request may have reached the storage, so both stay, and the folder does not open
+(`Unfinished`). Creating a register again in that folder with the same storage finishes it: the
+same record is created if absent, and a record with the same id counts as created; one with
+another id means the storage is in use, and the pending setup is removed. A refused retry keeps
+the pending setup too, since an earlier attempt may have created the record where the retry
+cannot see it. The register keeps the names of the first attempt. Inviting creates a member credential through the provider-neutral
 `provision::Provisioner`; revoking deletes it at the provider.
 
 After the admin credential leaked or was lost, the owner replaces it with a new setup code for
@@ -341,9 +347,13 @@ the same register (`Engine::replace_owner_access`, for a register folder whose c
 owner). Before anything is saved, the code must name the config's location exactly, the
 `register.json` there, read with the new credential, must carry the register's id, the new
 credential must be able to read the bucket's settings, which a member's cannot, and it must be
-able to read what inviting, listing and removing members read first
-(`Provisioner::check_member_management`; on Google Cloud the bucket's access policy and the
-project's service accounts). Nothing is created or deleted to find out. Only then is
+able to invite, list and remove members (`Provisioner::check_member_management`). On Google
+Cloud the app asks Google which rights the key holds (`testIamPermissions`): reading and changing
+the bucket's access policy, and deleting service accounts and creating their keys, asked on the
+key's own account, since the setup grants these on the project. It also lists the project's
+service accounts. Creating accounts can be asked only of the project, through an API the setup
+does not turn on; the setup grants it together with the others. Nothing is created or deleted to
+find out. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
 stays. Settings the bucket lacks are reported rather than refused, since the old credential may
 have changed them. Nothing on the way uses the old credential: opening a register folder never

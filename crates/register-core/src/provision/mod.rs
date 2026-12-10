@@ -133,10 +133,10 @@ pub fn connect(
 /// Writes `register.json` into the bucket from `setup`, saves the admin credential in the keychain
 /// and the config into `root`. `store` and `provisioner` act with the setup's credential.
 ///
-/// The config is marked unfinished until the storage confirmed the record. When the storage
-/// clearly did not create it, nothing is left behind; when its answer was unclear, the unfinished
-/// config stays, and calling this again for the same folder and storage finishes that register
-/// (under the names first given) or, when the storage holds another register, removes it.
+/// The config stays pending until the storage confirmed the record. When the storage clearly did
+/// not create it, nothing is left behind; when its answer was unclear, the pending config stays,
+/// and calling this again for the same folder and storage finishes that register (under the names
+/// first given) or, when the storage holds another register, removes it.
 pub async fn create_register(
     setup: &OwnerSetup,
     name: &str,
@@ -149,12 +149,13 @@ pub async fn create_register(
     if !is_valid_name(name) || !is_valid_name(owner_name) {
         return Err(ProvisionError::InvalidName);
     }
-    let unfinished = unfinished_in(root, &setup.location)?;
+    let pending = pending_in(root, &setup.location)?;
     let problems = provisioner.bucket_problems().await?;
     if !problems.is_empty() {
         return Err(ProvisionError::BucketNotReady(problems));
     }
-    let config = match unfinished {
+    let resumed = pending.is_some();
+    let config = match pending {
         Some(config) => {
             keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
             config
@@ -170,10 +171,9 @@ pub async fn create_register(
                     name: owner_name.trim().to_owned(),
                 },
                 role: Role::Owner,
-                unfinished: true,
             };
             keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
-            if let Err(e) = config.save(root) {
+            if let Err(e) = config.save_pending(root) {
                 keychain.delete(config.register)?;
                 return Err(e.into());
             }
@@ -187,33 +187,31 @@ pub async fn create_register(
     };
     let failure = match create_record(store, &record).await {
         Created::Yes => {
-            let finished = RegisterConfig {
-                unfinished: false,
-                ..config
-            };
-            finished.save(root)?;
-            return Ok(finished);
+            RegisterConfig::confirm(root)?;
+            return Ok(config);
         }
         Created::OtherRegister => ProvisionError::BucketInUse,
+        // An earlier attempt may have created the record, which this one could not see.
+        Created::Refused(e) if resumed => return Err(e.into()),
         Created::Refused(e) => e.into(),
         Created::Unclear(e) => return Err(e.into()),
     };
-    remove_config(root)?;
+    RegisterConfig::remove_pending(root)?;
     keychain.delete(config.register)?;
     Err(failure)
 }
 
-/// The unfinished register in `root` for the storage at `location`, if there is one. Any other
+/// The owner's pending config in `root` for the storage at `location`, if there is one. Any other
 /// register there is in the way.
-fn unfinished_in(
+fn pending_in(
     root: &Path,
     location: &RemoteLocation,
 ) -> Result<Option<RegisterConfig>, AccessError> {
-    if !RegisterConfig::path(root).try_exists()? {
-        return Ok(None);
-    }
-    match RegisterConfig::load(root) {
-        Ok(config) if config.unfinished && config.location == *location => Ok(Some(config)),
+    match RegisterConfig::load_pending(root) {
+        Ok(Some(config)) if config.role == Role::Owner && config.location == *location => {
+            Ok(Some(config))
+        }
+        Ok(None) if !RegisterConfig::exists_in(root)? => Ok(None),
         _ => Err(AccessError::AlreadyARegister(root.to_path_buf())),
     }
 }
@@ -248,16 +246,6 @@ async fn create_record(store: &RemoteStore, record: &RegisterRecord) -> Created 
     }
 }
 
-fn remove_config(root: &Path) -> Result<(), AccessError> {
-    let path = RegisterConfig::path(root);
-    std::fs::remove_file(&path)?;
-    if let Some(dir) = path.parent() {
-        // Only succeeds if the setup left nothing else in it.
-        let _ = std::fs::remove_dir(dir);
-    }
-    Ok(())
-}
-
 /// Makes the setup's credential the owner's access to the register `config` describes, once the
 /// setup names the same storage, the storage holds this register and the credential can manage
 /// it and its members. Needs nothing from the access it replaces. `store` and `provisioner` act
@@ -272,9 +260,6 @@ pub async fn replace_owner_access(
 ) -> Result<Vec<BucketProblem>, ProvisionError> {
     if config.role != Role::Owner {
         return Err(ProvisionError::NotOwner);
-    }
-    if config.unfinished {
-        return Err(AccessError::Unfinished.into());
     }
     if setup.location != config.location {
         return Err(ProvisionError::OtherStorage);

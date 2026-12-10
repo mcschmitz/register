@@ -487,6 +487,83 @@ async fn joining_again_keeps_the_saved_access_when_the_code_does_not_fit() {
     assert_eq!(RegisterConfig::load(root.path()).unwrap(), before);
 }
 
+/// Stops at the keychain write, as a computer that is switched off does: nothing after it runs.
+struct StopsAtWrite;
+
+impl Keychain for StopsAtWrite {
+    fn get(&self, _: RegisterId) -> Result<Option<KeychainEntry>, AccessError> {
+        Ok(None)
+    }
+
+    fn set(&self, _: RegisterId, _: &KeychainEntry) -> Result<(), AccessError> {
+        panic!("stopped while saving the access");
+    }
+
+    fn delete(&self, _: RegisterId) -> Result<(), AccessError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_join_again_keeps_the_folder_closed_until_joining_again_finishes() {
+    use futures::FutureExt;
+    let (_bucket, store) = bucket_with_register(invite().register).await;
+    let (root, keychain, _) = joined(&store).await;
+    let again = new_invite();
+
+    let stopped =
+        std::panic::AssertUnwindSafe(join_again(&again, root.path(), &store, &StopsAtWrite))
+            .catch_unwind()
+            .await;
+    let closed = RegisterConfig::load(root.path()).unwrap_err();
+    let config_left = RegisterConfig::path(root.path()).exists();
+    let finished = join_again(&again, root.path(), &store, &keychain)
+        .await
+        .unwrap();
+
+    assert!(stopped.is_err());
+    assert!(
+        matches!(closed, AccessError::JoinAgainUnfinished),
+        "{closed:?}"
+    );
+    assert!(!config_left);
+    assert_eq!(finished.member, again.member);
+    assert_eq!(RegisterConfig::load(root.path()).unwrap(), finished);
+}
+
+/// The keychain of a computer whose password storage is locked.
+struct Locked;
+
+impl Keychain for Locked {
+    fn get(&self, _: RegisterId) -> Result<Option<KeychainEntry>, AccessError> {
+        Err(AccessError::KeychainUnavailable(None))
+    }
+
+    fn set(&self, _: RegisterId, _: &KeychainEntry) -> Result<(), AccessError> {
+        Err(AccessError::KeychainUnavailable(None))
+    }
+
+    fn delete(&self, _: RegisterId) -> Result<(), AccessError> {
+        Err(AccessError::KeychainUnavailable(None))
+    }
+}
+
+#[tokio::test]
+async fn joining_again_puts_the_old_config_back_when_the_keychain_refuses() {
+    let (_bucket, store) = bucket_with_register(invite().register).await;
+    let (root, _keychain, before) = joined(&store).await;
+
+    let error = join_again(&new_invite(), root.path(), &store, &Locked)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, AccessError::KeychainUnavailable(_)),
+        "{error:?}"
+    );
+    assert_eq!(RegisterConfig::load(root.path()).unwrap(), before);
+}
+
 #[test]
 fn config_written_before_roles_loads_as_a_member() {
     let root = tempfile::tempdir().unwrap();

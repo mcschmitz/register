@@ -37,6 +37,8 @@ pub enum Error {
          setup code"
     )]
     Unfinished,
+    #[error("joining this register again did not finish; join again with the new invite code")]
+    JoinAgainUnfinished,
     #[error("this invite code is for another register")]
     InviteForOtherRegister,
     #[error("this invite code is for other storage than this register's")]
@@ -187,6 +189,7 @@ impl From<AccessError> for Error {
             AccessError::InviteRefused => Self::InviteRefused,
             AccessError::OwnersRegister => Self::OwnersRegister,
             AccessError::Unfinished => Self::Unfinished,
+            AccessError::JoinAgainUnfinished => Self::JoinAgainUnfinished,
             AccessError::NewerFormat => Self::NewerApp,
             AccessError::ConfigInvalid { .. } => Self::SettingsDamaged,
             AccessError::KeychainUnavailable(_) | AccessError::KeychainEntryTooLarge => {

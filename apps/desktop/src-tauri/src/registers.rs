@@ -639,7 +639,9 @@ impl Registers {
             Err(e) => {
                 let reason = match e {
                     Error::NotARegister(_) => Unavailable::FolderMissing,
-                    Error::NotJoined | Error::PasswordStorageDamaged => Unavailable::NoAccess,
+                    Error::NotJoined
+                    | Error::PasswordStorageDamaged
+                    | Error::JoinAgainUnfinished => Unavailable::NoAccess,
                     Error::OwnerAccessMissing => Unavailable::OwnerAccessLost,
                     _ => Unavailable::Damaged,
                 };

@@ -99,6 +99,12 @@ impl From<Error> for Problem {
                  same setup code; Register then finishes it."
                     .to_owned(),
             ),
+            E::JoinAgainUnfinished => (
+                "not-joined",
+                "Joining this register again didn’t finish. Choose “Join again with a new invite \
+                 code” and paste the new code again."
+                    .to_owned(),
+            ),
             E::InviteForOtherRegister => (
                 "invite-other",
                 "This invite code is for another register. Ask the owner of this register for a \

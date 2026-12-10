@@ -348,8 +348,8 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    owner account, turns the account back on if step 1 turned it off, makes one new key and
    prints a setup code; it changes nothing in the storage or the members' accounts. Paste the
    code into Register. It works only for this register's storage, and replaces what your app
-   held before only once the new key has opened the register and read its member accounts and
-   bucket access. If the command was run twice,
+   held before only once the new key has opened the register and Google has confirmed it may
+   list, add and remove members and change the bucket's access. If the command was run twice,
    only the last code works. With the command line, in the register folder:
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.
@@ -374,9 +374,9 @@ Nothing above was tried against a real Google project. These come from Google's 
 - how long access changes take to apply;
 - that a deleted key or a turned-off account is refused within minutes, and that a new key
   works within a minute;
-- that a member key is refused reading the bucket's access policy and the project's service
-  accounts, which replacing the owner key relies on (the `Google Cloud` workflow checks it, but
-  has not run since).
+- how Google answers the app's question which rights a key holds on the bucket and on a service
+  account, which replacing the owner key relies on (the `Google Cloud` workflow checks that the
+  owner key passes and a member key does not, but has not run since).
 
 The commands were not run. The setup script's `--replace-owner-key` mode ran only against a
 stand-in for `gcloud`. File-system behaviour behind the name rules was not tried either: how

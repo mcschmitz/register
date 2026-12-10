@@ -113,12 +113,9 @@ impl Engine {
 
     /// Opens a register folder this computer created or joined. Fails with
     /// [`Error::NotJoined`] when the keychain has no access for it, and with
-    /// [`Error::Unfinished`] while creating it has not finished.
+    /// [`Error::Unfinished`] or [`Error::JoinAgainUnfinished`] while a config is pending.
     pub fn open(&self, folder: &Path) -> Result<Register> {
         let config = RegisterConfig::load(folder)?;
-        if config.unfinished {
-            return Err(Error::Unfinished);
-        }
         let credential = self.credential(&config)?;
         let store = self.provider.store(&config.location, &credential)?;
         let versions = versions::Register::new(folder, store, config.member.clone());
@@ -131,7 +128,7 @@ impl Engine {
     }
 
     /// Makes `folder` a new register in the storage a setup code describes, owned by this
-    /// computer. When the storage's answer was unclear, `folder` keeps an unfinished register
+    /// computer. When the storage's answer was unclear, `folder` keeps a pending register
     /// that calling this again with the same storage finishes.
     pub async fn create_register(
         &self,

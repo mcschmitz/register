@@ -167,7 +167,6 @@ export function RegisterScreen({
             list={projects.data}
             selected={projectId}
             inTrash={inTrash}
-            actions={actions}
           />
           {projectId ? (
             <ProjectDetail

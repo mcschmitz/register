@@ -28,7 +28,15 @@ import {
   plural,
   totalCount,
 } from "../format";
-import { Avatar, FileList, ProgressBar, Skeleton, StatusBadge, errorMessage } from "../ui/ui";
+import {
+  Avatar,
+  FileList,
+  ProgressBar,
+  Skeleton,
+  StatusSymbol,
+  errorMessage,
+  statusText,
+} from "../ui/ui";
 import { changingToo, primaryAction } from "./primaryAction";
 import type { Actions } from "./RegisterScreen";
 
@@ -91,37 +99,39 @@ function Loaded({
     <>
       <header className="detail-header">
         <h2 className="detail-title">{project.name}</h2>
-        <StatusBadge status={project.status} />
       </header>
 
+      <Facts register={register} project={project} />
+
       <div className={`status-card status-card-${project.status}`}>
-        <StatusExplanation register={register} project={project} />
-        {project.activity.map((activity) => (
-          <p key={activity.member.id} className="activity">
-            <span className="activity-dot" aria-hidden />
-            {activity.member.name} has been working on this since {formatClock(activity.since)} and
-            hasn’t shared it yet.
-          </p>
-        ))}
-        {changingToo(project) && (
-          <p className="activity-overlap">
-            You’re changing it too. Whoever shares second will be asked what to keep.
-          </p>
-        )}
-        {task ? (
-          <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />
-        ) : (
-          action && (
-            <div className="button-row">
-              <button type="button" className="button button-primary" onClick={action.run}>
-                <action.icon aria-hidden size={18} />
-                {action.label}
-              </button>
-              {project.status === "local-changes-and-update" && (
-                <span className="muted small">Then you can share your changes.</span>
-              )}
-            </div>
-          )
+        <StatusSymbol status={project.status} />
+        <div className="status-card-text">
+          <p className="status-card-label">{statusText[project.status]}</p>
+          <StatusExplanation register={register} project={project} />
+          {project.activity.map((activity) => (
+            <p key={activity.member.id} className="activity">
+              <span className="activity-dot" aria-hidden />
+              {activity.member.name} has been working on this since {formatClock(activity.since)}{" "}
+              and hasn’t shared it yet.
+            </p>
+          ))}
+          {changingToo(project) && (
+            <p className="activity-overlap">
+              You’re changing it too. Whoever shares second will be asked what to keep.
+            </p>
+          )}
+          {task && <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />}
+        </div>
+        {!task && action && (
+          <div className="status-card-action">
+            <button type="button" className="button button-primary" onClick={action.run}>
+              <action.icon aria-hidden size={18} />
+              {action.label}
+            </button>
+            {project.status === "local-changes-and-update" && (
+              <span className="muted small">Then you can share your changes.</span>
+            )}
+          </div>
         )}
       </div>
 
@@ -221,6 +231,58 @@ function Loaded({
         </section>
       )}
     </>
+  );
+}
+
+function Facts({ register, project }: { register: RegisterInfo; project: Detail }) {
+  const latest = project.latest;
+  const who = latest.author.id === register.me.id ? "You" : latest.author.name;
+  const changed = project.localChanges ? totalCount(project.localChanges) : 0;
+  const mine = (() => {
+    switch (project.status) {
+      case "up-to-date":
+        return { value: `Version ${latest.number}`, note: "The same as the shared version" };
+      case "update-available":
+        return { value: `Version ${project.localVersion}`, note: "A newer version is waiting" };
+      case "local-changes":
+      case "local-changes-and-update":
+        return {
+          value: `Version ${project.localVersion} + your changes`,
+          note: plural(changed, "changed file"),
+        };
+      case "not-downloaded":
+        return { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
+      case "folder-unavailable":
+        return { value: "Folder unavailable", note: "Register won’t change it" };
+      case "in-trash":
+        if (!project.folder) return { value: "Not downloaded", note: undefined };
+        return changed > 0
+          ? {
+              value: `Version ${project.localVersion} + your changes`,
+              note: `${plural(changed, "changed file")} only on this computer`,
+            }
+          : { value: `Version ${project.localVersion}`, note: "Stays until you free up the space" };
+    }
+  })();
+  return (
+    <dl className="facts">
+      <div className="fact">
+        <dt className="eyebrow">Shared version</dt>
+        <dd>
+          <span className="fact-value">Version {latest.number}</span>
+          <span className="fact-note">
+            {who} · {formatWhen(latest.publishedAt ?? latest.createdAt)}
+          </span>
+        </dd>
+      </div>
+      <div className="fact">
+        <dt className="eyebrow">On this computer</dt>
+        <dd>
+          <span className="fact-value">{mine.value}</span>
+          {mine.note && <span className="fact-note">{mine.note}</span>}
+        </dd>
+      </div>
+    </dl>
   );
 }
 

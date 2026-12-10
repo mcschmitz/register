@@ -27,6 +27,9 @@ pub(crate) struct State {
     pub invisible_writes: u32,
     pub conflicting_writes: u32,
     pub key_creation_fails: bool,
+    /// The key in use may not read the bucket's settings, as with a member's key or a key
+    /// Google no longer accepts.
+    pub bucket_denied: bool,
 }
 
 impl Default for FakeGoogle {
@@ -53,6 +56,7 @@ impl Default for FakeGoogle {
             invisible_writes: 0,
             conflicting_writes: 0,
             key_creation_fails: false,
+            bucket_denied: false,
         }))
     }
 }
@@ -91,7 +95,11 @@ pub(crate) fn key_file(email: &str) -> String {
 impl GoogleApi for FakeGoogle {
     async fn bucket(&self, bucket: &str) -> Result<BucketSettings, ApiError> {
         assert_eq!(bucket, BUCKET);
-        Ok(self.state().settings.clone())
+        let state = self.state();
+        if state.bucket_denied {
+            return Err(ApiError::Denied);
+        }
+        Ok(state.settings.clone())
     }
 
     async fn bucket_policy(&self, bucket: &str) -> Result<Policy, ApiError> {

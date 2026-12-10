@@ -36,7 +36,7 @@ pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
 use crate::access::{self, RegisterConfig, Role};
 use crate::maintenance::Maintenance;
 use crate::provision::{self, ProvisionError, google};
-use crate::store::StoreError;
+use crate::store::{Bucket, StoreError};
 use crate::versions;
 
 /// Reaches a register's storage and, for the owner, the account at the storage provider.
@@ -85,6 +85,13 @@ pub fn storage_setup(provider: StorageProvider) -> Result<StorageSetup> {
         }),
         StorageProvider::Amazon | StorageProvider::Azure => Err(Error::Unsupported),
     }
+}
+
+/// A register whose owner access was replaced, opened with the new access.
+pub struct OwnerAccessReplaced {
+    pub register: Register,
+    /// Settings the storage should have and lacks, for the owner to restore at the provider.
+    pub storage_problems: Vec<BucketProblem>,
 }
 
 /// One per application. Holds where credentials are kept and how storage is reached.
@@ -143,6 +150,43 @@ impl Engine {
         self.open(folder)
     }
 
+    /// For the owner of the register in `folder`: how to get a setup code that replaces this
+    /// computer's owner access. Works without that access.
+    pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup> {
+        let config = RegisterConfig::load(folder)?;
+        if config.role != Role::Owner {
+            return Err(Error::NotOwner);
+        }
+        match &config.location.bucket {
+            Bucket::Gcs { bucket } if config.location.prefix.is_empty() => Ok(StorageSetup {
+                url: google::CLOUD_SHELL_URL.to_owned(),
+                command: google::replace_owner_key_command(bucket).ok_or(Error::InvalidLocation)?,
+            }),
+            _ => Err(Error::Unsupported),
+        }
+    }
+
+    /// For the owner of the register in `folder`: makes a new setup code for the same register
+    /// this computer's owner access, then opens the register with it. Works without the old
+    /// access, also when the folder cannot be opened for lack of it; when it fails, the old
+    /// access stays.
+    pub async fn replace_owner_access(
+        &self,
+        folder: &Path,
+        setup: &OwnerSetup,
+    ) -> Result<OwnerAccessReplaced> {
+        let config = RegisterConfig::load(folder)?;
+        let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
+        let store = self.provider.store(&setup.location, &setup.credential)?;
+        let storage_problems =
+            provision::replace_owner_access(&config, setup, &*provisioner, &store, &*self.keychain)
+                .await?;
+        Ok(OwnerAccessReplaced {
+            register: self.open(folder)?,
+            storage_problems,
+        })
+    }
+
     /// What `code` leads to, for showing before joining.
     pub fn invite_details(&self, code: &str, passphrase: Option<&Secret>) -> Result<InviteDetails> {
         let invite = InviteCode::parse(code)?.open(passphrase)?;
@@ -171,8 +215,13 @@ impl Engine {
     }
 
     fn credential(&self, config: &RegisterConfig) -> Result<Credential> {
-        let entry = (self.keychain.get(config.register)?).ok_or(Error::NotJoined)?;
-        Ok(entry.credential()?)
+        let entry = (self.keychain.get(config.register)?).ok_or(Error::NotJoined);
+        match (entry.and_then(|entry| Ok(entry.credential()?)), config.role) {
+            (Err(Error::NotJoined | Error::PasswordStorageDamaged), Role::Owner) => {
+                Err(Error::OwnerAccessMissing)
+            }
+            (result, _) => result,
+        }
     }
 }
 

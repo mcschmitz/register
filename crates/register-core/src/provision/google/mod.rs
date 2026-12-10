@@ -17,6 +17,7 @@ use ulid::Ulid;
 pub use api::{ApiError, Binding, BucketSettings, GoogleApi, Policy, ServiceAccount};
 pub use http::HttpGoogleApi;
 
+use super::setup::is_bucket_name;
 use super::{BucketProblem, MemberAccess, ProvisionError, Provisioner};
 use crate::model::{Author, MemberId};
 use crate::store::{Credential, Secret};
@@ -36,6 +37,13 @@ pub fn setup_command() -> String {
         "bash -c \"$(echo {} | base64 -d)\" register-setup",
         BASE64.encode(SETUP_SCRIPT.as_bytes())
     )
+}
+
+/// The command for [`CLOUD_SHELL_URL`] that gives the owner account of the setup script's
+/// project with `bucket` one new key and prints a setup code with it. `None` for a name the
+/// setup script would not have made, which must not reach a shell.
+pub fn replace_owner_key_command(bucket: &str) -> Option<String> {
+    is_bucket_name(bucket).then(|| format!("{} --replace-owner-key {bucket}", setup_command()))
 }
 
 const MEMBER_ACCOUNT_PREFIX: &str = "m-";

@@ -19,7 +19,9 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::problem::Problem;
 use crate::progress::Throttled;
-use crate::registers::{Event, InviteMade, InvitePart, RegisterEntry, Registers};
+use crate::registers::{
+    Event, InviteMade, InvitePart, OwnerAccessReplaced, RegisterEntry, Registers,
+};
 
 type Answer<T> = Result<T, Problem>;
 
@@ -111,6 +113,37 @@ pub async fn create_register(
         input.trash_retention,
     ))
     .await
+}
+
+/// For the owner of the register in `folder`: opens the provider's page and returns the command
+/// that makes a new setup code there.
+#[tauri::command]
+pub fn open_owner_access_setup(
+    app: AppHandle,
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+) -> Answer<StorageSetup> {
+    let setup = registers.owner_access_setup(&folder)?;
+    open(app.opener().open_url(&setup.url, None::<&str>))?;
+    Ok(setup)
+}
+
+/// Keeps a new setup code for `replace_owner_access`, so the window can drop it.
+#[tauri::command]
+pub fn check_owner_setup_code(
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+    setup_code: String,
+) -> Answer<()> {
+    registers.check_owner_setup_code(&folder, &setup_code)
+}
+
+#[tauri::command]
+pub async fn replace_owner_access(
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+) -> Answer<OwnerAccessReplaced> {
+    registers.replace_owner_access(&folder).await
 }
 
 #[tauri::command]

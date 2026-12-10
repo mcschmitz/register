@@ -143,11 +143,15 @@ Malware running as the user.
 - **Limits:** every change to accounts, keys, bucket access and bucket settings is in the audit
   log for 400 days, so you can see what they changed.
 - **Not covered:**
-  - **The app cannot take a replacement owner key yet.** After you delete the leaked one, your
-    own app can no longer open the register. Members are not affected.
+  - Replacing needs the register's folder, with its `.register` folder, on one of your
+    computers. If the only copy was on the lost computer, restore it from a backup first.
+  - Keys the holder made for member accounts, and accounts they created, stay until you remove
+    them (step 3 of the recovery).
   - Making the owner key narrower (so that it can only grant the member role and only create
     keys for member accounts) is not done.
-- **Afterwards:** [Replace the owner key](#replace-the-owner-key).
+- **Afterwards:** [Replace the owner key](#replace-the-owner-key). That deletes every key of
+  the owner account, including any the holder made for it, and gives your app a new one once
+  the app has checked that the new setup code is for the same storage and register.
 
 ### A crafted invite or setup code
 
@@ -296,8 +300,9 @@ For files deleted some other way, step 2 alone brings them back.
 Do this if the owner's computer is lost or the key may have leaked. In Cloud Shell, with
 `ADMIN=register-admin@PROJECT.iam.gserviceaccount.com`:
 
-1. **Stop the key.** `gcloud iam service-accounts disable $ADMIN` stops every key of the owner
-   account at once.
+1. **Stop the key at once** if you want time for steps 2 and 3 first:
+   `gcloud iam service-accounts disable $ADMIN` stops every key of the owner account. Members go
+   on working; your own app reports that the storage refused your owner access.
 2. **See what was changed.** Every account, key and access change it made:
 
    ```bash
@@ -319,12 +324,18 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    - **Bucket settings:**
      `gcloud storage buckets describe gs://BUCKET --format="yaml(soft_delete_policy,public_access_prevention,uniform_bucket_level_access)"`
      must show 7 days or more of soft delete, `enforced` and `true`. Restore what is missing
-     with `gcloud storage buckets update`.
-4. **Delete the old keys.** List them with
-   `gcloud iam service-accounts keys list --iam-account=$ADMIN --managed-by=user` and delete
-   each with `gcloud iam service-accounts keys delete`.
-5. **Bring your own app back.** The app cannot take a new owner key yet (see "A lost or leaked
-   owner key"), so keep the account disabled until it can. Members go on working.
+     with `gcloud storage buckets update`. Your app also lists what is missing once step 4 is
+     done.
+4. **Give your app a new key.** In Register, open the register's Settings and choose "Replace
+   owner access"; when Register cannot open the register, the list of registers offers it
+   instead. It opens Cloud Shell and shows one command. The command deletes every key of the
+   owner account, turns the account back on if step 1 turned it off, makes one new key and
+   prints a setup code; it changes nothing in the storage or the members' accounts. Paste the
+   code into Register. It works only for this register's storage, and replaces what your app
+   held before only once the new key has opened the register. If the command was run twice,
+   only the last code works. With the command line, in the register folder:
+   `register replace-owner-access --steps` shows the command, and
+   `register replace-owner-access` reads the code from standard input.
 
 ### Turn on the record of who changed files
 
@@ -343,8 +354,11 @@ Nothing above was tried against a real Google project. These come from Google's 
 - that data-write logs are off by default;
 - how long logs are kept and what they cost;
 - how `gcloud storage restore` treats wildcards;
-- how long access changes take to apply.
+- how long access changes take to apply;
+- that a deleted key or a turned-off account is refused within minutes, and that a new key
+  works within a minute.
 
-The commands were not run. File-system behaviour behind the name rules was not tried either: how
+The commands were not run. The setup script's `--replace-owner-key` mode ran only against a
+stand-in for `gcloud`. File-system behaviour behind the name rules was not tried either: how
 Windows short names, HFS+ and case-insensitive APFS resolve names. The checks that resolve
 folders with the file system are there for the cases the rules miss.

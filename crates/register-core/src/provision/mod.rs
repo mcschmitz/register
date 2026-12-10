@@ -71,6 +71,14 @@ pub enum ProvisionError {
     BucketNotReady(Vec<BucketProblem>),
     #[error("this storage already holds a register")]
     BucketInUse,
+    #[error("only the owner of the register can do this")]
+    NotOwner,
+    #[error("this setup code is for other storage than this register's")]
+    OtherStorage,
+    #[error("this setup code's storage holds a different register")]
+    OtherRegister,
+    #[error("the storage did not accept the setup code's access")]
+    SetupCodeRefused,
     #[error("members cannot be managed from the app for this kind of storage yet")]
     Unsupported,
     #[error("the saved access details cannot manage members")]
@@ -184,6 +192,41 @@ fn remove_config(root: &Path) -> Result<(), AccessError> {
         let _ = std::fs::remove_dir(dir);
     }
     Ok(())
+}
+
+/// Makes the setup's credential the owner's access to the register `config` describes, once the
+/// setup names the same storage, the storage holds this register and the credential can manage
+/// it. Needs nothing from the access it replaces. `store` and `provisioner` act with the setup's
+/// credential. Returns what the storage's settings lack. The saved access stays as it was when
+/// anything fails.
+pub async fn replace_owner_access(
+    config: &RegisterConfig,
+    setup: &OwnerSetup,
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<Vec<BucketProblem>, ProvisionError> {
+    if config.role != Role::Owner {
+        return Err(ProvisionError::NotOwner);
+    }
+    if setup.location != config.location {
+        return Err(ProvisionError::OtherStorage);
+    }
+    let record: RegisterRecord = match store.read_json(&keys::register()).await {
+        Ok(record) => record,
+        Err(StoreError::NotFound(_)) => return Err(ProvisionError::OtherRegister),
+        Err(StoreError::PermissionDenied(_)) => return Err(ProvisionError::SetupCodeRefused),
+        Err(e) => return Err(e.into()),
+    };
+    if record.id != config.register {
+        return Err(ProvisionError::OtherRegister);
+    }
+    let problems = match provisioner.bucket_problems().await {
+        Err(ProvisionError::PermissionDenied) => return Err(ProvisionError::SetupCodeRefused),
+        other => other?,
+    };
+    keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
+    Ok(problems)
 }
 
 /// Creates a credential for a new member and returns their invite.

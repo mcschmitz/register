@@ -46,7 +46,9 @@ export type RegisterEntry =
   | {
       state: "unavailable";
       folder: string;
-      reason: "folder-missing" | "no-access" | "damaged";
+      /** "owner-access-lost": the owner's register, without the owner's access; it can be
+       * replaced with `replaceOwnerAccess`. */
+      reason: "folder-missing" | "no-access" | "owner-access-lost" | "damaged";
       message: string;
     };
 
@@ -314,6 +316,12 @@ export interface StorageSetup {
   command: string;
 }
 
+export interface OwnerAccessReplaced {
+  register: RegisterInfo;
+  /** Safety settings the online storage lacks, in plain words. */
+  storageProblems: string[];
+}
+
 export interface Progress {
   phase: "preparing" | "uploading" | "downloading" | "finishing";
   doneBytes: number;
@@ -402,6 +410,10 @@ export type EngineErrorKind =
   | "storage-not-ready"
   | "storage-in-use"
   | "not-owner"
+  | "access-denied"
+  | "owner-access-missing"
+  | "setup-code-other"
+  | "setup-code-refused"
   | (string & {});
 
 export class EngineError extends Error {
@@ -428,6 +440,15 @@ export interface Engine {
   forgetSetupCode(): Promise<void>;
   /** Creates a register in the storage of the setup code last checked. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
+  /** For the owner of the register in `folder`, open or not: opens the provider's page and
+   * returns the command that makes a new setup code there. */
+  openOwnerAccessSetup(folder: string): Promise<StorageSetup>;
+  /** The engine keeps the code for `replaceOwnerAccess`, so the UI can let go of it. Refused
+   * with "trial-mode" in a trial, which needs no code. `forgetSetupCode` lets go of it. */
+  checkOwnerSetupCode(folder: string, setupCode: string): Promise<void>;
+  /** Makes the setup code last checked this computer's owner access to the register in
+   * `folder`, and opens the register with it. The code stays kept when this fails. */
+  replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced>;
   /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
    * let go of it. */
   checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;

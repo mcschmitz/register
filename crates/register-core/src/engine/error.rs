@@ -25,6 +25,11 @@ pub enum Error {
     NewerApp,
     #[error("this computer has no access to this register; join it again with an invite code")]
     NotJoined,
+    #[error(
+        "this computer no longer has the owner's access to this register; replace it with a new \
+         setup code"
+    )]
+    OwnerAccessMissing,
     #[error("this computer has already joined this register")]
     AlreadyJoined,
     #[error("the password storage of this computer is not available")]
@@ -49,6 +54,15 @@ pub enum Error {
     StorageNotReady(Vec<BucketProblem>),
     #[error("this storage already holds a register")]
     StorageInUse,
+    #[error("this setup code is for other storage than this register's")]
+    OtherStorage,
+    #[error("this setup code's storage holds a different register")]
+    OtherRegister,
+    #[error(
+        "the storage did not accept the access in this setup code; if it was just made, wait a \
+         minute and try again"
+    )]
+    SetupCodeRefused,
     #[error("the storage could not be reached; check the internet connection")]
     Offline,
     #[error("the storage refused access")]
@@ -165,6 +179,10 @@ impl From<ProvisionError> for Error {
             ProvisionError::InvalidName => Self::InvalidName,
             ProvisionError::BucketNotReady(problems) => Self::StorageNotReady(problems),
             ProvisionError::BucketInUse => Self::StorageInUse,
+            ProvisionError::NotOwner => Self::NotOwner,
+            ProvisionError::OtherStorage => Self::OtherStorage,
+            ProvisionError::OtherRegister => Self::OtherRegister,
+            ProvisionError::SetupCodeRefused => Self::SetupCodeRefused,
             ProvisionError::Unsupported => Self::Unsupported,
             ProvisionError::InvalidCredential => Self::CannotManageMembers,
             ProvisionError::PermissionDenied => Self::AccessDenied,

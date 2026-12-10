@@ -1865,3 +1865,7 @@ select:focus-visible {
   color: var(--changes);
   font-size: 13px;
 }
+
+.owner-access-steps > li > p {
+  margin-bottom: 8px;
+}

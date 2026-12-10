@@ -1,9 +1,11 @@
+use std::path::Path;
 use std::time::Duration;
 
 use super::google::fake::{ADMIN, BUCKET, FakeGoogle, PROJECT, key_file};
 use super::google::{GoogleProvisioner, Retry};
 use super::*;
 use crate::access::{InviteCode, MemoryKeychain};
+use crate::store::Secret;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -220,4 +222,105 @@ async fn invite_opens_with_a_new_members_own_credential() {
         admin_key(&opened.credential),
         admin_key(&setup().credential)
     );
+}
+
+/// The owner key the setup script makes when it replaces the one in [`SETUP_CODE`].
+fn replacement() -> OwnerSetup {
+    let key = key_file(ADMIN).replace("0123456789abcdef", "fedcba9876543210");
+    OwnerSetup {
+        location: setup().location,
+        credential: Credential::GcsServiceAccountKey(Secret::new(key)),
+    }
+}
+
+async fn owner_register(
+    root: &Path,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> RegisterConfig {
+    create_register(&setup(), "Band", "Kim", root, &google(), store, keychain)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn replacing_owner_access_saves_the_new_key_and_reports_what_the_storage_lacks() {
+    let root = tempfile::tempdir().unwrap();
+    let store = RemoteStore::in_memory();
+    let keychain = MemoryKeychain::default();
+    let config = owner_register(root.path(), &store, &keychain).await;
+    let fake = FakeGoogle::default();
+    fake.state().settings.soft_delete_seconds = 0;
+
+    let problems = replace_owner_access(
+        &config,
+        &replacement(),
+        &google_with(fake),
+        &store,
+        &keychain,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(problems, [BucketProblem::NoDeletedFileRetention]);
+    let saved = keychain.get(config.register).unwrap().unwrap();
+    assert_eq!(
+        admin_key(&saved.credential().unwrap()),
+        admin_key(&replacement().credential)
+    );
+}
+
+#[tokio::test]
+async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit() {
+    let root = tempfile::tempdir().unwrap();
+    let store = RemoteStore::in_memory();
+    let keychain = MemoryKeychain::default();
+    let config = owner_register(root.path(), &store, &keychain).await;
+    let old = keychain.get(config.register).unwrap();
+    let member = RegisterConfig {
+        role: Role::Member,
+        ..config.clone()
+    };
+    let mut elsewhere = replacement();
+    elsewhere.location.bucket = Bucket::Gcs {
+        bucket: "register-other".into(),
+    };
+    let other_register = RemoteStore::in_memory();
+    other_register
+        .create_json(
+            &keys::register(),
+            &RegisterRecord {
+                id: RegisterId(Ulid::new()),
+                ..store.read_json(&keys::register()).await.unwrap()
+            },
+        )
+        .await
+        .unwrap();
+    let refusing = FakeGoogle::default();
+    refusing.state().bucket_denied = true;
+
+    let attempts = [
+        (&member, &replacement(), google(), &store),
+        (&config, &elsewhere, google(), &store),
+        (&config, &replacement(), google(), &other_register),
+        (&config, &replacement(), google(), &RemoteStore::in_memory()),
+        (&config, &replacement(), google_with(refusing), &store),
+    ];
+    let mut errors = Vec::new();
+    for (config, setup, provisioner, store) in attempts {
+        let error = replace_owner_access(config, setup, &provisioner, store, &keychain)
+            .await
+            .unwrap_err();
+        errors.push(error.to_string());
+        assert_eq!(keychain.get(config.register).unwrap(), old);
+    }
+
+    let expected = [
+        ProvisionError::NotOwner,
+        ProvisionError::OtherStorage,
+        ProvisionError::OtherRegister,
+        ProvisionError::OtherRegister,
+        ProvisionError::SetupCodeRefused,
+    ];
+    assert_eq!(errors, expected.map(|e| e.to_string()));
 }

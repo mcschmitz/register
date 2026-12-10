@@ -151,6 +151,13 @@ enum Command {
     Members,
     /// For the owner: take a member's access away.
     Revoke { member: String },
+    /// For the owner: give this computer new owner access, after the old one leaked, stopped
+    /// working or was lost. Reads the new setup code from standard input.
+    ReplaceOwnerAccess {
+        /// Only show how to get the new setup code.
+        #[arg(long)]
+        steps: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -248,6 +255,44 @@ async fn run(cli: &Cli) -> Outcome {
                 });
             }
         }
+        Command::ReplaceOwnerAccess { steps: true } => {
+            let setup = engine.owner_access_setup(&cli.register)?;
+            out.print(&setup, |s| {
+                format!(
+                    "Open {} and run:\n\n{}\n\nThen run `register replace-owner-access` with the \
+                     setup code it prints.",
+                    s.url, s.command
+                )
+            });
+        }
+        Command::ReplaceOwnerAccess { steps: false } => {
+            let setup = match cli.local_storage {
+                Some(_) => local::setup(),
+                None => OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?,
+            };
+            let replaced = engine.replace_owner_access(&cli.register, &setup).await?;
+            let problems: Vec<String> = (replaced.storage_problems.iter())
+                .map(ToString::to_string)
+                .collect();
+            let result = json!({
+                "register": replaced.register.info(),
+                "storageProblems": problems,
+            });
+            out.print(&result, |_| {
+                let done = format!(
+                    "Replaced the owner access of {}",
+                    replaced.register.info().name
+                );
+                match problems.is_empty() {
+                    true => done,
+                    false => format!(
+                        "{done}\nThe storage is not set up safely: {}. Restore these settings \
+                         at the provider.",
+                        problems.join(", ")
+                    ),
+                }
+            });
+        }
         command => {
             let register = engine.open(&cli.register)?;
             on_register(&register, command, &out, progress).await?;
@@ -263,7 +308,10 @@ async fn on_register(
     progress: engine::OnProgress<'_>,
 ) -> Outcome {
     match command {
-        Command::SetupStorage { .. } | Command::Create { .. } | Command::Join { .. } => {}
+        Command::SetupStorage { .. }
+        | Command::Create { .. }
+        | Command::Join { .. }
+        | Command::ReplaceOwnerAccess { .. } => {}
         Command::Info => out.print(&register.info(), |info| {
             let role = if info.is_owner { "owner" } else { "member" };
             format!(

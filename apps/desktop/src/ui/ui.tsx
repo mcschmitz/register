@@ -1,6 +1,6 @@
 import {
+  ArrowDownToLine,
   CircleCheck,
-  CloudOff,
   FilePen,
   FileMinus,
   FilePlus,
@@ -85,22 +85,24 @@ export const statusText: Record<ProjectStatus, string> = {
   "folder-unavailable": "Folder unavailable",
 };
 
-const statusIcon: Record<ProjectStatus, LucideIcon> = {
-  "not-downloaded": CloudOff,
-  "up-to-date": CircleCheck,
-  "local-changes": FilePen,
-  "update-available": Sparkles,
-  "local-changes-and-update": Sparkles,
-  "in-trash": Trash2,
-  "folder-unavailable": FolderX,
+const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
+  "not-downloaded": [ArrowDownToLine],
+  "up-to-date": [CircleCheck],
+  "local-changes": [FilePen],
+  "update-available": [Sparkles],
+  "local-changes-and-update": [Sparkles, FilePen],
+  "in-trash": [Trash2],
+  "folder-unavailable": [FolderX],
 };
 
-export function StatusBadge({ status }: { status: ProjectStatus }) {
-  const Icon = statusIcon[status];
+/** Small coloured symbol; the words next to it say the same. */
+export function StatusSymbol({ status }: { status: ProjectStatus }) {
+  const icons = statusIcons[status];
   return (
-    <span className={`badge badge-${status}`}>
-      <Icon aria-hidden size={14} strokeWidth={2.25} />
-      {statusText[status]}
+    <span className={`signal signal-${status}`} aria-hidden>
+      {icons.map((Icon, index) => (
+        <Icon key={index} size={icons.length > 1 ? 13 : 17} strokeWidth={2} />
+      ))}
     </span>
   );
 }

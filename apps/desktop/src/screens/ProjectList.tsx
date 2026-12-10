@@ -1,4 +1,5 @@
-import { Archive, FileWarning, Trash2 } from "lucide-react";
+import { Archive, FileWarning, Search, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { href } from "../app/route";
 import { useTasks } from "../app/tasks";
 import type {
@@ -9,9 +10,8 @@ import type {
   UnreadableProject,
 } from "../engine/types";
 import { formatClock, formatDay, formatWhen } from "../format";
-import { ProgressBar, StatusBadge } from "../ui/ui";
-import { changingToo, primaryAction } from "./primaryAction";
-import type { Actions } from "./RegisterScreen";
+import { ProgressBar, StatusSymbol, statusText } from "../ui/ui";
+import { changingToo } from "./primaryAction";
 
 const groups: { title: string; statuses: ProjectStatus[] }[] = [
   {
@@ -27,14 +27,13 @@ export function ProjectList({
   list,
   selected,
   inTrash,
-  actions,
 }: {
   register: RegisterInfo;
   list: List;
   selected?: string;
   inTrash: boolean;
-  actions: Actions;
 }) {
+  const [query, setQuery] = useState("");
   const trashed = list.projects.filter((p) => p.status === "in-trash");
 
   if (inTrash) {
@@ -54,7 +53,6 @@ export function ProjectList({
                 register={register}
                 project={project}
                 selected={project.id === selected}
-                actions={actions}
               />
             ))}
           </ul>
@@ -64,8 +62,27 @@ export function ProjectList({
   }
 
   const live = list.projects.filter((p) => p.status !== "in-trash");
+  const needle = query.trim().toLowerCase();
+  const shown = live.filter((p) => p.name.toLowerCase().includes(needle));
   return (
     <main className="list-pane" aria-label="Projects">
+      {live.length > 0 && (
+        <label className="search">
+          <Search aria-hidden size={16} />
+          <input
+            type="search"
+            aria-label="Find a project"
+            placeholder="Find a project"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+            }}
+          />
+        </label>
+      )}
+      {needle && shown.length === 0 && (
+        <p className="empty-note muted">No project matches “{query.trim()}”.</p>
+      )}
       {live.length === 0 && list.unreadable.length === 0 && (
         <div className="empty-note">
           <p>
@@ -78,7 +95,7 @@ export function ProjectList({
         </div>
       )}
       {groups.map((group) => {
-        const members = live
+        const members = shown
           .filter((p) => group.statuses.includes(p.status))
           .sort(
             (a, b) =>
@@ -96,14 +113,13 @@ export function ProjectList({
                   register={register}
                   project={project}
                   selected={project.id === selected}
-                  actions={actions}
                 />
               ))}
             </ul>
           </section>
         );
       })}
-      {list.unreadable.length > 0 && (
+      {list.unreadable.length > 0 && !needle && (
         <section className="project-group">
           <h2 className="group-title">Can’t be read</h2>
           <ul className="project-list">
@@ -149,16 +165,13 @@ function ProjectRow({
   register,
   project,
   selected,
-  actions,
 }: {
   register: RegisterInfo;
   project: ProjectSummary;
   selected: boolean;
-  actions: Actions;
 }) {
   const { running } = useTasks();
   const task = running[project.id];
-  const action = primaryAction(project, actions);
   const route =
     project.status === "in-trash"
       ? ({ screen: "trash", registerId: register.id, projectId: project.id } as const)
@@ -167,6 +180,7 @@ function ProjectRow({
 
   return (
     <li className={selected ? "project-row selected" : "project-row"}>
+      <StatusSymbol status={project.status} />
       <div className="project-row-main">
         <a
           className="stretched-link project-name"
@@ -175,11 +189,10 @@ function ProjectRow({
         >
           {project.name}
         </a>
-        <StatusBadge status={project.status} />
-        <p className="project-meta muted">
+        <p className="project-status">
           {project.status === "in-trash" && project.trashedAt
             ? `Moved to the trash ${formatWhen(project.trashedAt)} by ${latestByOther ? project.latest.author.name : "you"}`
-            : `Version ${project.latest.number} · ${latestByOther ? project.latest.author.name : "You"} · ${formatWhen(project.latest.publishedAt ?? project.latest.createdAt)}`}
+            : statusText[project.status]}
         </p>
         {project.status === "in-trash" && (
           <p className="project-meta erase-date">
@@ -195,23 +208,7 @@ function ProjectRow({
           </p>
         ))}
         {changingToo(project) && <p className="activity-overlap">You’re changing it too.</p>}
-      </div>
-      <div className={task ? "project-row-action is-running" : "project-row-action"}>
-        {task ? (
-          <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />
-        ) : (
-          action && (
-            <button
-              type="button"
-              className="button button-small"
-              onClick={action.run}
-              aria-label={`${action.label}: ${project.name}`}
-            >
-              <action.icon aria-hidden size={16} />
-              {action.label}
-            </button>
-          )
-        )}
+        {task && <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />}
       </div>
     </li>
   );

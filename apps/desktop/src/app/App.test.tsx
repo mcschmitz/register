@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
@@ -43,6 +43,50 @@ describe("App", () => {
     expect(document.body.textContent).not.toMatch(
       /\b(commit|push|pull|merge|branch|checkout|bucket|credential|sync)/i,
     );
+  });
+
+  it("narrows the list to projects whose name matches the search", async () => {
+    const { user } = renderApp(studio);
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    await user.type(list.getByRole("searchbox", { name: "Find a project" }), "hour");
+    expect(list.getByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
+    expect(list.queryByRole("link", { name: "Northern Lights" })).not.toBeInTheDocument();
+    await user.type(list.getByRole("searchbox"), "zzz");
+    expect(list.getByText(/No project matches/)).toBeInTheDocument();
+  });
+
+  it("keeps actions out of the list and offers one main action in the panel", async () => {
+    const { user } = renderApp(`${studio}/p/prj-3`);
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    expect(list.queryAllByRole("button")).toHaveLength(0);
+    const before = await projectPane();
+    expect(await before.findByRole("button", { name: "Get latest" })).toBeInTheDocument();
+    expect(before.queryByRole("button", { name: "Share changes" })).not.toBeInTheDocument();
+    await user.click(list.getByRole("link", { name: "Northern Lights" }));
+    const panel = within(await screen.findByRole("region", { name: "Project" }));
+    expect(await panel.findByRole("heading", { name: "Northern Lights" })).toBeInTheDocument();
+    for (const name of ["Get latest", "Share changes", "Download"]) {
+      expect(panel.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("puts the shared version next to what is on this computer", async () => {
+    const { user } = renderApp(`${studio}/p/prj-3`);
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    const facts = (project: string) =>
+      waitFor(() => {
+        const panel = within(screen.getByRole("region", { name: "Project" }));
+        expect(panel.getByRole("heading", { name: project })).toBeInTheDocument();
+        return [
+          panel.getByText("Shared version", { selector: "dt" }),
+          panel.getByText("On this computer", { selector: "dt" }),
+        ].map((label) => label.nextElementSibling?.firstElementChild?.textContent);
+      });
+    expect(await facts("Glasshouse Rebrand")).toEqual(["Version 5", "Version 4 + your changes"]);
+    await user.click(list.getByRole("link", { name: "Northern Lights" }));
+    expect(await facts("Northern Lights")).toEqual(["Version 8", "Version 8"]);
+    await user.click(list.getByRole("link", { name: "Festival Posters" }));
+    expect((await facts("Festival Posters"))[1]).toBe("Not downloaded");
   });
 
   it("gets the latest version with the conflict choice the user made", async () => {
@@ -130,7 +174,8 @@ describe("App", () => {
     await user.click(within(dialog).getByRole("button", { name: "Move to trash" }));
     await user.click(await screen.findByRole("link", { name: /Trash · 2/ }));
     const trash = await screen.findByRole("main", { name: "Trash" });
-    await user.click(within(trash).getByRole("button", { name: "Put back: Northern Lights" }));
+    await user.click(within(trash).getByRole("link", { name: "Northern Lights" }));
+    await user.click(await (await projectPane()).findByRole("button", { name: "Put back" }));
     const putBack = await screen.findByRole("dialog", { name: "Put Northern Lights back?" });
     await user.click(within(putBack).getByRole("button", { name: "Put back" }));
     const list = await screen.findByRole("main", { name: "Projects" });

@@ -217,8 +217,8 @@ impl From<Error> for Problem {
                 "too-many-files",
                 format!(
                     "This project has {files} files, more than Register can share as one \
-                     version. Nothing was shared. Split the folder into several projects, or \
-                     remove files that don’t need to be shared, then try again."
+                     version. Nothing was shared. Split the folder into several projects, remove \
+                     files that don’t need to be shared, or shorten the note, then try again."
                 ),
             ),
             E::NewerVersionExists => (

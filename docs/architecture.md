@@ -134,8 +134,9 @@ folder swapped for a link in the microseconds between them is still followed
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
-  record. If the create fails, run Update and let the user publish again. Add project and
-  restore check the same way.
+  record. If the create fails, run Update and let the user publish again. Add project checks
+  the same way; restore builds its record and checks it before it changes the folder. The limit
+  covers the whole record, so a long note counts too, and the message says so.
 - **Update**: bring the folder to `R`, per path:
   - `L == B` → take `R`'s file (or remove it).
   - `R == B` → keep the local file; it stays an unpublished change.

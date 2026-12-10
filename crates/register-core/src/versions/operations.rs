@@ -194,9 +194,8 @@ impl WorkingCopy {
         } = self.plan_restore(number, rules).await?;
         let source = prepared.target.clone();
         let record = already.clone().unwrap_or_else(|| source.clone());
-        let applied = self.finish(prepared, record, progress).await?;
-        let outcome = if already.is_some() {
-            RestoreOutcome::AlreadyLatest
+        let new_version = if already.is_some() {
+            None
         } else {
             let mut version = self.register.new_version(
                 self.project,
@@ -206,10 +205,16 @@ impl WorkingCopy {
                 source.files,
             );
             version.restored_from = Some(number);
-            match self.commit(version).await? {
+            self.register.check_record_size(&version)?;
+            Some(version)
+        };
+        let applied = self.finish(prepared, record, progress).await?;
+        let outcome = match new_version {
+            None => RestoreOutcome::AlreadyLatest,
+            Some(version) => match self.commit(version).await? {
                 PublishOutcome::Published(version) => RestoreOutcome::Published(version),
                 PublishOutcome::SomeonePublishedFirst => RestoreOutcome::SomeonePublishedFirst,
-            }
+            },
         };
         Ok(Restored {
             outcome,

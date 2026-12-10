@@ -87,7 +87,10 @@ pub enum Error {
     BlockedByFiles(Vec<FileProblem>),
     #[error("there are no changes to share")]
     NothingToShare,
-    #[error("the project has {files} files, more than one version can hold")]
+    #[error(
+        "the project has {files} files, more than one version can hold; split the folder into \
+         several projects, remove files that need not be shared, or shorten the note"
+    )]
     TooManyFiles { files: usize },
     #[error("someone shared a newer version first; get it, then try again")]
     NewerVersionExists,

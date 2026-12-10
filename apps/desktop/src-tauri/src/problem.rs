@@ -260,9 +260,15 @@ impl From<Error> for Problem {
                 "too-many-files",
                 format!(
                     "This project has {files} files, more than Register can share as one \
-                     version. Nothing was shared. Split the folder into several projects, remove \
-                     files that don’t need to be shared, or shorten the note, then try again."
+                     version. Nothing was shared. Split the folder into several projects, or \
+                     remove files that don’t need to be shared, then try again."
                 ),
+            ),
+            E::NoteTooLong => (
+                "note-too-long",
+                "The note is too long to be shared with this version. Shorten it, then try \
+                 again."
+                    .to_owned(),
             ),
             E::NewerVersionExists => (
                 "newer-version-exists",

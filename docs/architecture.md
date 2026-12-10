@@ -137,7 +137,8 @@ folder swapped for a link in the microseconds between them is still followed
   files for one version" before anything is uploaded. Then upload missing blobs and create the
   record. If the create fails, run Update and let the user publish again. Add project checks
   the same way; restore builds its record and checks it before it changes the folder. The limit
-  covers the whole record, so a long note counts too, and the message says so.
+  covers the whole record, so a long note counts too: when the record would fit with an empty
+  note, the message asks for a shorter note instead of blaming the file count.
 - **Update**: bring the folder to `R`, per path:
   - `L == B` → take `R`'s file (or remove it).
   - `R == B` → keep the local file; it stays an unpublished change.

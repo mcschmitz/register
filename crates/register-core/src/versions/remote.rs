@@ -178,7 +178,7 @@ impl Register {
     pub(super) async fn create_version(&self, version: &Version) -> Result<bool> {
         let key = keys::version(version.project, version.number);
         let created = (self.store.create_json(&key, version).await)
-            .map_err(|e| too_many_files(e, version))?;
+            .map_err(|e| self.record_error(e, version))?;
         match created {
             CreateOutcome::Created => Ok(true),
             CreateOutcome::AlreadyExists => self.is_stored(version).await,
@@ -188,7 +188,24 @@ impl Register {
     /// Refuses a version whose record readers would reject, before its files are uploaded.
     pub(super) fn check_record_size(&self, version: &Version) -> Result<()> {
         let key = keys::version(version.project, version.number);
-        (self.store.check_json_size(&key, version)).map_err(|e| too_many_files(e, version))
+        (self.store.check_json_size(&key, version)).map_err(|e| self.record_error(e, version))
+    }
+
+    /// Tells a record that is too large because of its file list from one a long note tips over.
+    fn record_error(&self, error: StoreError, version: &Version) -> VersionsError {
+        let StoreError::TooLarge(key) = error else {
+            return error.into();
+        };
+        let without_note = Version {
+            message: String::new(),
+            ..version.clone()
+        };
+        match self.store.check_json_size(&key, &without_note) {
+            Ok(()) => VersionsError::NoteTooLong,
+            Err(_) => VersionsError::TooManyFiles {
+                files: version.files.len(),
+            },
+        }
     }
 
     pub(super) async fn is_stored(&self, version: &Version) -> Result<bool> {
@@ -278,15 +295,6 @@ impl Register {
             .collect();
         versions.sort_unstable_by_key(|(number, _)| *number);
         Ok(versions)
-    }
-}
-
-fn too_many_files(error: StoreError, version: &Version) -> VersionsError {
-    match error {
-        StoreError::TooLarge(_) => VersionsError::TooManyFiles {
-            files: version.files.len(),
-        },
-        other => other.into(),
     }
 }
 

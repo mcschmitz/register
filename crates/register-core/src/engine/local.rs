@@ -12,7 +12,9 @@ use async_trait::async_trait;
 use super::{Provider, Storage};
 use crate::access::{AccessError, Keychain, KeychainEntry};
 use crate::model::{Author, MemberId, RegisterId};
-use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, ProvisionError, Provisioner};
+use crate::provision::{
+    BucketProblem, MemberAccess, MemberRights, OwnerSetup, ProvisionError, Provisioner,
+};
 use crate::store::{Bucket, Credential, RemoteLocation, RemoteStore, Secret, StoreError};
 
 const MEMBERS_FILE: &str = "local-members.json";
@@ -96,6 +98,10 @@ impl Members {
 impl Provisioner for Members {
     async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError> {
         Ok(Vec::new())
+    }
+
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        self.load().map(|_| MemberRights::Confirmed)
     }
 
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {

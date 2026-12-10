@@ -32,6 +32,21 @@ pub enum Error {
     OwnerAccessMissing,
     #[error("this computer has already joined this register")]
     AlreadyJoined,
+    #[error(
+        "creating this register did not finish; create it again in this folder with the same \
+         setup code"
+    )]
+    Unfinished,
+    #[error("joining this register again did not finish; join again with the new invite code")]
+    JoinAgainUnfinished,
+    #[error("this invite code is for another register")]
+    InviteForOtherRegister,
+    #[error("this invite code is for other storage than this register's")]
+    InviteForOtherStorage,
+    #[error("the storage did not accept the access in this invite code")]
+    InviteRefused,
+    #[error("this is the owner's register; replace the owner's access with a new setup code")]
+    OwnersRegister,
     #[error("the password storage of this computer is not available")]
     PasswordStorageUnavailable,
     #[error("the access details saved on this computer are damaged; join the register again")]
@@ -63,6 +78,8 @@ pub enum Error {
          minute and try again"
     )]
     SetupCodeRefused,
+    #[error("the access in this setup code cannot manage the register's members")]
+    SetupCodeCannotManageMembers,
     #[error("the storage could not be reached; check the internet connection")]
     Offline,
     #[error("the storage refused access")]
@@ -172,6 +189,12 @@ impl From<AccessError> for Error {
             AccessError::AlreadyJoined => Self::AlreadyJoined,
             AccessError::NotJoined => Self::NotJoined,
             AccessError::WrongRegister => Self::WrongRegister,
+            AccessError::OtherRegister => Self::InviteForOtherRegister,
+            AccessError::OtherStorage => Self::InviteForOtherStorage,
+            AccessError::InviteRefused => Self::InviteRefused,
+            AccessError::OwnersRegister => Self::OwnersRegister,
+            AccessError::Unfinished => Self::Unfinished,
+            AccessError::JoinAgainUnfinished => Self::JoinAgainUnfinished,
             AccessError::NewerFormat => Self::NewerApp,
             AccessError::ConfigInvalid { .. } => Self::SettingsDamaged,
             AccessError::KeychainUnavailable(_) | AccessError::KeychainEntryTooLarge => {
@@ -194,6 +217,7 @@ impl From<ProvisionError> for Error {
             ProvisionError::OtherStorage => Self::OtherStorage,
             ProvisionError::OtherRegister => Self::OtherRegister,
             ProvisionError::SetupCodeRefused => Self::SetupCodeRefused,
+            ProvisionError::SetupCodeCannotManageMembers => Self::SetupCodeCannotManageMembers,
             ProvisionError::Unsupported => Self::Unsupported,
             ProvisionError::InvalidCredential => Self::CannotManageMembers,
             ProvisionError::PermissionDenied => Self::AccessDenied,

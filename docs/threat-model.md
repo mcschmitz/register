@@ -175,7 +175,9 @@ Anyone can make a code without a passphrase that points at their own storage.
   - Plain `http` is refused.
   - A code is read only up to 128 KiB, unpacked to at most 64 KiB, and checked like any input
     from a stranger.
-  - It cannot replace a register this computer already joined.
+  - It cannot replace the access of a register this computer already joined. Joining again, from
+    that register's folder, takes only a code for the same register in the same storage, and
+    only once that storage, read with the new key, holds that register.
 - **Limits:** a crafted passphrase-protected code can make the app spend up to about 16 times
   the time and memory of opening a real one, once.
 - **Not covered:** your judgement. What you share there is theirs, and what they publish is a
@@ -269,6 +271,9 @@ A project another member, or anyone with a member key, published.
 1. Remove the member the invite was for, as above. An invite nobody used yet appears in People
    too.
 2. Make a new invite with a passphrase (the app's default), and send the passphrase another way.
+   The member pastes it in Register under "Join again with a new invite code" for the register
+   (with the command line, in the register folder: `register join-again`), keeping their folder.
+   It works only for this register and its storage.
 3. See what the leaked key did. Use the commands in `setup/google/README.md` under "Who
    changed what", adding `AND protoPayload.authenticationInfo.principalEmail:"m-<member id>"`
    with the id in lower case.
@@ -344,7 +349,10 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    owner account, turns the account back on if step 1 turned it off, makes one new key and
    prints a setup code; it changes nothing in the storage or the members' accounts. Paste the
    code into Register. It works only for this register's storage, and replaces what your app
-   held before only once the new key has opened the register. If the command was run twice,
+   held before only once the new key has opened the register, and refuses a key that Google says
+   cannot list, add or remove members or change the bucket's access. When Google cannot be asked
+   (for a project set up before the setup script turned on its Resource Manager API), the key is
+   accepted and Register says that it could not confirm this. If the command was run twice,
    only the last code works. With the command line, in the register folder:
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.
@@ -368,7 +376,10 @@ Nothing above was tried against a real Google project. These come from Google's 
 - how `gcloud storage restore` treats wildcards;
 - how long access changes take to apply;
 - that a deleted key or a turned-off account is refused within minutes, and that a new key
-  works within a minute.
+  works within a minute;
+- how Google answers the app's question which rights a key holds on the bucket and on a service
+  account, which replacing the owner key relies on (the `Google Cloud` workflow checks that the
+  owner key passes and a member key does not, but has not run since).
 
 The commands were not run. The setup script's `--replace-owner-key` mode ran only against a
 stand-in for `gcloud`. File-system behaviour behind the name rules was not tried either: how

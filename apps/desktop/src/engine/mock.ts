@@ -137,6 +137,13 @@ export class MockEngine implements Engine {
           },
           {
             state: "unavailable",
+            folder: "/Users/mia/Registers/Spring Catalogue",
+            reason: "no-access",
+            message:
+              "This computer no longer has access to this register. Ask the owner for a new invite code and join again.",
+          },
+          {
+            state: "unavailable",
             folder: "/Users/mia/Registers/Tour Mixes",
             reason: "owner-access-lost",
             message:
@@ -227,7 +234,8 @@ export class MockEngine implements Engine {
     }
     this.ownerSetup = null;
     const open = this.registers.find((r) => r.info.folder === folder);
-    if (open) return structuredClone({ register: open.info, storageProblems: [] });
+    if (open)
+      return structuredClone({ register: open.info, storageProblems: [], membersConfirmed: true });
     this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
     const register = emptyRegister({
       id: this.id("reg"),
@@ -239,7 +247,11 @@ export class MockEngine implements Engine {
     });
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
-    return structuredClone({ register: register.info, storageProblems: [] });
+    return structuredClone({
+      register: register.info,
+      storageProblems: [],
+      membersConfirmed: true,
+    });
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
@@ -330,6 +342,30 @@ export class MockEngine implements Engine {
         "none",
       ),
     );
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return register.info;
+  }
+
+  async joinAgain(folder: string): Promise<RegisterInfo> {
+    await this.wait(600);
+    if (!this.checkedInvite) {
+      throw new EngineError(
+        "invite-code-invalid",
+        "Paste the new invite code again, then check where it leads.",
+      );
+    }
+    this.checkedInvite = null;
+    this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
+    this.registers = this.registers.filter((r) => r.info.folder !== folder);
+    const register = emptyRegister({
+      id: "reg-tour",
+      name: INVITED_REGISTER,
+      folder,
+      me: { id: this.id("mem"), name: "Mia" },
+      isOwner: false,
+      storage: { provider: "google", name: "register-alex-q2v8", host: null },
+    });
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
     return register.info;

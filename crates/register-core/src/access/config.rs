@@ -9,6 +9,9 @@ use crate::store::RemoteLocation;
 
 pub const LOCAL_DIR: &str = ".register";
 const CONFIG_FILE: &str = "config.json";
+/// A config that is not confirmed yet: a register being created, or a member joining again.
+/// Apps that do not know it find no register in the folder.
+const PENDING_FILE: &str = "pending.json";
 /// Code points HFS+ leaves out when it compares names.
 const HFS_IGNORED: [char; 16] = [
     '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
@@ -78,25 +81,75 @@ impl RegisterConfig {
         root.join(LOCAL_DIR).join(CONFIG_FILE)
     }
 
+    fn pending_path(root: &Path) -> PathBuf {
+        root.join(LOCAL_DIR).join(PENDING_FILE)
+    }
+
+    /// Fails with [`AccessError::Unfinished`] or [`AccessError::JoinAgainUnfinished`] while a
+    /// pending config waits for confirmation.
     pub fn load(root: &Path) -> Result<Self, AccessError> {
-        let path = Self::path(root);
-        let bytes = match std::fs::read(&path) {
+        if let Some(pending) = Self::load_pending(root)? {
+            return Err(match pending.role {
+                Role::Owner => AccessError::Unfinished,
+                Role::Member => AccessError::JoinAgainUnfinished,
+            });
+        }
+        Self::read(&Self::path(root))?.ok_or_else(|| AccessError::NotARegister(root.to_path_buf()))
+    }
+
+    pub fn load_pending(root: &Path) -> Result<Option<Self>, AccessError> {
+        Self::read(&Self::pending_path(root))
+    }
+
+    /// Whether `root` holds a register's config, confirmed or not.
+    pub fn exists_in(root: &Path) -> io::Result<bool> {
+        Ok(Self::path(root).try_exists()? || Self::pending_path(root).try_exists()?)
+    }
+
+    fn read(path: &Path) -> Result<Option<Self>, AccessError> {
+        let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(AccessError::NotARegister(root.to_path_buf()));
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let config: Self = serde_json::from_slice(&bytes)
-            .map_err(|source| AccessError::ConfigInvalid { path, source })?;
+        let config: Self =
+            serde_json::from_slice(&bytes).map_err(|source| AccessError::ConfigInvalid {
+                path: path.to_path_buf(),
+                source,
+            })?;
         if config.format > FORMAT_VERSION {
             return Err(AccessError::NewerFormat);
         }
-        Ok(config)
+        Ok(Some(config))
     }
 
     /// Replaces the file atomically.
     pub fn save(&self, root: &Path) -> Result<(), AccessError> {
+        self.write(root, CONFIG_FILE)
+    }
+
+    /// Writes the config as pending, for [`Self::confirm`] to make it the register's config.
+    pub fn save_pending(&self, root: &Path) -> Result<(), AccessError> {
+        self.write(root, PENDING_FILE)
+    }
+
+    /// Makes the pending config the register's config, in one rename.
+    pub fn confirm(root: &Path) -> Result<(), AccessError> {
+        std::fs::rename(Self::pending_path(root), Self::path(root))?;
+        Ok(())
+    }
+
+    /// Removes the pending config, and the register's own folder if nothing else is in it.
+    pub fn remove_pending(root: &Path) -> Result<(), AccessError> {
+        match std::fs::remove_file(Self::pending_path(root)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        let _ = std::fs::remove_dir(root.join(LOCAL_DIR));
+        Ok(())
+    }
+
+    fn write(&self, root: &Path, name: &str) -> Result<(), AccessError> {
         let dir = root.join(LOCAL_DIR);
         std::fs::create_dir_all(&dir)?;
         hide(&dir);
@@ -104,7 +157,7 @@ impl RegisterConfig {
         serde_json::to_writer_pretty(&mut file, self).map_err(io::Error::from)?;
         file.as_file_mut().flush()?;
         file.as_file().sync_all()?;
-        file.persist(dir.join(CONFIG_FILE)).map_err(|e| e.error)?;
+        file.persist(dir.join(name)).map_err(|e| e.error)?;
         Ok(())
     }
 }

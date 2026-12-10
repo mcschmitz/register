@@ -17,6 +17,7 @@ import { Backups } from "./Backups";
 import { NotOwner, People } from "./People";
 import { ProjectDetail } from "./ProjectDetail";
 import { ProjectList } from "./ProjectList";
+import { MemberAccessRefused, isMemberAccessRefused } from "./JoinAgain";
 import { OwnerAccessRefused, isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 import { Settings } from "./Settings";
 
@@ -186,6 +187,8 @@ export function RegisterScreen({
         <main className="page">
           {isOwnerAccessRefused(register, projects.error) ? (
             <OwnerAccessRefused register={register} />
+          ) : isMemberAccessRefused(register, projects.error) ? (
+            <MemberAccessRefused register={register} />
           ) : (
             <p role="alert">{errorMessage(projects.error)}</p>
           )}

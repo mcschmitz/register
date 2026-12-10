@@ -396,4 +396,18 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Tour Mixes" })).toBeInTheDocument();
     expect(screen.queryByLabelText("New setup code")).not.toBeInTheDocument();
   });
+
+  it("lets a member without access join again into the same folder", async () => {
+    const { engine, user } = renderApp("#/");
+    const joinAgain = vi.spyOn(engine, "joinAgain");
+    await user.click(
+      await screen.findByRole("link", { name: "Join again with a new invite code…" }),
+    );
+    await user.type(screen.getByLabelText("Invite code"), "register1-abcdefghijklmnopqrstuvwxyz");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await user.click(await screen.findByRole("button", { name: "Join again" }));
+
+    expect(joinAgain).toHaveBeenCalledWith("/Users/mia/Registers/Spring Catalogue");
+    expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
+  });
 });

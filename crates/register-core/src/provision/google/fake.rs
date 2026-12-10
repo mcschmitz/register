@@ -30,6 +30,10 @@ pub(crate) struct State {
     /// The key in use may not read the bucket's settings, as with a member's key or a key
     /// Google no longer accepts.
     pub bucket_denied: bool,
+    /// Rights the key in use lacks, as Google's permission names.
+    pub withheld: Vec<&'static str>,
+    /// The project's Resource Manager API is off, so the project cannot be asked.
+    pub project_unanswered: bool,
 }
 
 impl Default for FakeGoogle {
@@ -57,6 +61,8 @@ impl Default for FakeGoogle {
             conflicting_writes: 0,
             key_creation_fails: false,
             bucket_denied: false,
+            withheld: Vec::new(),
+            project_unanswered: false,
         }))
     }
 }
@@ -66,6 +72,14 @@ impl FakeGoogle {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn held(&self, permissions: &[&str]) -> Vec<String> {
+        let withheld = &self.state().withheld;
+        (permissions.iter())
+            .filter(|p| !withheld.contains(p))
+            .map(ToString::to_string)
+            .collect()
     }
 
     pub(crate) fn members_of(&self, role: &str) -> Vec<String> {
@@ -109,6 +123,40 @@ impl GoogleApi for FakeGoogle {
             etag: Some(state.policy_version.to_string()),
             ..state.policy.clone()
         })
+    }
+
+    async fn bucket_permissions(
+        &self,
+        bucket: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        assert_eq!(bucket, BUCKET);
+        Ok(self.held(permissions))
+    }
+
+    async fn account_permissions(
+        &self,
+        project: &str,
+        email: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        assert_eq!(project, PROJECT);
+        if !self.state().accounts.contains_key(email) {
+            return Err(ApiError::NotFound);
+        }
+        Ok(self.held(permissions))
+    }
+
+    async fn project_permissions(
+        &self,
+        project: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        assert_eq!(project, PROJECT);
+        if self.state().project_unanswered {
+            return Err(ApiError::Denied);
+        }
+        Ok(self.held(permissions))
     }
 
     async fn set_bucket_policy(&self, bucket: &str, policy: &Policy) -> Result<(), ApiError> {
@@ -168,8 +216,11 @@ impl GoogleApi for FakeGoogle {
 
     async fn service_accounts(&self, project: &str) -> Result<Vec<ServiceAccount>, ApiError> {
         assert_eq!(project, PROJECT);
-        Ok(self
-            .state()
+        let state = self.state();
+        if state.withheld.contains(&"iam.serviceAccounts.list") {
+            return Err(ApiError::Denied);
+        }
+        Ok(state
             .accounts
             .iter()
             .map(|(email, display_name)| ServiceAccount {

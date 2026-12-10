@@ -9,8 +9,8 @@ use chrono::Utc;
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
     Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
-    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion,
-    Storage, StorageSetup, TrashRetention, local,
+    MemberRights, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings,
+    SharedVersion, Storage, StorageSetup, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +139,9 @@ pub struct OwnerAccessReplaced {
     pub register: RegisterInfo,
     /// What the storage's settings lack, in plain words.
     pub storage_problems: Vec<String>,
+    /// False when the provider could not be asked whether the new access may invite and remove
+    /// people.
+    pub members_confirmed: bool,
 }
 
 /// What the window learns about an invite it asked for. The code itself stays here.
@@ -376,21 +379,11 @@ impl Registers {
         };
         let replaced = self.engine.replace_owner_access(&folder, &setup).await?;
         *lock(&self.replacement) = None;
-        let info = replaced.register.info();
-        {
-            let mut entries = lock(&self.entries);
-            if let Some(entry) = entries.iter_mut().find(|entry| entry.folder == folder) {
-                // The register was opened with the old access; its monitor stops with it.
-                let control = self.start_monitor(&replaced.register);
-                entry.state = State::Open {
-                    register: Box::new(replaced.register),
-                    control,
-                };
-            }
-        }
-        self.saved();
+        let members_confirmed = replaced.member_rights == MemberRights::Confirmed;
+        let info = self.reopened(&folder, replaced.register);
         Ok(OwnerAccessReplaced {
             register: info,
+            members_confirmed,
             storage_problems: (replaced.storage_problems.iter())
                 .map(ToString::to_string)
                 .collect(),
@@ -546,6 +539,29 @@ impl Registers {
         }
     }
 
+    /// For a member of the register in `folder`, which is in the list: makes the invite code last
+    /// checked this computer's access to it, and opens the register as the invited member. The
+    /// code is kept when this fails, to try again.
+    pub async fn join_again(&self, folder: &Path) -> Result<RegisterInfo, Problem> {
+        let folder = self.listed(folder)?;
+        let invite = lock(&self.invite).take().ok_or_else(|| {
+            Problem::new(
+                "invite-code-invalid",
+                "Paste the new invite code again, then check where it leads.",
+            )
+        })?;
+        let joined = (self.engine)
+            .join_again(&folder, invite.code.expose(), invite.passphrase.as_ref())
+            .await;
+        match joined {
+            Ok(register) => Ok(self.reopened(&folder, register)),
+            Err(e) => {
+                *lock(&self.invite) = Some(invite);
+                Err(e.into())
+            }
+        }
+    }
+
     /// Points an unavailable entry at the folder the register is in now.
     pub fn locate(&self, old: &Path, new: &Path) -> Result<RegisterInfo, Problem> {
         let new = self.picked(new)?;
@@ -628,7 +644,9 @@ impl Registers {
             Err(e) => {
                 let reason = match e {
                     Error::NotARegister(_) => Unavailable::FolderMissing,
-                    Error::NotJoined | Error::PasswordStorageDamaged => Unavailable::NoAccess,
+                    Error::NotJoined
+                    | Error::PasswordStorageDamaged
+                    | Error::JoinAgainUnfinished => Unavailable::NoAccess,
                     Error::OwnerAccessMissing => Unavailable::OwnerAccessLost,
                     _ => Unavailable::Damaged,
                 };
@@ -636,6 +654,24 @@ impl Registers {
             }
         };
         Entry { folder, state }
+    }
+
+    /// Puts `register`, opened with new access, in place of the entry for `folder`. The register
+    /// that entry had open used the old access; its monitor stops with it.
+    fn reopened(&self, folder: &Path, register: Register) -> RegisterInfo {
+        let info = register.info();
+        {
+            let mut entries = lock(&self.entries);
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.folder == folder) {
+                let control = self.start_monitor(&register);
+                entry.state = State::Open {
+                    register: Box::new(register),
+                    control,
+                };
+            }
+        }
+        self.saved();
+        info
     }
 
     fn add(&self, folder: PathBuf, register: Register) -> RegisterInfo {

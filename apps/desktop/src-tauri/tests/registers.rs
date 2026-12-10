@@ -351,3 +351,40 @@ async fn an_owner_who_lost_access_gets_the_register_back_from_the_list() {
     assert!(matches!(&app.list()[..], [RegisterEntry::Open { .. }]));
     app.members(band.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_member_who_lost_access_joins_again_into_the_same_folder() {
+    let storage = TempDir::new().unwrap();
+    let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let owner = computer(storage.path(), owner_home.path());
+    let owners_folder = picked(&owner, owner_home.path().join("Band"));
+    let band = (owner.create("Band", "Mia", &owners_folder, TrashRetention::DEFAULT))
+        .await
+        .unwrap();
+    owner.invite(band.id, "Alex", false).await.unwrap();
+    let first = owner.created_invite(InvitePart::Code).unwrap();
+    let member = computer(storage.path(), member_home.path());
+    member.check_invite(first.expose(), None).unwrap();
+    let folder = picked(&member, member_home.path().join("Band"));
+    member.join(&folder).await.unwrap();
+    drop(member);
+    std::fs::remove_file(member_home.path().join("keys").join(band.id.to_string())).unwrap();
+    let member = computer(storage.path(), member_home.path());
+    let [RegisterEntry::Unavailable { reason, .. }] = &member.list()[..] else {
+        panic!("expected one unavailable register");
+    };
+    assert_eq!(*reason, Unavailable::NoAccess);
+    owner.invite(band.id, "Alex again", false).await.unwrap();
+    let second = owner.created_invite(InvitePart::Code).unwrap();
+
+    member.check_invite(second.expose(), None).unwrap();
+    let joined = member.join_again(&folder).await.unwrap();
+
+    assert_eq!(
+        (joined.id, joined.me.name.as_str()),
+        (band.id, "Alex again")
+    );
+    assert!(
+        matches!(&member.list()[..], [RegisterEntry::Open { register }] if register.folder == folder)
+    );
+}

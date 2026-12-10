@@ -6,6 +6,7 @@ import { useAppInfo, useEngine, useLive } from "../engine/context";
 import type { RegisterEntry, RegisterInfo } from "../engine/types";
 import { plural } from "../format";
 import { errorMessage } from "../ui/ui";
+import { isMemberAccessRefused } from "./JoinAgain";
 import { isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 
 export function RegisterList({ entries }: { entries: RegisterEntry[] }) {
@@ -75,6 +76,8 @@ function RegisterCard({ register }: { register: RegisterInfo }) {
           ) : projects.state === "error" ? (
             isOwnerAccessRefused(register, projects.error) ? (
               <span className="attention">The online storage refused your owner access</span>
+            ) : isMemberAccessRefused(register, projects.error) ? (
+              <span className="attention">The online storage refused your access</span>
             ) : (
               "Can’t reach the online storage right now"
             )
@@ -141,9 +144,12 @@ function UnavailableCard({ entry }: { entry: Extract<RegisterEntry, { state: "un
             </a>
           )}
           {entry.reason === "no-access" && (
-            <a className="button button-small" href={href({ screen: "join" })}>
+            <a
+              className="button button-small"
+              href={href({ screen: "join-again", folder: entry.folder })}
+            >
               <KeyRound aria-hidden size={16} />
-              Join again
+              Join again with a new invite code…
             </a>
           )}
           <button

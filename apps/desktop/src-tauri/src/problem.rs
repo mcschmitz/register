@@ -93,6 +93,43 @@ impl From<Error> for Problem {
                  registers."
                     .to_owned(),
             ),
+            E::Unfinished => (
+                "register-unfinished",
+                "Creating this register didn’t finish. Create it again with this folder and the \
+                 same setup code; Register then finishes it."
+                    .to_owned(),
+            ),
+            E::JoinAgainUnfinished => (
+                "not-joined",
+                "Joining this register again didn’t finish. Choose “Join again with a new invite \
+                 code” and paste the new code again."
+                    .to_owned(),
+            ),
+            E::InviteForOtherRegister => (
+                "invite-other",
+                "This invite code is for another register. Ask the owner of this register for a \
+                 new invite code."
+                    .to_owned(),
+            ),
+            E::InviteForOtherStorage => (
+                "invite-other",
+                "This invite code leads to other online storage than this register’s, so \
+                 Register won’t use it here. Ask the owner of this register for a new invite \
+                 code."
+                    .to_owned(),
+            ),
+            E::InviteRefused => (
+                "invite-refused",
+                "The online storage didn’t accept this invite code. If the owner made it just \
+                 now, wait a minute and try again. Otherwise ask them for a new one."
+                    .to_owned(),
+            ),
+            E::OwnersRegister => (
+                "not-a-member",
+                "This is your own register. Replace your owner access with a new setup code \
+                 instead."
+                    .to_owned(),
+            ),
             E::PasswordStorageUnavailable => (
                 "password-storage",
                 "Register can’t use this computer’s password storage. Unlock it or allow \
@@ -152,6 +189,12 @@ impl From<Error> for Problem {
                 "setup-code-refused",
                 "The online storage didn’t accept this setup code. If you made it just now, wait \
                  a minute and try again. Otherwise run the command again and paste the new code."
+                    .to_owned(),
+            ),
+            E::SetupCodeCannotManageMembers => (
+                "setup-code-cannot-manage",
+                "The access in this setup code can’t manage the people in this register. Run the \
+                 command shown here for this register, then paste the code it prints."
                     .to_owned(),
             ),
             E::Offline => (

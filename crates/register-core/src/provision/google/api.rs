@@ -11,6 +11,29 @@ pub trait GoogleApi: Send + Sync {
 
     async fn bucket_policy(&self, bucket: &str) -> Result<Policy, ApiError>;
 
+    /// Which of `permissions` the caller holds on the bucket.
+    async fn bucket_permissions(
+        &self,
+        bucket: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError>;
+
+    /// Which of `permissions` the caller holds on the service account `email`.
+    async fn account_permissions(
+        &self,
+        project: &str,
+        email: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError>;
+
+    /// Which of `permissions` the caller holds on the project. Needs the project's Resource
+    /// Manager API.
+    async fn project_permissions(
+        &self,
+        project: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError>;
+
     /// Fails with [`ApiError::Conflict`] when the policy changed since it was
     /// read, and with [`ApiError::NotYetVisible`] when it names a service
     /// account that was created moments ago.

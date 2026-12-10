@@ -66,6 +66,7 @@ clock/<ulid>.json                     written and deleted again to read the stor
 <register root>/
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
+    pending.json            a config not confirmed yet: a register being created or a member joining again
     projects/<id>.json      checked-out version, version being published, scan cache
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
@@ -310,6 +311,22 @@ used. Joining checks that the bucket's `register.json` has the invited register 
 register this computer has already joined, then stores the credential in the keychain and writes
 `.register/config.json`.
 
+A member whose saved access is gone or refused (the owner removed it, or the keychain lost it)
+joins again from the register's folder with a new invite code (`Engine::join_again`), without the
+old access. The code must name the config's register id and its location exactly; a crafted code
+that reuses a known register id with other storage is refused, so it cannot send the folder's
+projects somewhere else. The `register.json` there, read with the new credential, must carry that
+id. Only then does the config change, to the new code's member id and name (the role stays
+member; an owner's folder is refused and uses a setup code instead). The new config is written
+to `pending.json` and `config.json` removed before the keychain entry is replaced, and
+`pending.json` becomes `config.json` last, so no app, older ones included, can open the folder
+with the new member and the old credential or the other way round. When the keychain refuses,
+the old config is put back; when a check fails nothing changes. While `pending.json` is there the
+folder does not open (`JoinAgainUnfinished`), and joining again with a code for it finishes.
+From then on this computer acts as the new member: versions it shares, and its activity, carry
+the new id and name, which match the member the owner's People screen lists. Versions shared
+before keep the old name in the history, and the old id's activity events expire as any do.
+
 Author names in versions are self-declared. The provider's audit log is the ground truth for who
 wrote or deleted an object, where its data-write log is on.
 
@@ -320,15 +337,34 @@ The setup code is `register-setup1-` followed by base32 of zlib-compressed JSON 
 and the admin credential; zlib's checksum catches copy mistakes, and case and line breaks are
 ignored. It is a secret like an invite code and gets the same validation. Creating the register
 first checks the bucket's settings with the admin credential, then saves the admin credential in
-the keychain (the owner's app uses it for everything), writes `.register/config.json` and creates
-`register.json`; it leaves nothing behind when it fails. Inviting creates a member credential
-through the provider-neutral `provision::Provisioner`; revoking deletes it at the provider.
+the keychain (the owner's app uses it for everything), writes the config to
+`.register/pending.json`, creates `register.json` (create-if-absent) and only then renames
+`pending.json` to `config.json`, so apps that do not know `pending.json` find no register until
+the storage confirmed it. When the storage holds another register, or answers clearly that it
+did not create the record (access refused, invalid location) on a first attempt, the keychain
+entry and the pending config are removed again. When the answer is unclear (no answer, a failed
+request), the request may have reached the storage, so both stay, and the folder does not open
+(`Unfinished`). Creating a register again in that folder with the same storage finishes it: the
+same record is created if absent, and a record with the same id counts as created; one with
+another id means the storage is in use, and the pending setup is removed. A refused retry keeps
+the pending setup too, since an earlier attempt may have created the record where the retry
+cannot see it. The register keeps the names of the first attempt. Inviting creates a member credential through the provider-neutral
+`provision::Provisioner`; revoking deletes it at the provider.
 
 After the admin credential leaked or was lost, the owner replaces it with a new setup code for
 the same register (`Engine::replace_owner_access`, for a register folder whose config names the
 owner). Before anything is saved, the code must name the config's location exactly, the
-`register.json` there, read with the new credential, must carry the register's id, and the new
-credential must be able to read the bucket's settings, which a member's cannot. Only then is
+`register.json` there, read with the new credential, must carry the register's id, the new
+credential must be able to read the bucket's settings, which a member's cannot, and it must be
+able to invite, list and remove members (`Provisioner::check_member_management`). On Google
+Cloud the app asks Google which rights the key holds (`testIamPermissions`), which changes
+nothing: on the bucket, reading and changing its access policy; on the key's own account
+(the setup grants these on the project, so they hold for every account), deleting accounts and
+creating their keys; on the project, through its Resource Manager API, which the setup turns on,
+creating and listing accounts. An answer without one of these rights refuses the code. A question
+that gets no answer (the API is off, the request fails) does not: the old credential may be gone,
+so refusing would leave the owner without access. The key is then accepted and the app says that
+member management could not be confirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
 stays. Settings the bucket lacks are reported rather than refused, since the old credential may
 have changed them. Nothing on the way uses the old credential: opening a register folder never
@@ -342,7 +378,8 @@ the storage refuses an owner's access.
 The app shows one command and opens the owner's Cloud Shell terminal
 (`shell.cloud.google.com`), where they are already signed in. The command carries
 `setup/google/setup.sh` base64-encoded, so nothing is downloaded and the script always matches
-the app. The script asks for a region, creates a project that holds only Register, links the
+the app. The script asks for a region, creates a project that holds only Register (with the
+Storage, IAM and Resource Manager APIs on), links the
 owner's billing account, creates the bucket and the admin service account, and prints the setup
 code. With `--replace-owner-key <bucket>` it instead deletes every user-managed key of that
 register's admin service account, enables the account if it was disabled, creates one key and
@@ -399,7 +436,9 @@ visible yet.
 
 The app keeps its own list of register folders in its data folder (only folders, never
 credentials) and opens each at start. A folder that has moved or lost its access stays in the list
-as unavailable, so it can be found again or removed. Only one copy of the app runs at a time.
+as unavailable, so it can be found again or removed. A member's register without saved access in
+the list, and one whose storage refuses the member's access, offers "Join again with a new invite
+code", which joins again into the same folder. Only one copy of the app runs at a time.
 
 The window reaches the engine only through the Tauri commands in
 `apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
@@ -409,8 +448,8 @@ asked to show folders the app hands out: an open register's folder, a project fo
 it, and its backup and leftover-download folders. It selects the folder in its parent instead of
 opening it, so nothing is ever started and a project folder named like an application is only
 shown. A setup code or an invite code to join with passes
-through the window once: the app keeps the checked code until the register is created or joined, so
-the window can drop it. A setup code that replaces the owner's access is kept the same way, with
+through the window once: the app keeps the checked code until the register is created or joined
+(also when joining again), so the window can drop it. A setup code that replaces the owner's access is kept the same way, with
 the register folder it was checked for, until it is used or the window lets go of it; a failed
 attempt keeps it, so the owner can try again once Google applies a new key. An invite code the owner makes never reaches the window: the app keeps the
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save

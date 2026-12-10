@@ -89,9 +89,11 @@ pub enum Error {
     NothingToShare,
     #[error(
         "the project has {files} files, more than one version can hold; split the folder into \
-         several projects, remove files that need not be shared, or shorten the note"
+         several projects, or remove files that need not be shared"
     )]
     TooManyFiles { files: usize },
+    #[error("the note is too long to be stored with the version; shorten it")]
+    NoteTooLong,
     #[error("someone shared a newer version first; get it, then try again")]
     NewerVersionExists,
     #[error("the project is already in the trash")]
@@ -218,6 +220,7 @@ impl From<VersionsError> for Error {
             E::Blocked(problems) => Self::BlockedByFiles(FileProblem::list(&problems)),
             E::NothingToPublish => Self::NothingToShare,
             E::TooManyFiles { files } => Self::TooManyFiles { files },
+            E::NoteTooLong => Self::NoteTooLong,
             E::AlreadyInTrash => Self::AlreadyInTrash,
             E::NotInTrash => Self::NotInTrash,
             E::InTrash => Self::InTrash,

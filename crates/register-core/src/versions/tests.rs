@@ -285,6 +285,32 @@ async fn version_whose_record_readers_would_refuse_is_refused_before_any_upload(
 }
 
 #[tokio::test]
+async fn note_that_tips_the_record_over_the_limit_is_reported_as_the_note() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    let room_for_one_more_file = serde_json::to_vec(&v1).unwrap().len() as u64 + 300;
+    let (_dir, tight) = member(
+        "Alex",
+        &store.clone().with_max_json_size(room_for_one_more_file),
+    );
+    let mut copy = check_out_song(&tight, &v1).await;
+    write(&tight, "Song/Samples/snare.wav", "snare");
+
+    let error = copy
+        .publish(
+            &"x".repeat(1000),
+            None,
+            &IgnoreRules::default(),
+            &no_progress,
+        )
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, VersionsError::NoteTooLong), "{error:?}");
+}
+
+#[tokio::test]
 async fn publishing_an_unchanged_folder_is_refused() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);

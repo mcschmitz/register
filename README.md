@@ -27,7 +27,8 @@ few seconds in).
 Ubuntu runs the Rust core and UI unit tests on every pull request, including each new push.
 Pull requests targeting `main` also run full checks on Linux, macOS and Windows and the Linux
 storage emulator suite. The `checks / Required CI` job reports their combined result.
-Run **CI** manually for a selected branch to get the same full checks without a pull request.
+Run **CI** manually for `development`, or for a branch that already contains this manual trigger,
+to get the same full checks without a pull request.
 See the [pull request guidelines](.agents/rules/pull-requests.md).
 
 To build installers, tag the release commit on `main` `v<version>` (the version in `Cargo.toml`,

@@ -32,7 +32,8 @@ moon toolchain plugins.
 - Every pull request runs the core and UI unit tests on Ubuntu when opened, reopened or
   updated with new commits. Pull requests targeting `main` also run full Linux, macOS and
   Windows checks and the storage emulator suite on Linux.
-  The `CI` workflow runs the same full checks for any branch when started by hand.
+  Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
+  that already contains this manual trigger.
   Code touching paths, file metadata or the keychain must work on all three.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag
   must match the version in `Cargo.toml` and also gets a draft release. `docs/releasing.md`

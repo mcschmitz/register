@@ -53,7 +53,10 @@ pub(crate) fn refuse_links_below(folder: &Path, relative: &Path) -> io::Result<(
 
 /// Opens `path` below `folder` for reading, refusing a link on the way as [`refuse_links`]
 /// does and a link at `path` itself. The last refusal happens as the file is opened, so a file
-/// swapped for a link meanwhile is not followed.
+/// swapped for a link meanwhile is not followed. On Windows a file that is another kind of
+/// reparse point, such as a cloud placeholder or a deduplicated file, is opened a second time
+/// without that protection, so that the system serves its content; a link put in its place
+/// between the two opens is followed.
 pub(crate) fn open_inside(folder: &Path, path: &RelPath) -> io::Result<fs::File> {
     open_below(folder, &path.to_native(Path::new("")))
 }
@@ -81,12 +84,24 @@ pub(crate) fn open_below(folder: &Path, relative: &Path) -> io::Result<fs::File>
         let shown = std::iter::once(name_of(folder).into()).chain(parts);
         io::Error::other(LinkOnTheWay(shown.collect::<Vec<_>>().join("/")))
     };
-    match options.open(&native) {
-        Ok(file) if file.metadata()?.is_symlink() => Err(link()),
-        Ok(file) => Ok(file),
-        Err(_) if fs::symlink_metadata(&native).is_ok_and(|m| m.is_symlink()) => Err(link()),
-        Err(e) => Err(e),
+    let file = match options.open(&native) {
+        Ok(file) => file,
+        Err(_) if fs::symlink_metadata(&native).is_ok_and(|m| m.is_symlink()) => return Err(link()),
+        Err(e) => return Err(e),
+    };
+    let metadata = file.metadata()?;
+    if metadata.is_symlink() {
+        return Err(link());
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return fs::File::open(&native);
+        }
+    }
+    Ok(file)
 }
 
 fn name_of(folder: &Path) -> String {

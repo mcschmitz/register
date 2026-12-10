@@ -105,7 +105,9 @@ Deleting a file from a backup never relies on these hashes (invariant 2).
 Every read, move, write and deletion below a project folder first checks that neither the
 project folder nor a folder between it and the path is a link, and is refused otherwise, naming
 the link. Files are read through an opener that also refuses a file that is itself a link, at
-the moment it opens it (`O_NOFOLLOW` on Linux and macOS, the reparse point itself on Windows):
+the moment it opens it (`O_NOFOLLOW` on Linux and macOS; on Windows the reparse point itself,
+and a file that is another kind of reparse point, such as a cloud placeholder, is opened again
+the normal way to be read):
 scanning hashes, Live Set reads, copies into staging and uploads. Update, download and restore
 check every path they will touch once their content is staged and before anything moves, so a
 link that is already there leaves the folder as it was; each move checks again right before it

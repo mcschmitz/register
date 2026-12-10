@@ -7,21 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  verify-source:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify release PR source
-        env:
-          SAME_REPOSITORY: ${{ github.event.pull_request.head.repo.id == github.event.repository.id }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request &&
-                ( "$GITHUB_HEAD_REF" != development || "$SAME_REPOSITORY" != true ) ]]; then
-            echo "Open the release pull request from this repository's development branch."
-            exit 1
-          fi
-
   check:
-    needs: verify-source
     outputs:
       linux: ${{ steps.passed.outputs.Linux }}
       macos: ${{ steps.passed.outputs.macOS }}
@@ -55,7 +41,6 @@ jobs:
         run: echo "$RUNNER_OS=success" >> "$GITHUB_OUTPUT"
 
   emulators:
-    needs: verify-source
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

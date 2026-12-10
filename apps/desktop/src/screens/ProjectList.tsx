@@ -13,19 +13,19 @@ import { formatClock, formatDay, formatWhen } from "../format";
 import { ProgressBar, StatusSymbol, statusText } from "../ui/ui";
 import { changingToo } from "./primaryAction";
 
-const groups: { title: string; statuses: ProjectStatus[] }[] = [
-  {
-    title: "Needs a look",
-    statuses: [
-      "local-changes-and-update",
-      "update-available",
-      "local-changes",
-      "folder-unavailable",
-    ],
-  },
-  { title: "Up to date", statuses: ["up-to-date"] },
-  { title: "Not on this computer", statuses: ["not-downloaded"] },
-];
+const groupTitles = ["Needs a look", "Up to date", "Not on this computer"] as const;
+
+/** Every status has to be listed here, so none can be left out of the list. */
+const listedUnder: Record<ProjectStatus, (typeof groupTitles)[number] | null> = {
+  "local-changes-and-update": "Needs a look",
+  "update-available": "Needs a look",
+  "local-changes": "Needs a look",
+  "folder-unavailable": "Needs a look",
+  "up-to-date": "Up to date",
+  "not-downloaded": "Not on this computer",
+  "in-trash": null,
+};
+const statusOrder = Object.keys(listedUnder);
 
 export function ProjectList({
   register,
@@ -99,18 +99,18 @@ export function ProjectList({
           </p>
         </div>
       )}
-      {groups.map((group) => {
+      {groupTitles.map((title) => {
         const members = shown
-          .filter((p) => group.statuses.includes(p.status))
+          .filter((p) => listedUnder[p.status] === title)
           .sort(
             (a, b) =>
-              group.statuses.indexOf(a.status) - group.statuses.indexOf(b.status) ||
+              statusOrder.indexOf(a.status) - statusOrder.indexOf(b.status) ||
               b.latest.createdAt.localeCompare(a.latest.createdAt),
           );
         if (members.length === 0) return null;
         return (
-          <section key={group.title} className="project-group">
-            <h2 className="group-title">{group.title}</h2>
+          <section key={title} className="project-group">
+            <h2 className="group-title">{title}</h2>
             <ul className="project-list">
               {members.map((project) => (
                 <ProjectRow

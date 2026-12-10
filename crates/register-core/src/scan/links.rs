@@ -132,10 +132,12 @@ pub(crate) fn link_folder(original: &Path, link: &Path) {
     std::os::unix::fs::symlink(original, link).unwrap();
     #[cfg(windows)]
     {
+        // `mklink` reads a forward slash in a path as the start of a switch.
+        let backslashed = |path: &Path| path.components().collect::<std::path::PathBuf>();
         let made = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(link)
-            .arg(original)
+            .arg(backslashed(link))
+            .arg(backslashed(original))
             .output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");

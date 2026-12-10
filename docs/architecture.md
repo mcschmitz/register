@@ -346,12 +346,17 @@ as unavailable, so it can be found again or removed. Only one copy of the app ru
 The window reaches the engine only through the Tauri commands in
 `apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new
-register's folder must have been picked in the native folder dialog, and folders to show in the
-file manager must lie inside an open register. A setup code or an invite code to join with passes
+register's folder must have been picked in the native folder dialog, and the file manager is only
+asked to show folders the app hands out: an open register's folder, a project folder directly in
+it, and its backup and leftover-download folders. It selects the folder in its parent instead of
+opening it, so nothing is ever started and a project folder named like an application is only
+shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined, so
 the window can drop it. An invite code the owner makes never reaches the window: the app keeps the
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
-dialog (readable only by the user where the system allows). A passphrase is made up by the app,
+dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
+set to owner-only even when the person chose an existing file; on Windows the file keeps the
+access rules of its folder, or its own if it existed). A passphrase is made up by the app,
 16 characters from 31 letters and digits that cannot be mistaken for one another (about 79 bits),
 and shown once. The clipboard is written from Rust; the window has no clipboard or dialog
 permissions of its own. Only the owner sees the People screen, where members are invited and

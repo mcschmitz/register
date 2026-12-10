@@ -14,6 +14,7 @@ use crate::store::Secret;
 
 const STORAGE: &str = "https://storage.googleapis.com/storage/v1";
 const IAM: &str = "https://iam.googleapis.com/v1";
+const RESOURCE_MANAGER: &str = "https://cloudresourcemanager.googleapis.com/v1";
 const POLICY_VERSION: u32 = 3;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -286,6 +287,18 @@ impl GoogleApi for HttpGoogleApi {
             &["projects", project, "serviceAccounts", &resource],
             &[],
         );
+        let body = serde_json::json!({ "permissions": permissions });
+        let held: Permissions = self.call_json(Method::POST, url, Some(body)).await?;
+        Ok(held.permissions)
+    }
+
+    async fn project_permissions(
+        &self,
+        project: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        let resource = format!("{project}:testIamPermissions");
+        let url = url(RESOURCE_MANAGER, &["projects", &resource], &[]);
         let body = serde_json::json!({ "permissions": permissions });
         let held: Permissions = self.call_json(Method::POST, url, Some(body)).await?;
         Ok(held.permissions)

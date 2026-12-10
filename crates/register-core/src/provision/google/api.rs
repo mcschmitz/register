@@ -26,6 +26,14 @@ pub trait GoogleApi: Send + Sync {
         permissions: &[&str],
     ) -> Result<Vec<String>, ApiError>;
 
+    /// Which of `permissions` the caller holds on the project. Needs the project's Resource
+    /// Manager API.
+    async fn project_permissions(
+        &self,
+        project: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError>;
+
     /// Fails with [`ApiError::Conflict`] when the policy changed since it was
     /// read, and with [`ApiError::NotYetVisible`] when it names a service
     /// account that was created moments ago.

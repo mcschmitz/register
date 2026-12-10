@@ -41,8 +41,8 @@ impl Provisioner for FakeMembers {
         Ok(Vec::new())
     }
 
-    async fn check_member_management(&self) -> Result<(), ProvisionError> {
-        Ok(())
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        Ok(MemberRights::Confirmed)
     }
 
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {

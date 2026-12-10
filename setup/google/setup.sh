@@ -125,7 +125,8 @@ fi
 say "Creating project $project ..."
 gcloud projects create "$project" --name="Register" --quiet
 gcloud billing projects link "$project" --billing-account="$billing" --quiet >/dev/null
-gcloud services enable storage.googleapis.com iam.googleapis.com --project="$project" --quiet
+# Resource Manager answers whether Register's owner access may create member accounts.
+gcloud services enable storage.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com --project="$project" --quiet
 
 say "Creating storage $bucket in $region ..."
 work=$(mktemp -d)

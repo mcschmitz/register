@@ -476,7 +476,7 @@ async fn replacing_owner_access_saves_the_new_key_and_reports_what_the_storage_l
     let fake = FakeGoogle::default();
     fake.state().settings.soft_delete_seconds = 0;
 
-    let problems = replace_owner_access(
+    let checked = replace_owner_access(
         &config,
         &replacement(),
         &google_with(fake),
@@ -486,7 +486,40 @@ async fn replacing_owner_access_saves_the_new_key_and_reports_what_the_storage_l
     .await
     .unwrap();
 
-    assert_eq!(problems, [BucketProblem::NoDeletedFileRetention]);
+    assert_eq!(
+        checked,
+        OwnerAccessChecked {
+            storage_problems: vec![BucketProblem::NoDeletedFileRetention],
+            member_rights: MemberRights::Confirmed,
+        }
+    );
+    let saved = keychain.get(config.register).unwrap().unwrap();
+    assert_eq!(
+        admin_key(&saved.credential().unwrap()),
+        admin_key(&replacement().credential)
+    );
+}
+
+#[tokio::test]
+async fn replacing_owner_access_accepts_a_key_whose_rights_cannot_be_asked_and_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    let store = RemoteStore::in_memory();
+    let keychain = MemoryKeychain::default();
+    let config = owner_register(root.path(), &store, &keychain).await;
+    let unanswered = FakeGoogle::default();
+    unanswered.state().project_unanswered = true;
+
+    let checked = replace_owner_access(
+        &config,
+        &replacement(),
+        &google_with(unanswered),
+        &store,
+        &keychain,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(checked.member_rights, MemberRights::Unconfirmed);
     let saved = keychain.get(config.register).unwrap().unwrap();
     assert_eq!(
         admin_key(&saved.credential().unwrap()),
@@ -528,8 +561,8 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         "iam.serviceAccountKeys.create",
         "iam.serviceAccounts.delete",
     ];
-    let cannot_list_members = FakeGoogle::default();
-    cannot_list_members.state().withheld = vec!["iam.serviceAccounts.list"];
+    let cannot_create_members = FakeGoogle::default();
+    cannot_create_members.state().withheld = vec!["iam.serviceAccounts.create"];
 
     let attempts = [
         (&member, &replacement(), google(), &store),
@@ -546,7 +579,7 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         (
             &config,
             &replacement(),
-            google_with(cannot_list_members),
+            google_with(cannot_create_members),
             &store,
         ),
     ];

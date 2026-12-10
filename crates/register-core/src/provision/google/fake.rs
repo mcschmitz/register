@@ -32,6 +32,8 @@ pub(crate) struct State {
     pub bucket_denied: bool,
     /// Rights the key in use lacks, as Google's permission names.
     pub withheld: Vec<&'static str>,
+    /// The project's Resource Manager API is off, so the project cannot be asked.
+    pub project_unanswered: bool,
 }
 
 impl Default for FakeGoogle {
@@ -60,6 +62,7 @@ impl Default for FakeGoogle {
             key_creation_fails: false,
             bucket_denied: false,
             withheld: Vec::new(),
+            project_unanswered: false,
         }))
     }
 }
@@ -140,6 +143,18 @@ impl GoogleApi for FakeGoogle {
         assert_eq!(project, PROJECT);
         if !self.state().accounts.contains_key(email) {
             return Err(ApiError::NotFound);
+        }
+        Ok(self.held(permissions))
+    }
+
+    async fn project_permissions(
+        &self,
+        project: &str,
+        permissions: &[&str],
+    ) -> Result<Vec<String>, ApiError> {
+        assert_eq!(project, PROJECT);
+        if self.state().project_unanswered {
+            return Err(ApiError::Denied);
         }
         Ok(self.held(permissions))
     }

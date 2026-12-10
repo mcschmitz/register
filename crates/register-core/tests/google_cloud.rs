@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use object_store::ObjectStore;
 use object_store::gcp::GoogleCloudStorageBuilder;
 use register_core::model::{Author, MemberId, ProjectId};
-use register_core::provision::{self, ProvisionError};
+use register_core::provision::{self, MemberRights, ProvisionError};
 use register_core::store::{
     Bucket, CreateOutcome, Credential, RemoteLocation, RemoteStore, Secret, StoreError, keys,
 };
@@ -108,7 +108,12 @@ async fn invited_member_can_add_and_erase_files_until_revoked() {
     let admin = Credential::GcsServiceAccountKey(Secret::new(var("REGISTER_TEST_GCS_OWNER_KEY")));
     let provisioner = provision::provisioner(&location(), &admin).unwrap();
     assert_eq!(provisioner.bucket_problems().await.unwrap(), []);
-    provisioner.check_member_management().await.unwrap();
+    // A project set up before the setup script turned on its Resource Manager API needs
+    // `gcloud services enable cloudresourcemanager.googleapis.com` for this.
+    assert_eq!(
+        provisioner.check_member_management().await.unwrap(),
+        MemberRights::Confirmed
+    );
     let author = Author {
         id: MemberId(Ulid::new()),
         name: "CI member".into(),

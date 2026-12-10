@@ -334,6 +334,8 @@ export interface OwnerAccessReplaced {
   register: RegisterInfo;
   /** Safety settings the online storage lacks, in plain words. */
   storageProblems: string[];
+  /** False when Google could not be asked whether the new access can add and remove people. */
+  membersConfirmed: boolean;
 }
 
 export interface Progress {

@@ -30,7 +30,9 @@ pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKey
 pub use crate::activity::{Control, Settings};
 pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath, TrashRetention};
 pub use crate::profile::{LiveVersion, Warning};
-pub use crate::provision::{BucketProblem, MemberAccess, OwnerSetup, Provisioner, SetupCodeError};
+pub use crate::provision::{
+    BucketProblem, MemberAccess, MemberRights, OwnerSetup, Provisioner, SetupCodeError,
+};
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
 
 use crate::access::{self, RegisterConfig, Role};
@@ -92,6 +94,9 @@ pub struct OwnerAccessReplaced {
     pub register: Register,
     /// Settings the storage should have and lacks, for the owner to restore at the provider.
     pub storage_problems: Vec<BucketProblem>,
+    /// Unconfirmed when the provider could not be asked whether the new access may invite and
+    /// remove members.
+    pub member_rights: MemberRights,
 }
 
 /// One per application. Holds where credentials are kept and how storage is reached.
@@ -180,12 +185,13 @@ impl Engine {
         let config = RegisterConfig::load(folder)?;
         let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
         let store = self.provider.store(&setup.location, &setup.credential)?;
-        let storage_problems =
+        let checked =
             provision::replace_owner_access(&config, setup, &*provisioner, &store, &*self.keychain)
                 .await?;
         Ok(OwnerAccessReplaced {
             register: self.open(folder)?,
-            storage_problems,
+            storage_problems: checked.storage_problems,
+            member_rights: checked.member_rights,
         })
     }
 

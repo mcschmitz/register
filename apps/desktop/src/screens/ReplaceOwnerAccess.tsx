@@ -65,6 +65,12 @@ export function ReplaceOwnerAccess({
             may have been changed with the old access. Restore them in Google Cloud.
           </Notice>
         )}
+        {!done.membersConfirmed && (
+          <Notice tone="warn" icon={TriangleAlert}>
+            Google Cloud couldn’t confirm that this access can add and remove people. If inviting or
+            removing someone fails, run the command again and paste the new setup code.
+          </Notice>
+        )}
       </>
     );
   }
@@ -222,7 +228,7 @@ export function OwnerAccessScreen({ folder }: { folder: string }) {
           <ReplaceOwnerAccess
             folder={folder}
             onReplaced={(replaced) => {
-              if (replaced.storageProblems.length > 0) return;
+              if (replaced.storageProblems.length > 0 || !replaced.membersConfirmed) return;
               tasks.notify("Your owner access is replaced.");
               navigate({ screen: "register", registerId: replaced.register.id });
             }}

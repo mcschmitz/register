@@ -234,7 +234,8 @@ export class MockEngine implements Engine {
     }
     this.ownerSetup = null;
     const open = this.registers.find((r) => r.info.folder === folder);
-    if (open) return structuredClone({ register: open.info, storageProblems: [] });
+    if (open)
+      return structuredClone({ register: open.info, storageProblems: [], membersConfirmed: true });
     this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
     const register = emptyRegister({
       id: this.id("reg"),
@@ -246,7 +247,11 @@ export class MockEngine implements Engine {
     });
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
-    return structuredClone({ register: register.info, storageProblems: [] });
+    return structuredClone({
+      register: register.info,
+      storageProblems: [],
+      membersConfirmed: true,
+    });
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {

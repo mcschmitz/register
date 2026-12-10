@@ -348,12 +348,14 @@ owner). Before anything is saved, the code must name the config's location exact
 `register.json` there, read with the new credential, must carry the register's id, the new
 credential must be able to read the bucket's settings, which a member's cannot, and it must be
 able to invite, list and remove members (`Provisioner::check_member_management`). On Google
-Cloud the app asks Google which rights the key holds (`testIamPermissions`): reading and changing
-the bucket's access policy, and deleting service accounts and creating their keys, asked on the
-key's own account, since the setup grants these on the project. It also lists the project's
-service accounts. Creating accounts can be asked only of the project, through an API the setup
-does not turn on; the setup grants it together with the others. Nothing is created or deleted to
-find out. Only then is
+Cloud the app asks Google which rights the key holds (`testIamPermissions`), which changes
+nothing: on the bucket, reading and changing its access policy; on the key's own account
+(the setup grants these on the project, so they hold for every account), deleting accounts and
+creating their keys; on the project, through its Resource Manager API, which the setup turns on,
+creating and listing accounts. An answer without one of these rights refuses the code. A question
+that gets no answer (the API is off, the request fails) does not: the old credential may be gone,
+so refusing would leave the owner without access. The key is then accepted and the app says that
+member management could not be confirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
 stays. Settings the bucket lacks are reported rather than refused, since the old credential may
 have changed them. Nothing on the way uses the old credential: opening a register folder never
@@ -367,7 +369,8 @@ the storage refuses an owner's access.
 The app shows one command and opens the owner's Cloud Shell terminal
 (`shell.cloud.google.com`), where they are already signed in. The command carries
 `setup/google/setup.sh` base64-encoded, so nothing is downloaded and the script always matches
-the app. The script asks for a region, creates a project that holds only Register, links the
+the app. The script asks for a region, creates a project that holds only Register (with the
+Storage, IAM and Resource Manager APIs on), links the
 owner's billing account, creates the bucket and the admin service account, and prints the setup
 code. With `--replace-owner-key <bucket>` it instead deletes every user-managed key of that
 register's admin service account, enables the account if it was disabled, creates one key and

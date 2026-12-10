@@ -348,8 +348,10 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    owner account, turns the account back on if step 1 turned it off, makes one new key and
    prints a setup code; it changes nothing in the storage or the members' accounts. Paste the
    code into Register. It works only for this register's storage, and replaces what your app
-   held before only once the new key has opened the register and Google has confirmed it may
-   list, add and remove members and change the bucket's access. If the command was run twice,
+   held before only once the new key has opened the register, and refuses a key that Google says
+   cannot list, add or remove members or change the bucket's access. When Google cannot be asked
+   (for a project set up before the setup script turned on its Resource Manager API), the key is
+   accepted and Register says that it could not confirm this. If the command was run twice,
    only the last code works. With the command line, in the register folder:
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.

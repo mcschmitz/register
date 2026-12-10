@@ -27,9 +27,10 @@ pub trait Provisioner: Send + Sync {
     /// Settings the setup should have made and that are missing.
     async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError>;
 
-    /// Reads what inviting, listing and removing members read first, so that a credential
-    /// without those rights fails with [`ProvisionError::PermissionDenied`]. Changes nothing.
-    async fn check_member_management(&self) -> Result<(), ProvisionError>;
+    /// Whether the credential may invite, list and remove members, found out without changing
+    /// anything. Fails with [`ProvisionError::PermissionDenied`] only when the provider said that
+    /// a right is missing; [`MemberRights::Unconfirmed`] when it could not be asked.
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError>;
 
     /// A new credential that can read, list, create and delete objects in the
     /// bucket and nothing else.
@@ -40,6 +41,20 @@ pub trait Provisioner: Send + Sync {
     /// Deletes the member's credential at the provider. Succeeds when the
     /// member has none.
     async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberRights {
+    Confirmed,
+    Unconfirmed,
+}
+
+/// What replacing the owner's access found out about the new access.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerAccessChecked {
+    /// Settings the storage should have and lacks.
+    pub storage_problems: Vec<BucketProblem>,
+    pub member_rights: MemberRights,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,7 +264,8 @@ async fn create_record(store: &RemoteStore, record: &RegisterRecord) -> Created 
 /// Makes the setup's credential the owner's access to the register `config` describes, once the
 /// setup names the same storage, the storage holds this register and the credential can manage
 /// it and its members. Needs nothing from the access it replaces. `store` and `provisioner` act
-/// with the setup's credential. Returns what the storage's settings lack. The saved access stays
+/// with the setup's credential. A check of the member rights that cannot be carried out does not
+/// refuse the code, since the old access may be gone; the result says so. The saved access stays
 /// as it was when anything fails.
 pub async fn replace_owner_access(
     config: &RegisterConfig,
@@ -257,7 +273,7 @@ pub async fn replace_owner_access(
     provisioner: &dyn Provisioner,
     store: &RemoteStore,
     keychain: &dyn Keychain,
-) -> Result<Vec<BucketProblem>, ProvisionError> {
+) -> Result<OwnerAccessChecked, ProvisionError> {
     if config.role != Role::Owner {
         return Err(ProvisionError::NotOwner);
     }
@@ -273,18 +289,22 @@ pub async fn replace_owner_access(
     if record.id != config.register {
         return Err(ProvisionError::OtherRegister);
     }
-    let problems = match provisioner.bucket_problems().await {
+    let storage_problems = match provisioner.bucket_problems().await {
         Err(ProvisionError::PermissionDenied) => return Err(ProvisionError::SetupCodeRefused),
         other => other?,
     };
-    match provisioner.check_member_management().await {
+    let member_rights = match provisioner.check_member_management().await {
+        Ok(rights) => rights,
         Err(ProvisionError::PermissionDenied) => {
             return Err(ProvisionError::SetupCodeCannotManageMembers);
         }
-        other => other?,
-    }
+        Err(_) => MemberRights::Unconfirmed,
+    };
     keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
-    Ok(problems)
+    Ok(OwnerAccessChecked {
+        storage_problems,
+        member_rights,
+    })
 }
 
 /// Creates a credential for a new member and returns their invite.

@@ -9,8 +9,8 @@ use chrono::Utc;
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
     Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
-    OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion,
-    Storage, StorageSetup, TrashRetention, local,
+    MemberRights, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings,
+    SharedVersion, Storage, StorageSetup, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +139,9 @@ pub struct OwnerAccessReplaced {
     pub register: RegisterInfo,
     /// What the storage's settings lack, in plain words.
     pub storage_problems: Vec<String>,
+    /// False when the provider could not be asked whether the new access may invite and remove
+    /// people.
+    pub members_confirmed: bool,
 }
 
 /// What the window learns about an invite it asked for. The code itself stays here.
@@ -376,9 +379,11 @@ impl Registers {
         };
         let replaced = self.engine.replace_owner_access(&folder, &setup).await?;
         *lock(&self.replacement) = None;
+        let members_confirmed = replaced.member_rights == MemberRights::Confirmed;
         let info = self.reopened(&folder, replaced.register);
         Ok(OwnerAccessReplaced {
             register: info,
+            members_confirmed,
             storage_problems: (replaced.storage_problems.iter())
                 .map(ToString::to_string)
                 .collect(),

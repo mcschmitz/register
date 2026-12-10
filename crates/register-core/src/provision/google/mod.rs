@@ -18,7 +18,7 @@ pub use api::{ApiError, Binding, BucketSettings, GoogleApi, Policy, ServiceAccou
 pub use http::HttpGoogleApi;
 
 use super::setup::is_bucket_name;
-use super::{BucketProblem, MemberAccess, ProvisionError, Provisioner};
+use super::{BucketProblem, MemberAccess, MemberRights, ProvisionError, Provisioner};
 use crate::model::{Author, MemberId};
 use crate::store::{Credential, Secret};
 
@@ -49,17 +49,18 @@ pub fn replace_owner_key_command(bucket: &str) -> Option<String> {
 const MEMBER_ACCOUNT_PREFIX: &str = "m-";
 /// Made by the setup script in the owner's project: read, list, create and delete objects.
 const MEMBER_ROLE: &str = "registerMemberFiles";
-/// What inviting and removing members needs on the bucket and on member accounts, from the
-/// setup script's roles. Creating and listing accounts are granted on the project only; listing
-/// is checked by listing.
-const BUCKET_PERMISSIONS: [&str; 2] = [
+/// What inviting, listing and removing members needs, from the setup script's roles: on the
+/// bucket, on member accounts, and on the project, which alone can answer for creating and
+/// listing accounts.
+const BUCKET_PERMISSIONS: &[&str] = &[
     "storage.buckets.getIamPolicy",
     "storage.buckets.setIamPolicy",
 ];
-const ACCOUNT_PERMISSIONS: [&str; 2] = [
+const ACCOUNT_PERMISSIONS: &[&str] = &[
     "iam.serviceAccounts.delete",
     "iam.serviceAccountKeys.create",
 ];
+const PROJECT_PERMISSIONS: &[&str] = &["iam.serviceAccounts.create", "iam.serviceAccounts.list"];
 const DISPLAY_NAME_MAX_BYTES: usize = 100;
 
 /// How long to wait out Google's eventual consistency: a new service account
@@ -284,23 +285,39 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
             .collect())
     }
 
-    /// Asks Google which of the needed rights the key holds, which changes nothing, and lists the
-    /// project's service accounts, which are the members.
-    async fn check_member_management(&self) -> Result<(), ProvisionError> {
-        let on_bucket = (self.api)
-            .bucket_permissions(&self.bucket, &BUCKET_PERMISSIONS)
-            .await?;
-        let on_accounts = (self.api)
-            .account_permissions(&self.project, &self.admin, &ACCOUNT_PERMISSIONS)
-            .await?;
-        let held = |needed: &[&str], granted: &[String]| {
-            needed.iter().all(|p| granted.iter().any(|g| g == p))
-        };
-        if !held(&BUCKET_PERMISSIONS, &on_bucket) || !held(&ACCOUNT_PERMISSIONS, &on_accounts) {
-            return Err(ProvisionError::PermissionDenied);
+    /// Asks Google which of the needed rights the key holds, which changes nothing. A question
+    /// Google does not answer, as when the project's Resource Manager API is off, leaves the
+    /// rights unconfirmed.
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        let answers = [
+            (
+                BUCKET_PERMISSIONS,
+                (self.api)
+                    .bucket_permissions(&self.bucket, BUCKET_PERMISSIONS)
+                    .await,
+            ),
+            (
+                ACCOUNT_PERMISSIONS,
+                (self.api)
+                    .account_permissions(&self.project, &self.admin, ACCOUNT_PERMISSIONS)
+                    .await,
+            ),
+            (
+                PROJECT_PERMISSIONS,
+                (self.api)
+                    .project_permissions(&self.project, PROJECT_PERMISSIONS)
+                    .await,
+            ),
+        ];
+        let mut rights = MemberRights::Confirmed;
+        for (needed, answer) in answers {
+            match answer {
+                Ok(held) if needed.iter().all(|p| held.iter().any(|h| h == p)) => {}
+                Ok(_) => return Err(ProvisionError::PermissionDenied),
+                Err(_) => rights = MemberRights::Unconfirmed,
+            }
         }
-        self.api.service_accounts(&self.project).await?;
-        Ok(())
+        Ok(rights)
     }
 
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {

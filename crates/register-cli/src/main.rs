@@ -290,21 +290,31 @@ async fn run(cli: &Cli) -> Outcome {
             let problems: Vec<String> = (replaced.storage_problems.iter())
                 .map(ToString::to_string)
                 .collect();
+            let members_confirmed = replaced.member_rights == engine::MemberRights::Confirmed;
             let result = json!({
                 "register": replaced.register.info(),
                 "storageProblems": problems,
+                "membersConfirmed": members_confirmed,
             });
             out.print(&result, |_| {
                 let done = format!(
                     "Replaced the owner access of {}",
                     replaced.register.info().name
                 );
-                match problems.is_empty() {
+                let done = match problems.is_empty() {
                     true => done,
                     false => format!(
                         "{done}\nThe storage is not set up safely: {}. Restore these settings \
                          at the provider.",
                         problems.join(", ")
+                    ),
+                };
+                match members_confirmed {
+                    true => done,
+                    false => format!(
+                        "{done}\nThe provider could not say whether this access can invite and \
+                         remove members. If that fails, make a new setup code and replace the \
+                         owner access again."
                     ),
                 }
             });

@@ -20,7 +20,23 @@ const window = { width: 1280, height: 800 };
 
 /** Each shot opens the preview afresh, so one shot's clicks never show in another. */
 const shots = [
-  { name: "hero", hash: `${register}/p/prj-1`, ready: "Re-recorded the bridge vocals" },
+  {
+    name: "hero",
+    hash: register,
+    act: async (page) => {
+      // The sample register starts with an unfinished add; the first impression is a tidy list.
+      await page.getByRole("link", { name: "Coastline Sketches" }).click();
+      await page.getByRole("button", { name: "Cancel sharing" }).click();
+      await page.getByRole("button", { name: "Stop sharing" }).click();
+      await page.getByRole("link", { name: "Coastline Sketches" }).waitFor({ state: "detached" });
+      await page.locator(".toasts").getByRole("button", { name: "Dismiss" }).click();
+      await page.locator(".toasts").getByRole("button").waitFor({ state: "detached" });
+      await page.getByRole("link", { name: "Midnight Drive" }).click();
+      await page.getByText("Re-recorded the bridge vocals", { exact: true }).waitFor();
+    },
+    // Ends above the sample register's unreadable project, an error state for another page.
+    clip: { x: 0, y: 0, width: 1280, height: 600 },
+  },
   {
     name: "share",
     hash: `${register}/p/prj-2`,
@@ -152,7 +168,7 @@ async function linkPreview(browser) {
   .mark { width: 96px; height: 96px; }
   h1 { font-size: 72px; margin: 28px 0 16px; letter-spacing: -1px; }
   p { font-size: 28px; line-height: 1.35; color: #b9c2bd; margin: 0; }
-  img.shot { position: absolute; left: 600px; top: 96px; width: 900px; border-radius: 14px;
+  img.shot { position: absolute; left: 600px; top: 109px; width: 900px; border-radius: 14px;
     border: 1px solid #2c3330; box-shadow: 0 20px 60px rgb(0 0 0 / 55%); }
 </style>
 <div class="text">

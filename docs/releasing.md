@@ -12,7 +12,7 @@ No. Signing is optional, and everything below works without it.
   *More info → Run anyway*.
 - The releases of a private repository can only be downloaded by people who have access to that
   repository, signed in to GitHub. Members of a register who are not collaborators need the
-  files from somewhere else, for example one of the public places under "Where to publish them".
+  files from somewhere else: the download page under "Publishing the update files".
 
 Signing only takes those one-time warnings away for people who download the app.
 
@@ -47,16 +47,17 @@ To release:
 2. Tag the release commit on `main` `v<version>` and push the tag:
    `git tag v0.2.0 && git push origin v0.2.0`.
 3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS
-   disk image and the Windows installer, and creates a draft release with them. Publishing the
-   draft is done by hand.
-4. If updates are set up, they reach the app only once the update files are in the public place
-   (below). With a releases repository the workflow has already created a draft release there;
-   publish it by hand. Otherwise upload the files by hand.
+   disk image and the Windows installer, and publishes a release with them, with this version's
+   section of `CHANGELOG.md` as its notes. When update publishing is set up (below) it also
+   uploads the update files and the download page. Nothing else is done by hand.
+
+A published release reaches installed copies at once, so push the tag only for a commit on
+`main` whose full checks passed. To take a bad release back, see "Taking a release back".
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
-the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With a
-releases repository set up, ticking the rehearsal option also creates a draft release there (see
-"Publishing to a releases repository").
+the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With
+update publishing set up, ticking *Also upload the files under rehearsal/…* uploads them for a
+look, announcing nothing (see "Rehearsal").
 
 | System | File | Notes |
 | --- | --- | --- |
@@ -170,7 +171,16 @@ with a progress bar only; on macOS the app is replaced in place. The app then re
 
 ### Update key
 
-The owner generates it once, on their own computer, from this repository:
+The owner makes it once, on their own Mac, from this repository. The script makes the key and
+sets the repository's secrets and variables with the `gh` command (it must be installed and
+signed in); without it, the script says what to set by hand. It never prints the key or its
+password.
+
+```bash
+bash setup/releases/update-key.sh
+```
+
+By hand, the key is made with:
 
 ```bash
 pnpm --filter @register/desktop tauri signer generate -w ~/.tauri/register-updates.key
@@ -186,7 +196,7 @@ hand.
 | Secret | `TAURI_SIGNING_PRIVATE_KEY` | the whole content of `register-updates.key` |
 | Secret | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password |
 | Variable | `UPDATE_PUBLIC_KEY` | the whole content of `register-updates.key.pub` |
-| Variable | `UPDATE_URL` | the `https://` address where `latest.json` will be, for example `https://example.com/register/latest.json` |
+| Variable | `UPDATE_URL` | the `https://` address where `latest.json` will be; with the update bucket below, `https://storage.googleapis.com/<bucket>/latest.json` |
 
 `UPDATE_URL` is the one setting that decides where updates come from. Without the private key
 the build has no update check, and *Settings → About Register* says "This copy of Register
@@ -194,8 +204,8 @@ doesn't look for newer versions". With the key but without the two variables, th
 
 ### Update files
 
-With the key set, a release also contains `latest.json` and `.sig` files. The update address
-needs `latest.json` and, in the same folder, the two files it names:
+With the key set, a build also makes `latest.json` and `.sig` files. The update address needs
+`latest.json` and, at the addresses it names, the two files it lists:
 `Register_<version>_universal.app.tar.gz` and `Register_<version>_x64-setup.exe` (with
 `_unsigned` if they were). The `.sig` files are already inside `latest.json`. Uploaded by hand,
 the two files go first and `latest.json` last, so no app finds an announcement before its files.
@@ -203,66 +213,90 @@ the two files go first and `latest.json` last, so no app finds an announcement b
 ### Where to publish them
 
 A private repository's release files cannot be downloaded by the app, so the update files need a
-public place. The workflow publishes to the first option below; the others are uploaded by hand.
+public place. The workflow publishes to the first option; the others are uploaded by hand.
 
 | Option | Cost | What becomes public | What CI needs |
 | --- | --- | --- | --- |
-| A public repository holding only releases, for example `register-releases`. `UPDATE_URL` = `https://github.com/<owner>/register-releases/releases/latest/download/latest.json` | free, including downloads | the installers, version numbers and release notes; no source | a token that may write that one repository's releases (a fine-grained token, renewed yearly, or a GitHub App) |
-| Making this repository public, with the update files on its releases | free; Actions minutes, including macOS and Windows, become free too | all source code, its history, issues, pull requests and workflow logs | nothing new |
-| A static bucket with public read (Google Cloud Storage, S3, or Cloudflare R2) | storage a few cents a month; downloads about 0.12 USD per GB on Google Cloud (free on R2), about 15 MB per person per update | the installers and version numbers | a credential that may write to that bucket only |
+| A Google Cloud Storage bucket with public read, in its own project | storage of a few installers; downloads about 0.12 USD per GB, about 15 MB per person per update (check Google's price list) | the installers and version numbers | nothing stored: the build signs in with its own identity token |
+| A public repository holding only releases | free | the installers, version numbers and release notes; no source | a token that may write that repository's releases, which expires |
+| Making this repository public, with the update files on its releases | free; the macOS and Windows build minutes become free too | all source code, its history, issues, pull requests and workflow logs | nothing new |
 
 The installers hold no secrets: every register is protected by its own invite codes, so anyone
 being able to download the app is harmless.
 
-The owner chose the **public releases-only repository**: it costs nothing, keeps the source
-private, needs no new cloud account, and its release page doubles as the download page to send to
-new members.
+### Publishing the update files
 
-### Publishing to a releases repository
+The owner's one-time steps, in order:
 
-The owner's steps, in this order:
+1. In Google Cloud Shell, upload `setup/releases/setup.sh` and run `bash setup.sh`. It makes a
+   project and a bucket that anyone can download from, an identity for this repository's builds
+   and its restriction to this repository, then prints the settings. It stops with a message if
+   the Google account forbids public storage. See `setup/releases/README.md`.
+2. On the Mac, run the command the script printed, `bash setup/releases/update-key.sh --bucket …`.
+   It makes the update key and sets everything below. Without `gh` it prints what to set by hand.
+3. Optionally, rehearse once (below).
 
-1. Create the public repository, for example `register-releases`, with *Add a README file*
-   ticked. A release needs a commit to point at, and GitHub's documentation does not say that an
-   empty repository works, so give it that first commit.
-2. Create a fine-grained personal access token (*Settings → Developer settings → Personal access
-   tokens → Fine-grained tokens*): resource owner the account that owns the releases repository,
-   *Only select repositories* with that one, and the repository permission *Contents: Read and
-   write*, nothing else. It expires on the date chosen there; after that publishing fails with an
-   authorization error until a new token replaces the secret. Note the date.
-3. In this repository's *Settings → Secrets and variables → Actions*, add the secret
-   `RELEASES_REPOSITORY_TOKEN` (the token) and the variable `RELEASES_REPOSITORY` (`owner/name`,
-   for example `mcschmitz/register-releases`).
-4. Create the update key and set `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-   and `UPDATE_PUBLIC_KEY` (see "Update key").
-5. Set `UPDATE_URL` to `https://github.com/<owner>/<releases repository>/releases/latest/download/latest.json`.
-   The build stops if it is anything else.
-6. Rehearse: *Actions → Desktop app → Run workflow* with *Also create a draft release…* ticked.
-   It builds both installers like a release (macOS and Windows minutes) and creates the draft
-   `v<version>` titled "(rehearsal)" in the releases repository. Check that it holds the disk
-   image, `Register_<version>_universal.app.tar.gz`, `Register_<version>_x64-setup.exe` and
-   `latest.json`, then delete the draft. Without the tick a manual start publishes nothing.
-   The rehearsal does not show that an installed copy updates; that needs a real update, for
-   example 0.1.0 to 0.1.1 on the owner's own machines.
-7. Tag the version as under "Version".
+Then, for every release: push the tag, nothing else.
 
-With neither setting the workflow publishes nothing. With only one of them, or with the update key
-missing, it stops at the start and names what is missing.
+| Kind | Name | Value |
+| --- | --- | --- |
+| Variable | `UPDATE_BUCKET` | the bucket's name |
+| Variable | `UPDATE_IDENTITY_PROVIDER` | `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` |
+| Variable | `UPDATE_SERVICE_ACCOUNT` | the email address of the identity that may write to the bucket |
 
-What GitHub serves decides how this works:
+With none of the three, nothing is published and everything works as before. With some but not
+all, or without the update key and its two variables, the build stops at the start and names what
+is missing. `UPDATE_URL` must be `https://storage.googleapis.com/<bucket>/latest.json`.
 
-- The workflow only creates a **draft**. A draft can be seen and downloaded only by people who
-  can write to the repository, and its tag does not exist yet, so none of its addresses work for
-  anyone else. Installed copies cannot see it.
-- **Publishing the draft by hand** (*Edit → Publish release*, with *Set as the latest release*
-  ticked and *pre-release* not) is the moment installed copies see the update, because
-  `…/releases/latest/download/latest.json` serves only the newest published release that is not
-  a pre-release. Check that the new release carries the *Latest* label. Turning a published
-  release back into a draft takes the update away again.
-- `latest.json` names the files of **its own release**
-  (`…/releases/download/v<version>/…`), not the "latest" addresses, which mean something else
-  once the next version is published. Those addresses work only after publishing, so a draft
-  cannot be used to try an update.
-- A failed run can be started again ("Re-run failed jobs" once the cause is fixed). The step
-  replaces a draft of the same tag, also one left by a rehearsal, and refuses to touch a tag that
-  is already published.
+On a tag the workflow signs in to Google with the run's identity token, which only a run of this
+repository can get, and writes in this order, so no installed copy sees an announcement before
+its files:
+
+1. `<version>/<files>`: the installers and update archives, cached for a year. They are not
+   changed once published.
+2. `<version>/latest.json` and `<version>/index.html`: copies kept for taking a release back.
+3. `index.html`: the download page for new members, with links to the current Mac and Windows
+   installers; send them `https://storage.googleapis.com/<bucket>/index.html`.
+4. `latest.json`, last: what installed copies read. It names the files of its own version's
+   folder, so it stays right when the next version is published.
+
+`latest.json` and the pages are served with `Cache-Control: no-cache`, so a new version is seen at
+the next check. Google caches public files for an hour unless told otherwise. A run that failed
+part way can be started again ("Re-run failed jobs") and writes the same files again; a version
+whose `latest.json` is already live is not written a second time, so a changed build needs a new
+version number.
+
+The workflow also publishes this repository's release at the end of its first job, with the
+version's section of `CHANGELOG.md` as notes. Re-running replaces a draft left by a failed
+attempt and leaves a published release alone.
+
+#### Rehearsal
+
+*Actions → Desktop app → Run workflow* with *Also upload the files under rehearsal/…* ticked
+builds like a release and uploads under `rehearsal/<version>/` in the bucket. It does not touch
+`latest.json` or `index.html` and publishes no release. Look at the files at
+`https://storage.googleapis.com/<bucket>/rehearsal/<version>/`; they delete themselves after a
+week. It does not show that an installed copy updates; that needs a real update, for example 0.1.0
+to 0.1.1 on the owner's own machines.
+
+#### Taking a release back
+
+Put the previous version's manifest and page back, in Cloud Shell, with the project owner's
+account:
+
+```bash
+gcloud storage cp gs://<bucket>/<previous version>/latest.json gs://<bucket>/latest.json --cache-control=no-cache
+gcloud storage cp gs://<bucket>/<previous version>/index.html gs://<bucket>/index.html --cache-control=no-cache
+```
+
+Copies that have not updated yet stop seeing the bad version at once. Copies that already
+updated keep it: ship a fixed version with a higher number. The bad version's folder can stay.
+
+#### How access is restricted
+
+The builds act as the bucket's identity only when the run's token says it comes from the
+repository set up in `setup/releases/setup.sh` (`mcschmitz/register`); the identity can write
+objects in that one bucket and nothing else. Tags are not part of that condition: only a tag run
+(or the rehearsal) publishes, because the workflow says so. The setup of the identity provider
+follows the README of the `google-github-actions/auth` action; the claims it uses (`repository`,
+`repository_owner`) are the ones that README shows.

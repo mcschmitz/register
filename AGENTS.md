@@ -36,5 +36,6 @@ moon toolchain plugins.
   that already contains this manual trigger.
   Code touching paths, file metadata or the keychain must work on all three.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag
-  must match the version in `Cargo.toml` and also gets a draft release. `docs/releasing.md`
+  must match the version in `Cargo.toml` and also publishes a release, and with update
+  publishing set up uploads the update files. `docs/releasing.md`
   covers signing, updates and their secrets.

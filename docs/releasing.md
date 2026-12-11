@@ -49,11 +49,14 @@ To release:
 3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS
    disk image and the Windows installer, and creates a draft release with them. Publishing the
    draft is done by hand.
-4. If updates are set up, upload the update files (below), the installers first and
-   `latest.json` last.
+4. If updates are set up, they reach the app only once the update files are in the public place
+   (below). With a releases repository the workflow has already created a draft release there;
+   publish it by hand. Otherwise upload the files by hand.
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
-the secrets allow, and keeps them as the run's artifacts for 14 days, without a release.
+the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With a
+releases repository set up, ticking the rehearsal option also creates a draft release there (see
+"Publishing to a releases repository").
 
 | System | File | Notes |
 | --- | --- | --- |
@@ -154,6 +157,10 @@ expires (at most after two years) and has to be renewed in Azure and in the repo
 
 ## Updates
 
+The first version handed to anyone must already be built with the update key and address, or
+that copy never updates itself: a build without them has no update check, and only a new install
+by hand fixes that. 0.1.0 was built without them.
+
 The app looks for a newer version when it starts and every 12 hours. When there is one it says
 so in a bar at the top of the window; nothing is downloaded until the person clicks *Install…*
 and then *Install and restart*. The download is checked against the update key's public half,
@@ -190,14 +197,13 @@ doesn't look for newer versions". With the key but without the two variables, th
 With the key set, a release also contains `latest.json` and `.sig` files. The update address
 needs `latest.json` and, in the same folder, the two files it names:
 `Register_<version>_universal.app.tar.gz` and `Register_<version>_x64-setup.exe` (with
-`_unsigned` if they were). The `.sig` files are already inside `latest.json`. Upload the two
-files first and `latest.json` last, so no app finds an announcement before its files.
+`_unsigned` if they were). The `.sig` files are already inside `latest.json`. Uploaded by hand,
+the two files go first and `latest.json` last, so no app finds an announcement before its files.
 
 ### Where to publish them
 
 A private repository's release files cannot be downloaded by the app, so the update files need a
-public place. The workflow does not upload them anywhere yet; once one of these is chosen, a step
-in `desktop-app.yml` can do it.
+public place. The workflow publishes to the first option below; the others are uploaded by hand.
 
 | Option | Cost | What becomes public | What CI needs |
 | --- | --- | --- | --- |
@@ -208,7 +214,55 @@ in `desktop-app.yml` can do it.
 The installers hold no secrets: every register is protected by its own invite codes, so anyone
 being able to download the app is harmless.
 
-My choice would be the **public releases-only repository**: it costs nothing, keeps the source
+The owner chose the **public releases-only repository**: it costs nothing, keeps the source
 private, needs no new cloud account, and its release page doubles as the download page to send to
-new members. If the source may become public anyway, making this repository public is simpler
-still and also removes the cost of the macOS and Windows builds.
+new members.
+
+### Publishing to a releases repository
+
+The owner's steps, in this order:
+
+1. Create the public repository, for example `register-releases`, with *Add a README file*
+   ticked. A release needs a commit to point at, and GitHub's documentation does not say that an
+   empty repository works, so give it that first commit.
+2. Create a fine-grained personal access token (*Settings → Developer settings → Personal access
+   tokens → Fine-grained tokens*): resource owner the account that owns the releases repository,
+   *Only select repositories* with that one, and the repository permission *Contents: Read and
+   write*, nothing else. It expires on the date chosen there; after that publishing fails with an
+   authorization error until a new token replaces the secret. Note the date.
+3. In this repository's *Settings → Secrets and variables → Actions*, add the secret
+   `RELEASES_REPOSITORY_TOKEN` (the token) and the variable `RELEASES_REPOSITORY` (`owner/name`,
+   for example `mcschmitz/register-releases`).
+4. Create the update key and set `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+   and `UPDATE_PUBLIC_KEY` (see "Update key").
+5. Set `UPDATE_URL` to `https://github.com/<owner>/<releases repository>/releases/latest/download/latest.json`.
+   The build stops if it is anything else.
+6. Rehearse: *Actions → Desktop app → Run workflow* with *Also create a draft release…* ticked.
+   It builds both installers like a release (macOS and Windows minutes) and creates the draft
+   `v<version>` titled "(rehearsal)" in the releases repository. Check that it holds the disk
+   image, `Register_<version>_universal.app.tar.gz`, `Register_<version>_x64-setup.exe` and
+   `latest.json`, then delete the draft. Without the tick a manual start publishes nothing.
+   The rehearsal does not show that an installed copy updates; that needs a real update, for
+   example 0.1.0 to 0.1.1 on the owner's own machines.
+7. Tag the version as under "Version".
+
+With neither setting the workflow publishes nothing. With only one of them, or with the update key
+missing, it stops at the start and names what is missing.
+
+What GitHub serves decides how this works:
+
+- The workflow only creates a **draft**. A draft can be seen and downloaded only by people who
+  can write to the repository, and its tag does not exist yet, so none of its addresses work for
+  anyone else. Installed copies cannot see it.
+- **Publishing the draft by hand** (*Edit → Publish release*, with *Set as the latest release*
+  ticked and *pre-release* not) is the moment installed copies see the update, because
+  `…/releases/latest/download/latest.json` serves only the newest published release that is not
+  a pre-release. Check that the new release carries the *Latest* label. Turning a published
+  release back into a draft takes the update away again.
+- `latest.json` names the files of **its own release**
+  (`…/releases/download/v<version>/…`), not the "latest" addresses, which mean something else
+  once the next version is published. Those addresses work only after publishing, so a draft
+  cannot be used to try an update.
+- A failed run can be started again ("Re-run failed jobs" once the cause is fixed). The step
+  replaces a draft of the same tag, also one left by a rehearsal, and refuses to touch a tag that
+  is already published.

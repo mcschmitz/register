@@ -5,10 +5,18 @@ name: Desktop app
 # update files; a manual start keeps the files as the run's artifacts only. Each signing step
 # runs only when its secrets exist (see docs/releasing.md); without them the files are still
 # built and carry "_unsigned" in their names.
+# With RELEASES_REPOSITORY and RELEASES_REPOSITORY_TOKEN set, a tag also creates a draft release
+# in that public repository, where the app downloads its updates from. Only the publish job
+# reads the token.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      rehearse_publishing:
+        description: Also create a draft release in the public releases repository, to see it work and delete it
+        type: boolean
+        default: false
 
 concurrency:
   group: desktop-app-${{ github.ref }}
@@ -24,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish_repository: ${{ steps.publishing.outputs.repository }}
+      publish_draft: ${{ steps.publishing.outputs.draft }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -37,6 +47,50 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Stops before the long builds when the settings are incomplete. This step only learns
+      # whether the token exists (TOKEN_SET is true or false); its value goes to the publish job.
+      - name: Check the publishing settings
+        id: publishing
+        env:
+          RELEASES_REPOSITORY: ${{ vars.RELEASES_REPOSITORY }}
+          TOKEN_SET: ${{ secrets.RELEASES_REPOSITORY_TOKEN != '' }}
+          UPDATE_KEY_SET: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          UPDATE_URL: ${{ vars.UPDATE_URL }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          REHEARSE: ${{ inputs.rehearse_publishing }}
+        run: |
+          error() { echo "::error::$1 See docs/releasing.md." >&2; exit 1; }
+          repository="" draft=false
+          if [ -n "$RELEASES_REPOSITORY" ] || [ "$TOKEN_SET" = true ] || [ "$REHEARSE" = true ]; then
+            missing=()
+            [ -n "$RELEASES_REPOSITORY" ] || missing+=("RELEASES_REPOSITORY (variable)")
+            [ "$TOKEN_SET" = true ] || missing+=("RELEASES_REPOSITORY_TOKEN (secret)")
+            [ "$UPDATE_KEY_SET" = true ] || missing+=("TAURI_SIGNING_PRIVATE_KEY (secret)")
+            [ -n "$UPDATE_URL" ] || missing+=("UPDATE_URL (variable)")
+            [ -n "$UPDATE_PUBLIC_KEY" ] || missing+=("UPDATE_PUBLIC_KEY (variable)")
+            if [ ${#missing[@]} -gt 0 ]; then
+              list=$(printf '%s, ' "${missing[@]}")
+              error "Publishing the update files needs ${list%, }, not set yet."
+            fi
+            if [[ ! "$RELEASES_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+              error "RELEASES_REPOSITORY must look like owner/name."
+            fi
+            if [ "${RELEASES_REPOSITORY,,}" = "${GITHUB_REPOSITORY,,}" ]; then
+              error "RELEASES_REPOSITORY must be a different repository than this one."
+            fi
+            expected="https://github.com/$RELEASES_REPOSITORY/releases/latest/download/latest.json"
+            if [ "${UPDATE_URL,,}" != "${expected,,}" ]; then
+              error "UPDATE_URL must be $expected for the update files to be found."
+            fi
+            repository=$RELEASES_REPOSITORY
+            if [ "$GITHUB_EVENT_NAME" = push ] || [ "$REHEARSE" = true ]; then draft=true; fi
+          fi
+          {
+            echo "repository=$repository"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+          echo "Publishing to: ${repository:-nowhere}. Draft release in this run: $draft."
 
   bundle:
     needs: version
@@ -295,6 +349,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           UPDATE_URL: ${{ vars.UPDATE_URL }}
+          RELEASES_REPOSITORY: ${{ needs.version.outputs.publish_repository }}
         working-directory: release
         run: |
           shopt -s nullglob
@@ -304,8 +359,15 @@ jobs:
             echo "No update files were made, so there is no latest.json."
             exit 0
           fi
-          # The app reads latest.json at UPDATE_URL and downloads the files from the same folder.
-          base="${UPDATE_URL%/*}"
+          # The app reads latest.json at UPDATE_URL. In a releases repository that address always
+          # means the newest published release, so the files are named by this version's own
+          # release, which stays valid when a later version is published. Elsewhere they sit in
+          # the folder of UPDATE_URL.
+          if [ -n "$RELEASES_REPOSITORY" ]; then
+            base="https://github.com/$RELEASES_REPOSITORY/releases/download/v$VERSION"
+          else
+            base="${UPDATE_URL%/*}"
+          fi
           jq -n --arg version "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg mac_url "$base/${mac[0]}" --rawfile mac_sig "${mac[0]}.sig" \
             --arg windows_url "$base/${windows[0]}" --rawfile windows_sig "${windows[0]}.sig" 'def trim: sub("\\s+$"; ""); {
@@ -324,6 +386,43 @@ jobs:
           path: release/*
           if-no-files-found: error
           retention-days: 14
+      - name: Create a draft release in the public repository
+        if: needs.version.outputs.publish_draft == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_REPOSITORY_TOKEN }}
+          REPOSITORY: ${{ needs.version.outputs.publish_repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          REHEARSAL: ${{ github.event_name != 'push' }}
+        working-directory: release
+        run: |
+          tag="v$VERSION"
+          # The signatures are inside latest.json.
+          files=()
+          for file in *; do
+            case "$file" in *.sig) ;; *) files+=("$file") ;; esac
+          done
+          if [ ! -f latest.json ]; then
+            echo "::error::There is no latest.json to publish." >&2
+            exit 1
+          fi
+          # A run that failed part way, or a rehearsal, may have left a draft of this tag: it is
+          # replaced. A published release of the tag is never touched.
+          found=$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | "\(.id) \(.draft)"')
+          if grep -q ' false$' <<< "$found"; then
+            echo "::error::$REPOSITORY already has a published release $tag. Nothing was changed." >&2
+            exit 1
+          fi
+          while read -r id _; do
+            [ -z "$id" ] || gh api --method DELETE "repos/$REPOSITORY/releases/$id"
+          done <<< "$found"
+          title="Register $VERSION"
+          notes="Installers for macOS and Windows. Files named _unsigned were built without a signing certificate. Publishing this release is what offers $VERSION to installed copies of Register."
+          if [ "$REHEARSAL" = true ]; then
+            title="$title (rehearsal)"
+            notes="A rehearsal of publishing. Delete this draft; do not publish it."
+          fi
+          gh release create "$tag" --repo "$REPOSITORY" --draft --title "$title" --notes "$notes" "${files[@]}"
       - name: Create a draft release
         if: github.ref_type == 'tag'
         env:

@@ -1,4 +1,5 @@
 import { Archive, CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
+import { useTasks } from "../app/tasks";
 import { useState } from "react";
 import { useEngine, useLive } from "../engine/context";
 import type {
@@ -9,8 +10,7 @@ import type {
   RegisterInfo,
 } from "../engine/types";
 import { formatClock, formatSize, plural, splitPath } from "../format";
-import { FileList, Modal, Notice, PathList, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
-import { useOperation } from "./useOperation";
+import { FileList, Modal, Notice, PathList, Skeleton, errorMessage } from "../ui/ui";
 
 export function UpdateDialog({
   register,
@@ -27,26 +27,27 @@ export function UpdateDialog({
     (e) => e.previewUpdate(register.id, project.id, {}),
     `update:${project.id}`,
   );
-  const operation = useOperation(project.id, "update");
+  const tasks = useTasks();
   const [step, setStep] = useState<"preview" | "conflicts">("preview");
   const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
 
   const ready = preview.state === "ready" ? preview.data : null;
-  const busy = Boolean(operation.running);
 
   const getLatest = () => {
     if (!ready) return;
-    operation.start(
-      (onProgress) =>
-        engine.update(register.id, project.id, ready.targetVersion, choices, onProgress),
+    const to = ready.targetVersion;
+    tasks.start(
+      project.id,
+      "update",
+      (onProgress) => engine.update(register.id, project.id, to, choices, onProgress),
       {
-        message: (applied) =>
+        done: (applied) =>
           `${project.name} now matches version ${applied.version}.` +
           (applied.backup ? " Your replaced changes are in Backups." : ""),
-        then: onClose,
+        failed: (error) => `Couldn’t get the latest ${project.name}. ${errorMessage(error)}`,
       },
-      (error) => `Couldn’t get the latest ${project.name}. ${errorMessage(error)}`,
     );
+    onClose();
   };
 
   const needsDecision = ready && ready.conflicts.length > 0 && step === "preview";
@@ -63,7 +64,7 @@ export function UpdateDialog({
       wide
       footer={
         <>
-          {step === "conflicts" && !busy ? (
+          {step === "conflicts" ? (
             <button
               type="button"
               className="button"
@@ -75,7 +76,7 @@ export function UpdateDialog({
             </button>
           ) : (
             <button type="button" className="button" onClick={onClose}>
-              {busy ? "Hide" : "Cancel"}
+              Cancel
             </button>
           )}
           {needsDecision ? (
@@ -92,7 +93,7 @@ export function UpdateDialog({
             <button
               type="button"
               className="button button-primary"
-              disabled={!ready || busy}
+              disabled={!ready}
               onClick={getLatest}
             >
               <RefreshCw aria-hidden size={18} />
@@ -108,21 +109,12 @@ export function UpdateDialog({
         <ConflictChoices
           conflicts={ready.conflicts}
           choices={choices}
-          disabled={busy}
           onChange={(path, choice) => {
             setChoices((all) => ({ ...all, [path]: choice }));
           }}
         />
       ) : (
         <UpdateSummary preview={ready} />
-      )}
-      {operation.running && (
-        <ProgressBar progress={operation.running.progress} label="Getting the latest version" />
-      )}
-      {operation.error !== null && (
-        <Notice tone="problem" icon={CircleAlert}>
-          {errorMessage(operation.error)}
-        </Notice>
       )}
     </Modal>
   );
@@ -214,12 +206,10 @@ function whatHappened(conflict: Conflict): string {
 function ConflictChoices({
   conflicts,
   choices,
-  disabled,
   onChange,
 }: {
   conflicts: Conflict[];
   choices: Record<string, ConflictChoice>;
-  disabled: boolean;
   onChange: (path: string, choice: ConflictChoice) => void;
 }) {
   return (
@@ -239,7 +229,7 @@ function ConflictChoices({
           ["take-theirs", `Use ${theirs}’s`],
         ];
         return (
-          <fieldset key={conflict.path} className="conflict" disabled={disabled}>
+          <fieldset key={conflict.path} className="conflict">
             <legend>
               <span className="conflict-file">{name}</span>
               {folder && <span className="muted small"> in {folder}</span>}

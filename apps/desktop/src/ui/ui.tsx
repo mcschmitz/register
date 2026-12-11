@@ -1,6 +1,10 @@
 import {
   ArrowDownToLine,
+  ArrowUpFromLine,
+  CircleAlert,
   CircleCheck,
+  CirclePause,
+  Clock,
   FilePen,
   FileMinus,
   FilePlus,
@@ -12,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { FileChange, Member, ProjectStatus, Progress } from "../engine/types";
+import { describeTimeLeft } from "../app/timeLeft";
 import { formatSize, plural, splitPath } from "../format";
 
 export function Modal({
@@ -95,9 +100,29 @@ const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
   "folder-unavailable": [FolderX],
 };
 
+/** Where a folder being shared for the first time is. */
+export type AddingStatus = "sharing-first" | "waiting-turn" | "add-stopped" | "add-failed";
+
+export const addingText: Record<AddingStatus, string> = {
+  "sharing-first": "Sharing for the first time",
+  "waiting-turn": "Waiting its turn",
+  "add-stopped": "Not finished",
+  "add-failed": "Couldn’t share it",
+};
+
+const addingIcons: Record<AddingStatus, LucideIcon[]> = {
+  "sharing-first": [ArrowUpFromLine],
+  "waiting-turn": [Clock],
+  "add-stopped": [CirclePause],
+  "add-failed": [CircleAlert],
+};
+
 /** Small coloured symbol; the words next to it say the same. */
-export function StatusSymbol({ status }: { status: ProjectStatus }) {
-  const icons = statusIcons[status];
+export function StatusSymbol({ status }: { status: ProjectStatus | AddingStatus }) {
+  const icons =
+    status in addingIcons
+      ? addingIcons[status as AddingStatus]
+      : statusIcons[status as ProjectStatus];
   return (
     <span className={`signal signal-${status}`} aria-hidden>
       {icons.map((Icon, index) => (
@@ -108,19 +133,32 @@ export function StatusSymbol({ status }: { status: ProjectStatus }) {
 }
 
 const phaseText: Record<Progress["phase"], string> = {
+  waiting: "Waiting its turn",
   preparing: "Getting ready",
   uploading: "Sending",
   downloading: "Downloading",
   finishing: "Finishing up",
 };
 
-export function ProgressBar({ progress, label }: { progress?: Progress; label: string }) {
+export function ProgressBar({
+  progress,
+  label,
+  secondsLeft,
+  showLeft = false,
+}: {
+  progress?: Progress;
+  label: string;
+  secondsLeft?: number;
+  /** Also says how much is left and, once known, about how long it takes. */
+  showLeft?: boolean;
+}) {
   const fraction =
     progress && progress.totalBytes > 0 ? progress.doneBytes / progress.totalBytes : undefined;
-  const detail =
-    progress && (progress.phase === "uploading" || progress.phase === "downloading")
-      ? `${formatSize(progress.doneBytes)} of ${formatSize(progress.totalBytes)} · ${progress.doneFiles} of ${plural(progress.totalFiles, "file")}`
-      : undefined;
+  const transferring =
+    progress && (progress.phase === "uploading" || progress.phase === "downloading");
+  const detail = transferring
+    ? `${formatSize(progress.doneBytes)} of ${formatSize(progress.totalBytes)} · ${progress.doneFiles} of ${plural(progress.totalFiles, "file")}`
+    : undefined;
   return (
     <div className="progress">
       <div className="progress-text">
@@ -140,6 +178,12 @@ export function ProgressBar({ progress, label }: { progress?: Progress; label: s
           style={{ width: fraction === undefined ? undefined : `${fraction * 100}%` }}
         />
       </div>
+      {showLeft && transferring && (
+        <p className="muted small">
+          {formatSize(progress.totalBytes - progress.doneBytes)} to go
+          {secondsLeft !== undefined && ` · ${describeTimeLeft(secondsLeft).toLowerCase()}`}
+        </p>
+      )}
     </div>
   );
 }

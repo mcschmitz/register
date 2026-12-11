@@ -212,6 +212,21 @@ pub struct ProjectList {
     /// Including those in the trash, sorted by name.
     pub projects: Vec<ProjectSummary>,
     pub unreadable: Vec<UnreadableProject>,
+    /// Folders being shared for the first time, in the order they were chosen. Nobody else
+    /// sees them until their version 1 exists.
+    pub adding: Vec<AddingProject>,
+}
+
+/// A folder being shared for the first time on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddingProject {
+    /// The project's id once it is shared.
+    pub id: ProjectId,
+    pub name: String,
+    pub folder: PathBuf,
+    /// The note for version 1.
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

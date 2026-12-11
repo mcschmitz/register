@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
+  type AddingProject,
   EngineError,
   type Applied,
   type AppInfo,
@@ -133,13 +134,20 @@ export class TauriEngine implements Engine {
     return call<SharePreview>("preview_add", { register, folder });
   }
 
-  addProject(register: RegisterId, folder: string, message: string, onProgress: OnProgress) {
-    return this.change<ProjectSummary>(register, "add_project", {
+  startAdd(register: RegisterId, folder: string, message: string) {
+    return this.change<AddingProject>(register, "start_add", { register, folder, message });
+  }
+
+  continueAdd(register: RegisterId, project: string, onProgress: OnProgress) {
+    return this.change<ProjectSummary>(register, "continue_add", {
       register,
-      folder,
-      message,
+      project,
       onProgress: progress(onProgress),
     });
+  }
+
+  cancelAdd(register: RegisterId, project: string) {
+    return this.change<boolean>(register, "cancel_add", { register, project });
   }
 
   download(register: RegisterId, project: string, onProgress: OnProgress) {

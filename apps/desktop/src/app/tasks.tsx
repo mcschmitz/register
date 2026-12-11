@@ -8,12 +8,23 @@ import {
   type ReactNode,
 } from "react";
 import type { OnProgress, Progress } from "../engine/types";
+import { recent, secondsLeft, type Sample } from "./timeLeft";
 
 export type TaskKind = "download" | "share" | "update" | "restore" | "add" | "other";
 
 export interface RunningTask {
   kind: TaskKind;
   progress?: Progress;
+  /** Once the speed is steady enough to tell. */
+  secondsLeft?: number;
+}
+
+/** An operation that failed after its dialog closed; shown where the project is. */
+export interface FailedTask {
+  kind: TaskKind;
+  error: unknown;
+  /** Absent when trying the same again cannot help. */
+  retry?: () => void;
 }
 
 export interface Toast {
@@ -22,19 +33,42 @@ export interface Toast {
   tone: "done" | "problem";
 }
 
+export interface Outcome<T> {
+  done: (result: T) => string;
+  failed: (error: unknown) => string;
+  /** Whether trying again can help; by default it can. */
+  retryable?: (error: unknown) => boolean;
+  /** Errors that are not failures, such as the person cancelling. */
+  ignore?: (error: unknown) => boolean;
+  then?: (result: T) => void;
+}
+
 interface Tasks {
   running: Record<string, RunningTask | undefined>;
+  failed: Record<string, FailedTask | undefined>;
   toasts: Toast[];
   /** Runs `op` for `key` (a project id), tracking its progress. Rejections propagate. */
   run<T>(key: string, kind: TaskKind, op: (onProgress: OnProgress) => Promise<T>): Promise<T>;
+  /** Runs `op` in the background: the outcome is told in a toast, and a failure stays with
+   * `key` until it is tried again or dismissed. */
+  start<T>(
+    key: string,
+    kind: TaskKind,
+    op: (onProgress: OnProgress) => Promise<T>,
+    outcome: Outcome<T>,
+  ): void;
+  dismissFailure(key: string): void;
   notify(message: string, tone?: Toast["tone"]): void;
   dismiss(id: number): void;
 }
 
 const TasksContext = createContext<Tasks | null>(null);
 
+const transferring = new Set<Progress["phase"]>(["uploading", "downloading"]);
+
 export function TasksProvider({ children }: { children: ReactNode }) {
   const [running, setRunning] = useState<Record<string, RunningTask | undefined>>({});
+  const [failed, setFailed] = useState<Record<string, FailedTask | undefined>>({});
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextToast = useRef(1);
 
@@ -53,12 +87,26 @@ export function TasksProvider({ children }: { children: ReactNode }) {
     [dismiss],
   );
 
+  const dismissFailure = useCallback((key: string) => {
+    setFailed((all) => ({ ...all, [key]: undefined }));
+  }, []);
+
   const run = useCallback(
     async <T,>(key: string, kind: TaskKind, op: (onProgress: OnProgress) => Promise<T>) => {
+      setFailed((all) => ({ ...all, [key]: undefined }));
       setRunning((all) => ({ ...all, [key]: { kind } }));
+      let startedAt: number | undefined;
+      let samples: Sample[] = [];
       try {
         return await op((progress) => {
-          setRunning((all) => ({ ...all, [key]: { kind, progress } }));
+          let left: number | undefined;
+          if (transferring.has(progress.phase)) {
+            const now = Date.now();
+            startedAt ??= now;
+            samples = [...recent(samples, now), { at: now, doneBytes: progress.doneBytes }];
+            left = secondsLeft(startedAt, samples, progress.totalBytes);
+          }
+          setRunning((all) => ({ ...all, [key]: { kind, progress, secondsLeft: left } }));
         });
       } finally {
         setRunning((all) => ({ ...all, [key]: undefined }));
@@ -67,9 +115,38 @@ export function TasksProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const start = useCallback(
+    <T,>(
+      key: string,
+      kind: TaskKind,
+      op: (onProgress: OnProgress) => Promise<T>,
+      outcome: Outcome<T>,
+    ) => {
+      const attempt = () => {
+        run(key, kind, op).then(
+          (result) => {
+            notify(outcome.done(result));
+            outcome.then?.(result);
+          },
+          (error: unknown) => {
+            if (outcome.ignore?.(error)) return;
+            notify(outcome.failed(error), "problem");
+            const retryable = outcome.retryable?.(error) ?? true;
+            setFailed((all) => ({
+              ...all,
+              [key]: { kind, error, retry: retryable ? attempt : undefined },
+            }));
+          },
+        );
+      };
+      attempt();
+    },
+    [run, notify],
+  );
+
   const value = useMemo(
-    () => ({ running, toasts, run, notify, dismiss }),
-    [running, toasts, run, notify, dismiss],
+    () => ({ running, failed, toasts, run, start, dismissFailure, notify, dismiss }),
+    [running, failed, toasts, run, start, dismissFailure, notify, dismiss],
   );
   return <TasksContext value={value}>{children}</TasksContext>;
 }

@@ -2,6 +2,7 @@
 //! yet. Local state is recorded before and after that create, so every interruption leaves a
 //! state the next operation can resolve.
 
+mod adding;
 mod apply;
 mod backups;
 mod operations;
@@ -10,6 +11,8 @@ mod remote;
 mod state;
 mod working_copy;
 
+#[cfg(test)]
+mod adding_tests;
 #[cfg(test)]
 mod operation_tests;
 #[cfg(test)]
@@ -23,16 +26,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::Utc;
 use tokio::sync::OwnedMutexGuard;
-use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
+use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
-use crate::scan::{IgnoreRules, LinkOnTheWay, Problem};
-use crate::store::{Progress, RemoteStore, StoreError};
+use crate::scan::{LinkOnTheWay, Problem};
+use crate::store::{RemoteStore, StoreError};
 
+pub use adding::{AddTurn, Adding};
 pub use backups::{Backup, Staged};
 pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
@@ -52,6 +55,7 @@ pub struct Register {
     locks: Arc<Mutex<ProjectLocks>>,
     /// Projects seen erased, which stays so for good; listing projects skips them unread.
     erased: Arc<Mutex<HashSet<ProjectId>>>,
+    adds: Arc<adding::AddQueue>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -115,6 +119,8 @@ pub enum VersionsError {
     Link(String),
     #[error("some files of the project are no longer stored")]
     MissingContent,
+    #[error("adding the project was cancelled")]
+    Cancelled,
     #[error("version {number} of the project is damaged: {reason}")]
     DamagedVersion {
         project: ProjectId,
@@ -160,6 +166,7 @@ impl Register {
             author,
             locks: Arc::default(),
             erased: Arc::default(),
+            adds: Arc::default(),
         }
     }
 
@@ -173,44 +180,6 @@ impl Register {
 
     pub fn author(&self) -> &Author {
         &self.author
-    }
-
-    /// Makes `folder`, a folder directly inside the register, a new project and publishes it
-    /// as version 1.
-    pub async fn add_project(
-        &self,
-        folder: &str,
-        message: &str,
-        rules: &IgnoreRules,
-        progress: Progress<'_>,
-    ) -> Result<Version> {
-        let name = project_name(folder)?;
-        let path = self.root.join(folder);
-        if resolves_into_local_dir(&self.root, &path) {
-            return Err(local_dir_name(folder));
-        }
-        let is_folder = (tokio::fs::symlink_metadata(&path).await).is_ok_and(|m| m.is_dir());
-        if !is_folder {
-            return Err(VersionsError::FolderNotFound(folder.to_owned()));
-        }
-        if state::folders(&self.root)
-            .await?
-            .iter()
-            .any(|existing| same_name(existing, folder))
-        {
-            return Err(VersionsError::AlreadyAProject(folder.to_owned()));
-        }
-        if self
-            .projects()
-            .await?
-            .projects
-            .iter()
-            .any(|project| !project.trashed && same_name(&project.name, &name))
-        {
-            return Err(VersionsError::NameTaken(name));
-        }
-        let mut copy = self.working_copy(ProjectId(Ulid::new())).await?;
-        copy.add(folder, name, message, rules, progress).await
     }
 
     /// Publishes a version marked as deleted. The project's files stay stored, so any member

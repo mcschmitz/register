@@ -235,7 +235,7 @@ impl WorkingCopy {
         self.register.check_record_size(&version)?;
         let folder = self.folder().ok_or(VersionsError::NotDownloaded)?;
         self.register
-            .upload(self.project, &folder, &version.files, progress)
+            .upload(self.project, &folder, &version.files, progress, false)
             .await?;
         Ok(Some(version))
     }
@@ -258,6 +258,8 @@ impl WorkingCopy {
         })
     }
 
+    /// Until the upload is done, `cancelled` stops the add: nothing on this computer has
+    /// changed by then.
     pub(super) async fn add(
         &mut self,
         folder: &str,
@@ -265,24 +267,18 @@ impl WorkingCopy {
         message: &str,
         rules: &IgnoreRules,
         progress: Progress<'_>,
+        cancelled: impl Future<Output = ()>,
     ) -> Result<Version> {
-        let path = self.register.root.join(folder);
-        let scan = scan_folder(path.clone(), folder, rules, ScanCache::default()).await?;
-        if !scan.problems.is_empty() {
-            return Err(VersionsError::Blocked(scan.problems));
-        }
-        let version = self
-            .register
-            .new_version(self.project, 1, name, message, scan.files);
-        self.register.check_record_size(&version)?;
-        self.register
-            .upload(self.project, &path, &version.files, progress)
-            .await?;
+        let upload = self.upload_new(folder, name, message, rules, progress);
+        let (version, cache) = tokio::select! {
+            uploaded = upload => uploaded?,
+            () = cancelled => return Err(VersionsError::Cancelled),
+        };
         self.state = Some(StateFile {
             folder: folder.to_owned(),
             checked_out: None,
             publishing: None,
-            cache: scan.cache,
+            cache,
         });
         match self.commit(version).await? {
             PublishOutcome::Published(version) => Ok(version),
@@ -290,6 +286,27 @@ impl WorkingCopy {
                 Err(StoreError::AlreadyExists(keys::version(self.project, 1)).into())
             }
         }
+    }
+
+    async fn upload_new(
+        &self,
+        folder: &str,
+        name: String,
+        message: &str,
+        rules: &IgnoreRules,
+        progress: Progress<'_>,
+    ) -> Result<(Version, ScanCache)> {
+        let path = self.register.root.join(folder);
+        let scan = scan_folder(path.clone(), folder, rules, ScanCache::default()).await?;
+        if !scan.problems.is_empty() {
+            return Err(VersionsError::Blocked(scan.problems));
+        }
+        let version = (self.register).new_version(self.project, 1, name, message, scan.files);
+        self.register.check_record_size(&version)?;
+        (self.register)
+            .upload(self.project, &path, &version.files, progress, true)
+            .await?;
+        Ok((version, scan.cache))
     }
 
     /// Settles a publish whose create may or may not have happened.

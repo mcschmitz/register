@@ -8,6 +8,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Added
+
+- Add several projects at once: tick the folders (or all of them), write one note, and share
+  them. Folders whose files need attention first are marked and left out.
+
+### Changed
+
+- Adding projects, sharing changes, getting the latest version and restoring no longer keep a
+  window open. Each project shows its progress in the list and on its page, with what is left
+  and, once known, about how long it takes. New projects are sent one after another, each can be
+  cancelled without touching its folder, and one that stopped part way (Register closed, the
+  connection lost) can be continued without sending its files again. When something fails, the
+  project's page says so and offers to try again.
+
 ## [0.1.0] - 2026-12-10
 
 First version, for trying out with people you trust and projects you have another copy of.

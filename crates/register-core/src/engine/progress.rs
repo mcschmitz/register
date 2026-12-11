@@ -7,6 +7,8 @@ use crate::store::Transferred;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
+    /// Waiting until the operations before it are done.
+    Waiting,
     /// Reading the folder and the register; totals are not known yet.
     Preparing,
     Uploading,

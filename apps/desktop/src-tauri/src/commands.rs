@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview, InviteDetails, Member,
-    MemberId, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register,
-    RegisterId, RegisterInfo, RelPath, Restored, SharePreview, StagedContent, Storage,
-    StorageProvider, StorageSetup, StorageUsage, TrashRetention, VersionInfo,
+    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
+    InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList,
+    ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored, SharePreview,
+    StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage, TrashRetention,
+    VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -245,19 +246,43 @@ pub async fn preview_add(
     Ok(registers.get(register)?.preview_add(&folder).await?)
 }
 
+/// Claims a folder for a new project; `continue_add` shares it.
 #[tauri::command]
-pub async fn add_project(
+pub async fn start_add(
     registers: State<'_, Registers>,
     register: RegisterId,
     folder: String,
     message: String,
+) -> Answer<AddingProject> {
+    Ok(registers
+        .get(register)?
+        .start_add(&folder, &message)
+        .await?)
+}
+
+/// Waits for the adds before it, then shares the folder as version 1.
+#[tauri::command]
+pub async fn continue_add(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
     on_progress: Channel<Progress>,
 ) -> Answer<ProjectSummary> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
-    let added = open.add(&folder, &message, &|p| progress.report(p)).await?;
+    let added = open.continue_add(project, &|p| progress.report(p)).await?;
     registers.check(register, added.id);
     Ok(added)
+}
+
+/// False when the project was shared before the add could stop.
+#[tauri::command]
+pub async fn cancel_add(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<bool> {
+    Ok(registers.get(register)?.cancel_add(project).await?)
 }
 
 #[tauri::command]

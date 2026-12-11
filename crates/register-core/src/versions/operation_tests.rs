@@ -12,6 +12,7 @@ use super::tests::{add_song, check_out_song, entry, member, no_progress, publish
 use super::*;
 use crate::model::{ContentHash, TrashRetention};
 use crate::scan::Diff;
+use crate::scan::IgnoreRules;
 use crate::store::keys;
 
 /// Every file below `dir` with its content, by `/`-separated path.

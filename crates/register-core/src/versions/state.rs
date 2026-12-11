@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use ulid::Ulid;
@@ -42,38 +43,90 @@ fn project_folder<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, 
     }
 }
 
-fn projects_dir(root: &Path) -> PathBuf {
-    root.join(LOCAL_DIR).join("projects")
+/// `adding/<id>.json`: a folder being shared for the first time, with the note for its
+/// version 1. Its project does not exist in the register until that version is created, so it
+/// is kept apart from the projects' records and nothing that works on projects reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct AddingFile {
+    #[serde(deserialize_with = "project_folder")]
+    pub folder: String,
+    pub message: String,
 }
 
-fn path(root: &Path, project: ProjectId) -> PathBuf {
-    projects_dir(root).join(format!("{project}.json"))
+trait Record: Serialize + DeserializeOwned {
+    const DIR: &'static str;
+
+    fn folder(&self) -> &str;
+}
+
+impl Record for StateFile {
+    const DIR: &'static str = "projects";
+
+    fn folder(&self) -> &str {
+        &self.folder
+    }
+}
+
+impl Record for AddingFile {
+    const DIR: &'static str = "adding";
+
+    fn folder(&self) -> &str {
+        &self.folder
+    }
+}
+
+fn dir<T: Record>(root: &Path) -> PathBuf {
+    root.join(LOCAL_DIR).join(T::DIR)
+}
+
+fn path<T: Record>(root: &Path, project: ProjectId) -> PathBuf {
+    dir::<T>(root).join(format!("{project}.json"))
 }
 
 pub(super) async fn load(root: &Path, project: ProjectId) -> Result<Option<StateFile>> {
-    let bytes = match tokio::fs::read(path(root, project)).await {
+    read(root, project).await
+}
+
+pub(super) async fn save(root: &Path, project: ProjectId, state: Option<&StateFile>) -> Result<()> {
+    write(root, project, state).await
+}
+
+pub(super) async fn load_adding(root: &Path, project: ProjectId) -> Result<Option<AddingFile>> {
+    read(root, project).await
+}
+
+pub(super) async fn save_adding(
+    root: &Path,
+    project: ProjectId,
+    adding: Option<&AddingFile>,
+) -> Result<()> {
+    write(root, project, adding).await
+}
+
+async fn read<T: Record>(root: &Path, project: ProjectId) -> Result<Option<T>> {
+    let bytes = match tokio::fs::read(path::<T>(root, project)).await {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    let state: StateFile = serde_json::from_slice(&bytes).map_err(VersionsError::DamagedState)?;
-    if resolves_into_local_dir(root, &root.join(&state.folder)) {
+    let record: T = serde_json::from_slice(&bytes).map_err(VersionsError::DamagedState)?;
+    if resolves_into_local_dir(root, &root.join(record.folder())) {
         let error = serde_json::Error::custom("the project folder is Register's own folder");
         return Err(VersionsError::DamagedState(error));
     }
-    Ok(Some(state))
+    Ok(Some(record))
 }
 
 /// Replaces the file atomically, or removes it for `None`.
-pub(super) async fn save(root: &Path, project: ProjectId, state: Option<&StateFile>) -> Result<()> {
-    let path = path(root, project);
-    let Some(state) = state else {
+async fn write<T: Record>(root: &Path, project: ProjectId, record: Option<&T>) -> Result<()> {
+    let path = path::<T>(root, project);
+    let Some(record) = record else {
         return match tokio::fs::remove_file(&path).await {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         };
     };
-    let bytes = serde_json::to_vec(state).map_err(io::Error::other)?;
+    let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
     tokio::task::spawn_blocking(move || write_atomically(&path, &bytes))
         .await
         .map_err(io::Error::other)??;
@@ -92,25 +145,56 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// The folders of every project with local state.
+/// The folders of every project with local state and of every folder being added.
 pub(super) async fn folders(root: &Path) -> Result<Vec<String>> {
-    let mut entries = match tokio::fs::read_dir(projects_dir(root)).await {
+    let mut folders: Vec<String> = (all::<StateFile>(root).await?.into_iter())
+        .map(|(_, state)| state.folder)
+        .collect();
+    folders.extend(
+        adding(root)
+            .await?
+            .into_iter()
+            .map(|(_, adding)| adding.folder),
+    );
+    Ok(folders)
+}
+
+/// Every folder being added. A record that cannot be read claims nothing: it holds no content,
+/// and its folder can be added again.
+pub(super) async fn adding(root: &Path) -> Result<Vec<(ProjectId, AddingFile)>> {
+    let mut found = Vec::new();
+    for project in ids::<AddingFile>(root).await? {
+        if let Ok(Some(adding)) = load_adding(root, project).await {
+            found.push((project, adding));
+        }
+    }
+    Ok(found)
+}
+
+async fn all<T: Record>(root: &Path) -> Result<Vec<(ProjectId, T)>> {
+    let mut found = Vec::new();
+    for project in ids::<T>(root).await? {
+        if let Some(record) = read(root, project).await? {
+            found.push((project, record));
+        }
+    }
+    Ok(found)
+}
+
+async fn ids<T: Record>(root: &Path) -> Result<Vec<ProjectId>> {
+    let mut entries = match tokio::fs::read_dir(dir::<T>(root)).await {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
     };
-    let mut folders = Vec::new();
+    let mut ids = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
         let file_name = entry.file_name();
         let id = file_name
             .to_str()
             .and_then(|name| name.strip_suffix(".json"))
             .and_then(|id| Ulid::from_string(id).ok());
-        if let Some(id) = id
-            && let Some(state) = load(root, ProjectId(id)).await?
-        {
-            folders.push(state.folder);
-        }
+        ids.extend(id.map(ProjectId));
     }
-    Ok(folders)
+    Ok(ids)
 }

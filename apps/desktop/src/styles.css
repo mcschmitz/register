@@ -643,18 +643,22 @@ a {
 
 .signal-update-available,
 .signal-local-changes,
-.signal-local-changes-and-update {
+.signal-local-changes-and-update,
+.signal-sharing-first {
   background: var(--changes-soft);
   color: var(--changes);
 }
 
-.signal-folder-unavailable {
+.signal-folder-unavailable,
+.signal-add-failed {
   background: var(--danger-soft);
   color: var(--danger);
 }
 
 .signal-not-downloaded,
-.signal-in-trash {
+.signal-in-trash,
+.signal-waiting-turn,
+.signal-add-stopped {
   background: var(--idle-soft);
   color: var(--idle);
 }

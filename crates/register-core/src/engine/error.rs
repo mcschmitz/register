@@ -156,6 +156,8 @@ pub enum Error {
     NewerVersionFormat { number: u64 },
     #[error("the project's record on this computer could not be read")]
     LocalRecordDamaged,
+    #[error("adding the project was cancelled")]
+    Cancelled,
     #[error("a file on this computer could not be read or written: {0}")]
     Io(#[from] io::Error),
 }
@@ -258,6 +260,7 @@ impl From<VersionsError> for Error {
             E::DamagedVersion { number, reason, .. } => Self::DamagedVersion { number, reason },
             E::UnsupportedFormat { number, .. } => Self::NewerVersionFormat { number },
             E::DamagedState(_) => Self::LocalRecordDamaged,
+            E::Cancelled => Self::Cancelled,
             E::Store(e) => e.into(),
             E::Io(e) => Self::Io(e),
         }

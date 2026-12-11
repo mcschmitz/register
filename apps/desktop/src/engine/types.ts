@@ -134,6 +134,18 @@ export interface ProjectList {
   /** Including those in the trash. */
   projects: ProjectSummary[];
   unreadable: UnreadableProject[];
+  /** Folders being shared for the first time; nobody else sees them yet. */
+  adding: AddingProject[];
+}
+
+/** A folder being shared for the first time on this computer. */
+export interface AddingProject {
+  /** The project's id once it is shared. */
+  id: ProjectId;
+  name: string;
+  folder: string;
+  /** The note for version 1. */
+  message: string;
 }
 
 export interface UnreadableVersion {
@@ -339,7 +351,7 @@ export interface OwnerAccessReplaced {
 }
 
 export interface Progress {
-  phase: "preparing" | "uploading" | "downloading" | "finishing";
+  phase: "waiting" | "preparing" | "uploading" | "downloading" | "finishing";
   doneBytes: number;
   totalBytes: number;
   doneFiles: number;
@@ -489,12 +501,18 @@ export interface Engine {
 
   listNewFolders(register: RegisterId): Promise<NewFolder[]>;
   previewAddProject(register: RegisterId, folderName: string): Promise<SharePreview>;
-  addProject(
+  /** Claims a folder for a new project; it is listed under `adding` until it is shared. */
+  startAdd(register: RegisterId, folderName: string, message: string): Promise<AddingProject>;
+  /** Waits for the adds before it, then shares the folder as version 1. Rejects with kind
+   * "cancelled" when `cancelAdd` stopped it. */
+  continueAdd(
     register: RegisterId,
-    folderName: string,
-    message: string,
+    project: ProjectId,
     onProgress: OnProgress,
   ): Promise<ProjectSummary>;
+  /** Stops an add and forgets it; its folder stays as it is. False when the project was
+   * shared before it could stop. */
+  cancelAdd(register: RegisterId, project: ProjectId): Promise<boolean>;
 
   download(register: RegisterId, project: ProjectId, onProgress: OnProgress): Promise<Applied>;
 

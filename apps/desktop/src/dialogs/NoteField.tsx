@@ -4,12 +4,12 @@ import { useId } from "react";
 export function NoteField({
   label,
   value,
-  disabled,
+  disabled = false,
   onChange,
 }: {
   label: string;
   value: string;
-  disabled: boolean;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   const id = useId();

@@ -10,9 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/github/license/mcschmitz/register"></a>
+  <a href="https://github.com/mcschmitz/register/actions/workflows/ci.yml?query=branch%3Adevelopment+event%3Apush"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mcschmitz/register/ci.yml?branch=development&event=push&label=CI"></a>
   <a href="https://github.com/mcschmitz/register/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mcschmitz/register"></a>
   <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-4c6e5a">
+  <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/github/license/mcschmitz/register"></a>
 </p>
 
 <p align="center">

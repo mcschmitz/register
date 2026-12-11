@@ -82,7 +82,10 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 - A change people will notice adds a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), in
   plain words, under the heading that fits (Added, Changed, Deprecated, Removed, Fixed, Security).
 - Every pull request runs the engine and window unit tests on Ubuntu. Pull requests into `main`
-  also run the full checks on Linux, macOS and Windows and the storage emulators.
+  also run the full checks on Linux, macOS and Windows and the storage emulators. Every push to
+  `development` and `main` runs the unit tests again, and the full checks too while the
+  repository is public; the CI badge in the README shows the full checks on
+  `development`.
 - Releases and their signing and update setup are described in [docs/releasing.md](docs/releasing.md).
 
 Instructions for coding agents are in [AGENTS.md](AGENTS.md) and [.agents/](.agents/); they say

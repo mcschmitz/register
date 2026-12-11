@@ -575,8 +575,9 @@ the bucket (`engine::local`), swap them out. The `two_members` test runs two mem
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
-CI starts them on Linux for pull requests targeting `main`. Every pull request runs the core
-and UI unit tests on Ubuntu before merge. A plain `cargo test` skips the emulator suite.
+CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
+for pushes to `development` and `main`. Every pull request and every push to those branches runs
+the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
 The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
 It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).

@@ -31,7 +31,9 @@ moon toolchain plugins.
 - Never log, print or serialize credentials or invite codes.
 - Every pull request runs the core and UI unit tests on Ubuntu when opened, reopened or
   updated with new commits. Pull requests targeting `main` also run full Linux, macOS and
-  Windows checks and the storage emulator suite on Linux.
+  Windows checks and the storage emulator suite on Linux. Pushes to `development` and `main`
+  run the unit tests, and the full checks too while the repository is public (they are skipped
+  while it is private, since macOS and Windows minutes cost money then).
   Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
   that already contains this manual trigger.
   Code touching paths, file metadata or the keychain must work on all three.

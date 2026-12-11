@@ -3,9 +3,11 @@ name: Unit tests
 on:
   pull_request:
     types: [opened, reopened, synchronize]
+  push:
+    branches: [development, main]
 
 concurrency:
-  group: unit-tests-${{ github.event.pull_request.number }}
+  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:

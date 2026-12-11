@@ -13,7 +13,7 @@ It creates, in a project of its own (`register-releases-<8 letters from your acc
 - a bucket with the same name, where anyone can download files and nobody but the identity below
   can write. Files under `rehearsal/` delete themselves after 7 days.
 - a service account `register-releases` that may create and replace files in that one bucket
-  (Storage Object User on the bucket) and nothing else.
+  (Storage Object Admin on the bucket; with uniform access its extra rights do nothing) and nothing else.
 - a Workload Identity pool `github` with a provider `register` and a binding, so that builds of
   `mcschmitz/register` (set `REGISTER_REPOSITORY` to use another) can act as that service account
   with the identity token every workflow run gets. Nothing is stored in the repository for it.

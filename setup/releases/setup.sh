@@ -49,7 +49,8 @@ else
   fi
 fi
 gcloud services enable storage.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com \
-  --project="$project" --quiet
+  --project="$project" --quiet ||
+  fail "Google would not turn on the services that storing and signing in need for project $project. Wait a minute and run this again; if it keeps failing, check that the project has a payment method."
 
 if ! quiet gcloud storage buckets describe "gs://$bucket"; then
   region="${1:-}"
@@ -69,7 +70,7 @@ if ! quiet gcloud storage buckets describe "gs://$bucket"; then
   fi
   say "Creating storage $bucket in $region ..."
   gcloud storage buckets create "gs://$bucket" --project="$project" --location="$region" \
-    --default-storage-class=STANDARD --uniform-bucket-level-access --quiet
+    --default-storage-class=STANDARD --uniform-bucket-level-access --no-public-access-prevention --quiet
 fi
 # Rehearsal files are for looking at once; they remove themselves.
 cat >"$work/lifecycle.json" <<'JSON'
@@ -93,7 +94,7 @@ quiet gcloud iam service-accounts describe "$service_account" --project="$projec
 for attempt in 1 2 3 4 5 6; do
   # A new service account can take a minute to become visible.
   if gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$service_account" \
-    --role=roles/storage.objectUser --quiet >/dev/null 2>&1; then
+    --role=roles/storage.objectAdmin --quiet >/dev/null 2>&1; then
     break
   fi
   [[ $attempt -lt 6 ]] || fail "Access for the publishing identity could not be set up. Run this again."

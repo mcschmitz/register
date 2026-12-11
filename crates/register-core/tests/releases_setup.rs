@@ -187,7 +187,7 @@ fn setting_up_the_update_storage_twice_makes_everything_once_and_prints_the_same
         "--member=allUsers --role=roles/storage.objectViewer"
     ));
     assert!(wanted(&format!(
-        "gs://{bucket} --member=serviceAccount:register-releases@{bucket}.iam.gserviceaccount.com --role=roles/storage.objectUser"
+        "gs://{bucket} --member=serviceAccount:register-releases@{bucket}.iam.gserviceaccount.com --role=roles/storage.objectAdmin"
     )));
     assert!(wanted(
         "--attribute-condition=assertion.repository == 'mcschmitz/register'"

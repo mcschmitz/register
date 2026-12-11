@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 - Add several projects at once: tick the folders (or all of them), write one note, and share
   them. Folders whose files need attention first are marked and left out.
+- A user guide with screenshots, an explanation of how Register works, and pages on contributing
+  and on reporting security problems privately.
 
 ### Changed
 

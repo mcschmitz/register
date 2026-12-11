@@ -15,15 +15,16 @@ use super::tests::{member, no_progress, write};
 use super::*;
 use crate::scan::IgnoreRules;
 
-/// Lets a number of creates through, then fails them as a lost connection would, or holds them
-/// until the request is dropped.
+/// Lets a number of creates through, then fails them as a lost connection would, or holds
+/// those under a prefix until they are released or the request is dropped.
 #[derive(Debug, Default)]
 struct Gate {
     inner: InMemory,
     puts: AtomicUsize,
     allowed: Mutex<Option<usize>>,
-    hold: Mutex<bool>,
+    hold: Mutex<Option<&'static str>>,
     held: tokio::sync::Notify,
+    release: tokio::sync::Notify,
 }
 
 impl Gate {
@@ -32,8 +33,8 @@ impl Gate {
         *self.allowed.lock().unwrap() = puts;
     }
 
-    fn hold(&self) {
-        *self.hold.lock().unwrap() = true;
+    fn hold(&self, prefix: &'static str) {
+        *self.hold.lock().unwrap() = Some(prefix);
     }
 
     fn puts(&self) -> usize {
@@ -55,9 +56,10 @@ impl ObjectStore for Gate {
         payload: PutPayload,
         opts: PutOptions,
     ) -> object_store::Result<PutResult> {
-        if *self.hold.lock().unwrap() {
+        let hold = *self.hold.lock().unwrap();
+        if hold.is_some_and(|prefix| location.as_ref().starts_with(prefix)) {
             self.held.notify_one();
-            std::future::pending::<()>().await;
+            self.release.notified().await;
         }
         let done = self.puts.fetch_add(1, Ordering::SeqCst);
         if self
@@ -177,7 +179,7 @@ async fn cancelling_an_add_while_it_uploads_leaves_the_folder_and_shares_nothing
     let (_dir, alex) = member("Alex", &store);
     write_song(&alex);
     let project = alex.start_add("Song", "first").await.unwrap();
-    gate.hold();
+    gate.hold("blobs/");
 
     let (stopped, cancelled) = tokio::join!(finish(&alex, project), async {
         gate.held.notified().await;
@@ -194,6 +196,29 @@ async fn cancelling_an_add_while_it_uploads_leaves_the_folder_and_shares_nothing
     let kick = std::fs::read_to_string(alex.root().join("Song/Samples/kick.wav")).unwrap();
     assert_eq!(kick, "kick 1");
     assert!(alex.start_add("Song", "again").await.is_ok());
+}
+
+#[tokio::test]
+async fn cancelling_an_add_that_is_creating_its_version_waits_and_reports_it_shared() {
+    let (gate, store) = gated();
+    let (_dir, alex) = member("Alex", &store);
+    write_song(&alex);
+    let project = alex.start_add("Song", "first").await.unwrap();
+    gate.hold("projects/");
+
+    let (shared, cancelled) = tokio::join!(finish(&alex, project), async {
+        gate.held.notified().await;
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            gate.release.notify_one();
+        };
+        tokio::join!(alex.cancel_add(project), release).0
+    });
+
+    assert_eq!(shared.unwrap().number, 1);
+    assert!(!cancelled.unwrap());
+    assert_eq!(alex.latest(project).await.unwrap(), Some(1));
+    assert_eq!(alex.adding().await.unwrap(), []);
 }
 
 #[tokio::test]

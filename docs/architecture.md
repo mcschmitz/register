@@ -151,6 +151,19 @@ folder swapped for a link in the microseconds between them is still followed
   (invariant 1), and adding the folder again gets a new id and uploads everything again. A large
   file cut off in the middle leaves an unfinished multipart upload, which the Google Cloud
   bucket's lifecycle rule aborts after 7 days.
+
+  A cancel waits for the project's lock, which the add holds from its scan until version 1 is
+  recorded, so it answers only once the add has stopped or finished; an add already creating
+  its version finishes, and the cancel reports the project as shared.
+
+  Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
+  add unfinished, it offers the folder as new, and adding it there makes a project under another
+  id; the newer copy then refuses to finish its own add because the name is taken, and the
+  person cancels it. A download from 0.1.0 into that folder name goes ahead only where the folder
+  is empty or holds just that version's files, as for any folder. Nothing on this computer is
+  lost either way: 0.1.0 never deletes or replaces files because of `adding/`, and the content
+  the unfinished add uploaded stays unreferenced in the storage, like a cancelled one's. Other
+  computers never see `adding/`.
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
   download leaves it).

@@ -5,8 +5,10 @@ Where installed copies of Register find new versions, and where new members down
 
 ## `setup.sh` (once, in Google Cloud Shell)
 
-Upload the file in Cloud Shell and run `bash setup.sh`. It asks which Google account's payment
-method pays, and where to store the files. Running it again finds what it made and repairs it.
+The repository is private, so Cloud Shell cannot fetch the file by address: use Cloud Shell's
+*⋮* menu, *Upload*, or open its editor, make a file `setup.sh` and paste the content. Then run
+`bash setup.sh`. It asks which Google account's payment method pays, and where to store the files.
+Running it again finds what it made and repairs it.
 
 It creates, in a project of its own (`register-releases-<8 letters from your account>`):
 

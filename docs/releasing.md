@@ -52,7 +52,9 @@ To release:
    uploads the update files and the download page. Nothing else is done by hand.
 
 A published release reaches installed copies at once, so push the tag only for a commit on
-`main` whose full checks passed. To take a bad release back, see "Taking a release back".
+`main` whose full checks passed. The workflow stops a tag whose commit is not on `main` (delete
+the tag, merge to `main`, tag the merged commit); that the checks passed is up to the owner. To
+take a bad release back, see "Taking a release back".
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
 the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With
@@ -196,9 +198,10 @@ hand.
 | Secret | `TAURI_SIGNING_PRIVATE_KEY` | the whole content of `register-updates.key` |
 | Secret | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password |
 | Variable | `UPDATE_PUBLIC_KEY` | the whole content of `register-updates.key.pub` |
-| Variable | `UPDATE_URL` | the `https://` address where `latest.json` will be; with the update bucket below, `https://storage.googleapis.com/<bucket>/latest.json` |
+| Variable | `UPDATE_URL` | the `https://` address where `latest.json` will be, ending in `/latest.json`; with the update bucket below, `https://storage.googleapis.com/<bucket>/latest.json` |
 
-`UPDATE_URL` is the one setting that decides where updates come from. Without the private key
+`UPDATE_URL` is the one setting that decides where updates come from, and it is built into every
+copy handed out: it cannot be changed for those copies later. Without the private key
 the build has no update check, and *Settings → About Register* says "This copy of Register
 doesn't look for newer versions". With the key but without the two variables, the build stops.
 
@@ -228,7 +231,9 @@ being able to download the app is harmless.
 
 The owner's one-time steps, in order:
 
-1. In Google Cloud Shell, upload `setup/releases/setup.sh` and run `bash setup.sh`. It makes a
+1. Open Google Cloud Shell (the repository is private, so the file cannot be fetched there by
+   address). Use its *⋮* menu, *Upload*, to upload `setup/releases/setup.sh` from this computer,
+   or open its editor, make a file `setup.sh` and paste the content. Run `bash setup.sh`. It makes a
    project and a bucket that anyone can download from, an identity for this repository's builds
    and its restriction to this repository, then prints the settings. It stops with a message if
    the Google account forbids public storage. See `setup/releases/README.md`.
@@ -246,7 +251,11 @@ Then, for every release: push the tag, nothing else.
 
 With none of the three, nothing is published and everything works as before. With some but not
 all, or without the update key and its two variables, the build stops at the start and names what
-is missing. `UPDATE_URL` must be `https://storage.googleapis.com/<bucket>/latest.json`.
+is missing. `UPDATE_URL` is `https://storage.googleapis.com/<bucket>/latest.json` unless the owner
+prefers an address on a domain of their own: then that address must serve the bucket's
+`latest.json` (a redirect or a proxy to it), the build only prints a notice, and storage can be
+moved later without stranding installed copies. The addresses inside `latest.json` keep pointing
+at the bucket's files.
 
 On a tag the workflow signs in to Google with the run's identity token, which only a run of this
 repository can get, and writes in this order, so no installed copy sees an announcement before

@@ -48,6 +48,23 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # A tag publishes to everyone, so it must sit on main. The comparison is made by GitHub,
+      # on the full history: only "identical" (the tag is main's tip) and "behind" (it is an
+      # older commit of main) pass, and anything else, including a failed call, stops.
+      - name: Check that the tag is on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status || true)
+          case "$status" in
+            identical | behind) ;;
+            *)
+              echo "::error::The tag $GITHUB_REF_NAME is not on main (GitHub says: ${status:-no answer}). A tag publishes to everyone, so: delete the tag (git tag -d $GITHUB_REF_NAME && git push origin :refs/tags/$GITHUB_REF_NAME), merge the change to main, then tag the merged commit." >&2
+              exit 1
+              ;;
+          esac
+
       # Stops before the long builds when the settings are incomplete. Nothing here is a secret
       # except the update key, of which this step only learns whether it exists.
       - name: Check the publishing settings
@@ -84,9 +101,12 @@ jobs:
             if [[ ! "$UPDATE_SERVICE_ACCOUNT" =~ ^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$ ]]; then
               error "UPDATE_SERVICE_ACCOUNT must be the service account's email address."
             fi
+            if [[ ! "$UPDATE_URL" =~ ^https://[^/]+/.*latest\.json$ ]]; then
+              error "UPDATE_URL must be an https:// address ending in /latest.json."
+            fi
             expected="https://storage.googleapis.com/$UPDATE_BUCKET/latest.json"
             if [ "$UPDATE_URL" != "$expected" ]; then
-              error "UPDATE_URL must be $expected for the update files to be found."
+              echo "::notice::UPDATE_URL is not the bucket's own address, so $UPDATE_URL must serve the bucket's latest.json ($expected)."
             fi
             bucket=$UPDATE_BUCKET
             if [ "$REHEARSE" = true ]; then

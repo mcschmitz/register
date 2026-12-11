@@ -19,11 +19,11 @@ pub use activity::{
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
-    Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice, ErasePreview,
-    FileChange, FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member, NewFolder,
-    ProblemReason, ProjectDetail, ProjectList, ProjectStatus, ProjectStorage, ProjectSummary,
-    RegisterInfo, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
-    StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
+    AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice,
+    ErasePreview, FileChange, FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member,
+    NewFolder, ProblemReason, ProjectDetail, ProjectList, ProjectStatus, ProjectStorage,
+    ProjectSummary, RegisterInfo, Restored, SharePreview, StagedContent, Storage, StorageProvider,
+    StorageSetup, StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
 };
 
 pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};

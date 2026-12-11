@@ -1,18 +1,29 @@
 import { CloudOff, FolderPlus, Settings as SettingsIcon, UserPlus, Users } from "lucide-react";
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
-import { href, type Route } from "../app/route";
+import { href, navigate, type Route } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useEngine, useLive, useUnreachable } from "../engine/context";
-import type { ProjectSummary, RegisterInfo } from "../engine/types";
+import {
+  EngineError,
+  type AddingProject,
+  type ProjectSummary,
+  type RegisterInfo,
+} from "../engine/types";
 import { AddProjectDialog } from "../dialogs/AddProjectDialog";
-import { ConfirmFreeUpSpace, ConfirmMoveToTrash, ConfirmPutBack } from "../dialogs/ConfirmDialogs";
+import {
+  ConfirmCancelAdd,
+  ConfirmFreeUpSpace,
+  ConfirmMoveToTrash,
+  ConfirmPutBack,
+} from "../dialogs/ConfirmDialogs";
 import { EraseDialog } from "../dialogs/EraseDialog";
 import { InviteDialog } from "../dialogs/InviteDialog";
 import { RestoreDialog } from "../dialogs/RestoreDialog";
 import { ShareDialog } from "../dialogs/ShareDialog";
 import { UpdateDialog } from "../dialogs/UpdateDialog";
 import { Skeleton, errorMessage } from "../ui/ui";
+import { AddingDetail } from "./AddingDetail";
 import { Backups } from "./Backups";
 import { NotOwner, People } from "./People";
 import { ProjectDetail } from "./ProjectDetail";
@@ -23,6 +34,7 @@ import { Settings } from "./Settings";
 
 export type DialogRequest =
   | { kind: "add" | "invite" }
+  | { kind: "cancel-add"; adding: AddingProject }
   | {
       kind: "share" | "update" | "free" | "trash" | "put-back" | "erase";
       project: ProjectSummary;
@@ -32,6 +44,9 @@ export type DialogRequest =
 export interface Actions {
   open(request: DialogRequest): void;
   download(project: ProjectSummary): void;
+  /** Shares a folder an add claimed, after the adds before it. */
+  continueAdd(adding: AddingProject): void;
+  cancelAdd(adding: AddingProject): void;
   showInFileManager(path: string): void;
 }
 
@@ -48,6 +63,8 @@ export function RegisterScreen({
   const tasks = useTasks();
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [invited, setInvited] = useState(0);
+  /** Shared, but maybe not in the list that was last loaded yet. */
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const projects = useLive(
     (e) => e.listProjects(register.id),
     `projects:${register.id}`,
@@ -58,22 +75,57 @@ export function RegisterScreen({
   const projectId =
     route.screen === "register" || route.screen === "trash" ? route.projectId : undefined;
   const page = route.screen === "register" || route.screen === "trash" ? null : route.screen;
+  const list =
+    projects.state === "ready"
+      ? { ...projects.data, adding: projects.data.adding.filter((a) => !added.has(a.id)) }
+      : null;
+  const adding = inTrash ? undefined : list?.adding.find((a) => a.id === projectId);
 
   const actions: Actions = {
     open: setDialog,
     download(project) {
-      tasks
-        .run(project.id, "download", (onProgress) =>
-          engine.download(register.id, project.id, onProgress),
-        )
-        .then(
-          () => {
-            tasks.notify(`${project.name} is now on this computer.`);
+      tasks.start(
+        project.id,
+        "download",
+        (onProgress) => engine.download(register.id, project.id, onProgress),
+        {
+          done: () => `${project.name} is now on this computer.`,
+          failed: (error) => `Couldn’t download ${project.name}. ${errorMessage(error)}`,
+        },
+      );
+    },
+    continueAdd(adding) {
+      tasks.start(
+        adding.id,
+        "add",
+        (onProgress) => engine.continueAdd(register.id, adding.id, onProgress),
+        {
+          done: (project) => `${project.name} is shared with ${register.name}.`,
+          failed: (error) => `Couldn’t share ${adding.name}. ${errorMessage(error)}`,
+          ignore: (error) =>
+            error instanceof EngineError &&
+            (error.kind === "cancelled" || error.kind === "project-not-found"),
+          then: () => {
+            setAdded((all) => new Set(all).add(adding.id));
           },
-          (error: unknown) => {
-            tasks.notify(`Couldn’t download ${project.name}. ${errorMessage(error)}`, "problem");
-          },
-        );
+        },
+      );
+    },
+    cancelAdd(adding) {
+      if (projectId === adding.id) navigate({ screen: "register", registerId: register.id });
+      engine.cancelAdd(register.id, adding.id).then(
+        (cancelled) => {
+          tasks.dismissFailure(adding.id);
+          if (!cancelled) {
+            tasks.notify(`${adding.name} was shared before it could stop, so it stays.`);
+            return;
+          }
+          tasks.notify(`Stopped sharing ${adding.name}. Its folder is as it was.`);
+        },
+        (error: unknown) => {
+          tasks.notify(`Couldn’t stop sharing ${adding.name}. ${errorMessage(error)}`, "problem");
+        },
+      );
     },
     showInFileManager(path) {
       engine.showInFileManager(path).catch((error: unknown) => {
@@ -161,15 +213,12 @@ export function RegisterScreen({
         )
       ) : route.screen === "settings" ? (
         <Settings register={register} />
-      ) : projects.state === "ready" ? (
+      ) : list ? (
         <div className={projectId ? "split has-detail" : "split"}>
-          <ProjectList
-            register={register}
-            list={projects.data}
-            selected={projectId}
-            inTrash={inTrash}
-          />
-          {projectId ? (
+          <ProjectList register={register} list={list} selected={projectId} inTrash={inTrash} />
+          {adding ? (
+            <AddingDetail key={adding.id} register={register} adding={adding} actions={actions} />
+          ) : projectId ? (
             <ProjectDetail
               key={projectId}
               register={register}
@@ -198,16 +247,30 @@ export function RegisterScreen({
           <Skeleton lines={5} />
         </main>
       )}
-      {dialog?.kind === "add" && <AddProjectDialog register={register} onClose={close} />}
-      {dialog?.kind === "share" && (
-        <ShareDialog
+      {dialog?.kind === "add" && (
+        <AddProjectDialog
           register={register}
-          project={dialog.project}
           onClose={close}
-          onNeedsUpdate={() => {
-            setDialog({ kind: "update", project: dialog.project });
+          onStarted={(started) => {
+            for (const adding of started) actions.continueAdd(adding);
+            const first = started[0];
+            if (first) {
+              navigate({ screen: "register", registerId: register.id, projectId: first.id });
+            }
           }}
         />
+      )}
+      {dialog?.kind === "cancel-add" && (
+        <ConfirmCancelAdd
+          adding={dialog.adding}
+          onClose={close}
+          onConfirm={() => {
+            actions.cancelAdd(dialog.adding);
+          }}
+        />
+      )}
+      {dialog?.kind === "share" && (
+        <ShareDialog register={register} project={dialog.project} onClose={close} />
       )}
       {dialog?.kind === "update" && (
         <UpdateDialog register={register} project={dialog.project} onClose={close} />

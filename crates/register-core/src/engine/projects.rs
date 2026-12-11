@@ -8,11 +8,12 @@ use futures::{StreamExt, TryStreamExt, stream};
 use unicode_normalization::UnicodeNormalization;
 
 use super::activity::{Activity, ProjectActivity};
-use super::progress::{OnProgress, Phase, Reporter};
+use super::progress::{OnProgress, Phase, Progress, Reporter};
 use super::view::{
-    Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange, FileProblem,
-    LiveSetInfo, NewFolder, ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored,
-    SharePreview, StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
+    AddingProject, Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange,
+    FileProblem, LiveSetInfo, NewFolder, ProjectDetail, ProjectList, ProjectStatus, ProjectSummary,
+    Restored, SharePreview, StagedContent, UnreadableProject, UnreadableVersion, VersionInfo,
+    totals,
 };
 use super::{Error, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
@@ -55,7 +56,22 @@ impl Register {
         Ok(ProjectList {
             projects,
             unreadable,
+            adding: self.adding().await?,
         })
+    }
+
+    /// Settled after the projects were read, so an add whose version 1 was created by an
+    /// earlier attempt shows as the project it is now.
+    async fn adding(&self) -> Result<Vec<AddingProject>> {
+        let adding = self.versions.adding().await?;
+        Ok((adding.into_iter())
+            .map(|adding| AddingProject {
+                id: adding.project,
+                name: adding.folder.nfc().collect(),
+                folder: self.root().join(&adding.folder),
+                message: adding.message,
+            })
+            .collect())
     }
 
     pub async fn project(&self, project: ProjectId) -> Result<ProjectDetail> {
@@ -106,6 +122,7 @@ impl Register {
     pub async fn new_folders(&self) -> Result<Vec<NewFolder>> {
         let list = self.versions.projects().await?;
         let mut taken: Vec<String> = list.projects.iter().map(|p| p.name.clone()).collect();
+        taken.extend(self.versions.adding().await?.into_iter().map(|a| a.folder));
         for project in &list.unreadable {
             let folder = self.versions.working_copy(project.id).await?.folder();
             let name = folder.as_deref().and_then(Path::file_name);
@@ -165,28 +182,66 @@ impl Register {
     }
 
     /// Makes `folder`, a folder directly inside the register, a project and shares it as
-    /// version 1.
+    /// version 1. An add of the folder that did not finish is continued.
     pub async fn add(
         &self,
         folder: &str,
         message: &str,
         on_progress: OnProgress<'_>,
     ) -> Result<ProjectSummary> {
+        let adding = self.start_add(folder, message).await?;
+        self.continue_add(adding.id, on_progress).await
+    }
+
+    /// Claims `folder` for a new project that [`continue_add`](Self::continue_add) shares as
+    /// version 1. Until then it is listed as being added, on this computer only.
+    pub async fn start_add(&self, folder: &str, message: &str) -> Result<AddingProject> {
+        self.new_folder_path(folder)?;
+        let project = self.versions.start_add(folder, message).await?;
+        (self.adding().await?.into_iter())
+            .find(|adding| adding.id == project)
+            .ok_or(Error::ProjectNotFound)
+    }
+
+    /// Shares a folder an add claimed, once no other add is uploading. Content an earlier
+    /// attempt stored is not sent again. Fails with [`Error::Cancelled`] when
+    /// [`cancel_add`](Self::cancel_add) stopped it.
+    pub async fn continue_add(
+        &self,
+        project: ProjectId,
+        on_progress: OnProgress<'_>,
+    ) -> Result<ProjectSummary> {
+        on_progress(Progress {
+            phase: Phase::Waiting,
+            done_bytes: 0,
+            total_bytes: 0,
+            done_files: 0,
+            total_files: 0,
+        });
+        let mut turn = self.versions.add_turn(project).await?;
         let reporter = Reporter::new(on_progress);
-        let path = self.new_folder_path(folder)?;
-        let rules = rules_for(&path);
-        let sized = {
+        let folder = (self.versions.adding().await?.into_iter())
+            .find(|adding| adding.project == project)
+            .map(|adding| self.root().join(adding.folder));
+        let rules = folder.as_deref().map(rules_for).unwrap_or_default();
+        if let Some(path) = folder {
             let rules = rules.clone();
-            tokio::task::spawn_blocking(move || size_of(&path, &rules))
-        };
-        reporter.expect(Phase::Uploading, sized.await.map_err(io::Error::other)?);
+            let sized = tokio::task::spawn_blocking(move || size_of(&path, &rules));
+            reporter.expect(Phase::Uploading, sized.await.map_err(io::Error::other)?);
+        }
         let progress = |moved| reporter.transferred(moved);
         let version = (self.versions)
-            .add_project(folder, message, &rules, &progress)
+            .finish_add(&mut turn, &rules, &progress)
             .await?;
         reporter.finish();
         let mut copy = self.versions.working_copy(version.project).await?;
         Ok(self.summary(&mut copy).await?.0)
+    }
+
+    /// Stops an add and forgets it; the folder stays as it is. What it already uploaded stays
+    /// in the storage. False when the project was shared before it could stop.
+    pub async fn cancel_add(&self, project: ProjectId) -> Result<bool> {
+        Ok(self.versions.cancel_add(project).await?)
     }
 
     /// Fetches the latest version of a project that is not on this computer yet.

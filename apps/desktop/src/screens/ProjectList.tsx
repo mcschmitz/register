@@ -3,6 +3,7 @@ import { useState } from "react";
 import { href } from "../app/route";
 import { useTasks } from "../app/tasks";
 import type {
+  AddingProject,
   ProjectList as List,
   ProjectStatus,
   ProjectSummary,
@@ -10,7 +11,8 @@ import type {
   UnreadableProject,
 } from "../engine/types";
 import { formatClock, formatDay, formatWhen } from "../format";
-import { ProgressBar, StatusSymbol, statusText } from "../ui/ui";
+import { ProgressBar, StatusSymbol, addingText, statusText } from "../ui/ui";
+import { addingStatus } from "./AddingDetail";
 import { changingToo } from "./primaryAction";
 
 const groupTitles = ["Needs a look", "Up to date", "Not on this computer"] as const;
@@ -69,9 +71,10 @@ export function ProjectList({
   const live = list.projects.filter((p) => p.status !== "in-trash");
   const needle = query.trim().toLowerCase();
   const shown = live.filter((p) => p.name.toLowerCase().includes(needle));
+  const adding = list.adding.filter((a) => a.name.toLowerCase().includes(needle));
   return (
     <main className="list-pane" aria-label="Projects">
-      {(live.length > 0 || needle) && (
+      {(live.length + list.adding.length > 0 || needle) && (
         <label className="search">
           <Search aria-hidden size={16} />
           <input
@@ -85,10 +88,10 @@ export function ProjectList({
           />
         </label>
       )}
-      {needle && live.length > 0 && shown.length === 0 && (
+      {needle && shown.length + adding.length === 0 && live.length + list.adding.length > 0 && (
         <p className="empty-note muted">No project matches “{query.trim()}”.</p>
       )}
-      {live.length === 0 && list.unreadable.length === 0 && (
+      {live.length === 0 && list.unreadable.length === 0 && list.adding.length === 0 && (
         <div className="empty-note">
           <p>
             <strong>No projects yet.</strong>
@@ -98,6 +101,21 @@ export function ProjectList({
             “Add project”.
           </p>
         </div>
+      )}
+      {adding.length > 0 && (
+        <section className="project-group">
+          <h2 className="group-title">New projects</h2>
+          <ul className="project-list">
+            {adding.map((project) => (
+              <AddingRow
+                key={project.id}
+                register={register}
+                adding={project}
+                selected={project.id === selected}
+              />
+            ))}
+          </ul>
+        </section>
       )}
       {groupTitles.map((title) => {
         const members = shown
@@ -147,6 +165,38 @@ export function ProjectList({
         </a>
       </div>
     </main>
+  );
+}
+
+function AddingRow({
+  register,
+  adding,
+  selected,
+}: {
+  register: RegisterInfo;
+  adding: AddingProject;
+  selected: boolean;
+}) {
+  const { running, failed } = useTasks();
+  const task = running[adding.id];
+  const status = addingStatus(task, failed[adding.id]);
+  return (
+    <li className={selected ? "project-row selected" : "project-row"}>
+      <StatusSymbol status={status} />
+      <div className="project-row-main">
+        <a
+          className="stretched-link project-name"
+          href={href({ screen: "register", registerId: register.id, projectId: adding.id })}
+          aria-current={selected ? "page" : undefined}
+        >
+          {adding.name}
+        </a>
+        <p className="project-status">{addingText[status]}</p>
+        {status === "sharing-first" && (
+          <ProgressBar progress={task?.progress} label={`Sharing ${adding.name}`} />
+        )}
+      </div>
+    </li>
   );
 }
 

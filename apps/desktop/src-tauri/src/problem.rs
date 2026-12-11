@@ -356,6 +356,10 @@ impl From<Error> for Problem {
                      Register to use it."
                 ),
             ),
+            E::Cancelled => (
+                "cancelled",
+                "Sharing this project was stopped. Its folder is as it was.".to_owned(),
+            ),
             E::LocalRecordDamaged => (
                 "damaged",
                 "Register’s notes about this project on this computer can’t be read. Free up \

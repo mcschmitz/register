@@ -9,7 +9,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError, project_name};
 use crate::model::{ContentHash, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{self, Diff, diff};
-use crate::store::{CreateOutcome, Progress, StoreError, Uploaded, keys};
+use crate::store::{CreateOutcome, Progress, StoreError, Transferred, Uploaded, keys};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSummary {
@@ -223,25 +223,45 @@ impl Register {
     }
 
     /// Uploads the content of `files` from `folder`, checking that already stored content is
-    /// still there.
+    /// still there. With `count_stored`, content that is already stored counts as transferred,
+    /// for progress measured against all of `files`.
     pub(super) async fn upload(
         &self,
         project: ProjectId,
         folder: &Path,
         files: &[FileEntry],
         progress: Progress<'_>,
+        count_stored: bool,
     ) -> Result<()> {
         let mut seen = HashSet::new();
-        let unique: Vec<(RelPath, ContentHash)> = (files.iter())
+        let unique: Vec<FileEntry> = (files.iter())
             .filter(|file| seen.insert(file.hash))
-            .map(|file| (file.path.clone(), file.hash))
+            .cloned()
             .collect();
         stream::iter(unique)
-            .map(|(path, hash)| self.upload_one(project, folder, path, hash, progress))
+            .map(|file| self.upload_counted(project, folder, file, progress, count_stored))
             .buffered(PARALLEL_TRANSFERS)
             .try_collect::<Vec<_>>()
             .await?;
         Ok(())
+    }
+
+    async fn upload_counted(
+        &self,
+        project: ProjectId,
+        folder: &Path,
+        file: FileEntry,
+        progress: Progress<'_>,
+        count_stored: bool,
+    ) -> Result<Uploaded> {
+        let uploaded = (self.upload_one(project, folder, file.path, file.hash, progress)).await?;
+        if count_stored && uploaded == Uploaded::AlreadyPresent {
+            progress(Transferred {
+                bytes: file.size,
+                files: 1,
+            });
+        }
+        Ok(uploaded)
     }
 
     /// Opens the file as it uploads it, so that a link put on its way meanwhile is refused.

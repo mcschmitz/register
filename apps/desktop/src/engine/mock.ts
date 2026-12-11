@@ -1,5 +1,6 @@
 import {
   EngineError,
+  type AddingProject,
   type Applied,
   type AppInfo,
   type BackupInfo,
@@ -20,6 +21,7 @@ import {
   type NewFolder,
   type NotificationSettings,
   type OnProgress,
+  type Progress,
   type OwnerAccessReplaced,
   type ProjectDetail,
   type ProjectList,
@@ -79,11 +81,28 @@ interface MockProject {
   warnings?: Warning[];
 }
 
+type MockFolder = NewFolder & {
+  files: Files;
+  warnings?: Warning[];
+  /** The first attempt to share it loses the connection part way. */
+  dropsConnection?: boolean;
+};
+
+interface MockAdding {
+  id: string;
+  message: string;
+  folder: MockFolder;
+  /** Bytes an earlier attempt already stored; they are not sent again. */
+  stored: number;
+  cancelled: boolean;
+}
+
 interface MockRegister {
   info: RegisterInfo;
   projects: MockProject[];
   unreadable: UnreadableProject[];
-  newFolders: (NewFolder & { files: Files; warnings?: Warning[] })[];
+  newFolders: MockFolder[];
+  adding: MockAdding[];
   backups: BackupInfo[];
   staged: StagedContent[];
   /** Everyone with access except the owner. */
@@ -118,6 +137,8 @@ export class MockEngine implements Engine {
   private created: InviteMade | null = null;
   private notifications: NotificationSettings = { enabled: true, blocked: false };
   private nextId = 1;
+  /** Adds take turns, as in the engine. */
+  private addTurn: Promise<unknown> = Promise.resolve();
 
   constructor(options: MockOptions = {}) {
     this.delayScale = options.delayScale ?? 1;
@@ -402,10 +423,11 @@ export class MockEngine implements Engine {
     return this.settle({
       projects: register.projects.map((p) => projectSummary(register, p)),
       unreadable: register.unreadable,
+      adding: register.adding.map((a) => addingProject(register, a)),
     });
   }
 
-  getProject(registerId: string, projectId: string): Promise<ProjectDetail> {
+  async getProject(registerId: string, projectId: string): Promise<ProjectDetail> {
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
     const unreadable = new Set(p.unreadable);
@@ -451,39 +473,111 @@ export class MockEngine implements Engine {
     });
   }
 
-  async addProject(
+  startAdd(registerId: string, folderName: string, message: string): Promise<AddingProject> {
+    const register = this.register(registerId);
+    const folder = this.newFolder(registerId, folderName);
+    const adding: MockAdding = {
+      id: this.id("prj"),
+      message,
+      folder,
+      stored: 0,
+      cancelled: false,
+    };
+    register.adding.push(adding);
+    register.newFolders = register.newFolders.filter((f) => f !== folder);
+    this.changed(registerId);
+    return this.settle(addingProject(register, adding));
+  }
+
+  async continueAdd(
     registerId: string,
-    folderName: string,
-    message: string,
+    projectId: string,
     onProgress: OnProgress,
   ): Promise<ProjectSummary> {
     const register = this.register(registerId);
-    const folder = this.newFolder(registerId, folderName);
-    if (problems(folder.files).length > 0) {
+    const adding = register.adding.find((a) => a.id === projectId);
+    if (!adding) throw new EngineError("project-not-found", "This project isn’t being added.");
+    onProgress({ phase: "waiting", doneBytes: 0, totalBytes: 0, doneFiles: 0, totalFiles: 0 });
+    const before = this.addTurn;
+    let done = () => {};
+    this.addTurn = new Promise<void>((resolve) => (done = resolve));
+    try {
+      await before;
+      await this.upload(adding, onProgress);
+    } finally {
+      done();
+    }
+    const files = adding.folder.files;
+    if (problems(files).length > 0) {
       throw new EngineError("blocked-by-files", "Some files need your attention first.");
     }
-    const changes = diff(new Map(), folder.files);
-    await this.transfer("uploading", changes, onProgress);
     const p: MockProject = {
-      id: this.id("prj"),
-      name: folderName,
+      id: adding.id,
+      name: adding.folder.name,
       versions: [
         {
           number: 1,
           author: register.info.me,
           createdAt: now(),
-          message,
+          message: adding.message,
           deleted: false,
-          files: new Map(folder.files),
+          files: new Map(files),
         },
       ],
-      local: { base: 1, files: new Map(folder.files) },
+      local: { base: 1, files: new Map(files) },
       activity: [],
     };
     register.projects.push(p);
-    register.newFolders = register.newFolders.filter((f) => f.name !== folderName);
+    register.adding = register.adding.filter((a) => a !== adding);
     this.changed(registerId);
     return projectSummary(register, p);
+  }
+
+  cancelAdd(registerId: string, projectId: string): Promise<boolean> {
+    const register = this.register(registerId);
+    const adding = register.adding.find((a) => a.id === projectId);
+    if (!adding) return this.settle(!register.projects.some((p) => p.id === projectId));
+    adding.cancelled = true;
+    register.adding = register.adding.filter((a) => a !== adding);
+    register.newFolders.push(adding.folder);
+    register.newFolders.sort((a, b) => a.name.localeCompare(b.name));
+    this.changed(registerId);
+    return this.settle(true);
+  }
+
+  /** Sends about 6 MB a second, so progress, waiting and cancelling can be watched. */
+  private async upload(adding: MockAdding, onProgress: OnProgress) {
+    const cancelled = () => {
+      if (adding.cancelled) throw new EngineError("cancelled", "Sharing this project was stopped.");
+    };
+    cancelled();
+    const totalBytes = adding.folder.sizeBytes;
+    const totalFiles = adding.folder.fileCount;
+    const report = (phase: Progress["phase"], doneBytes: number) => {
+      const doneFiles = Math.min(totalFiles, Math.floor((totalFiles * doneBytes) / totalBytes));
+      onProgress({ phase, doneBytes, totalBytes, doneFiles, totalFiles });
+    };
+    report("preparing", 0);
+    await this.wait(800);
+    let done = adding.stored;
+    report("uploading", done);
+    while (done < totalBytes) {
+      await this.wait(250);
+      cancelled();
+      done = this.delayScale === 0 ? totalBytes : Math.min(totalBytes, done + 1_500_000);
+      if (adding.folder.dropsConnection && done > totalBytes * 0.4) {
+        adding.folder.dropsConnection = false;
+        adding.stored = done;
+        throw new EngineError(
+          "offline",
+          "Register can’t reach the online storage. Check the internet connection and try again.",
+        );
+      }
+      report("uploading", done);
+    }
+    report("finishing", totalBytes);
+    await this.wait(400);
+    cancelled();
   }
 
   async download(registerId: string, projectId: string, onProgress: OnProgress): Promise<Applied> {
@@ -1024,6 +1118,7 @@ function emptyRegister(info: RegisterInfo): MockRegister {
     projects: [],
     unreadable: [],
     newFolders: [],
+    adding: [],
     backups: [],
     staged: [],
     members: [],
@@ -1107,6 +1202,27 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     folder: p.local ? `${register.info.folder}/${p.name}` : null,
     link: null,
     activity: p.activity,
+  };
+}
+
+/** A Live set and `count - 1` samples adding up to `bytes`. */
+function sized(name: string, count: number, bytes: number, content: string): Files {
+  const files: Files = new Map([[`${name}.als`, file(2_000_000, content)]]);
+  for (let index = 1; index < count; index++) {
+    files.set(
+      `Samples/Take ${index}.wav`,
+      file(Math.round((bytes - 2_000_000) / (count - 1)), content),
+    );
+  }
+  return files;
+}
+
+function addingProject(register: MockRegister, adding: MockAdding): AddingProject {
+  return {
+    id: adding.id,
+    name: adding.folder.name,
+    folder: `${register.info.folder}/${adding.folder.name}`,
+    message: adding.message,
   };
 }
 
@@ -1716,7 +1832,40 @@ function demoRegisters(): MockRegister[] {
     ],
     members: [ALEX, SAM, JO],
     trashDays: 30,
+    adding: [
+      {
+        id: "prj-coastline",
+        message: "First version",
+        stored: 260_000_000,
+        cancelled: false,
+        folder: {
+          name: "Coastline Sketches",
+          fileCount: 64,
+          sizeBytes: 610_000_000,
+          files: sized("Coastline Sketches", 64, 610_000_000, "k"),
+        },
+      },
+    ],
     newFolders: [
+      {
+        name: "Late Night Loops",
+        fileCount: 142,
+        sizeBytes: 901_000_000,
+        files: sized("Late Night Loops", 142, 901_000_000, "l"),
+      },
+      {
+        name: "Harbour Field Recordings",
+        fileCount: 38,
+        sizeBytes: 344_000_000,
+        dropsConnection: true,
+        files: sized("Harbour Field Recordings", 38, 344_000_000, "h"),
+      },
+      {
+        name: "Choir Takes",
+        fileCount: 21,
+        sizeBytes: 158_000_000,
+        files: sized("Choir Takes", 21, 158_000_000, "q"),
+      },
       {
         name: "Untitled Idea 12",
         fileCount: 3,
@@ -1801,6 +1950,7 @@ function demoRegisters(): MockRegister[] {
       ),
     ],
     newFolders: [],
+    adding: [],
     members: [],
     trashDays: 60,
   };

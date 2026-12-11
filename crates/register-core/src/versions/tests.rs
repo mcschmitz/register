@@ -9,6 +9,7 @@ use ulid::Ulid;
 use super::*;
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, MemberId, TrashRetention};
+use crate::scan::IgnoreRules;
 use crate::scan::{Scan, ScanCache};
 use crate::store::{Transferred, keys};
 

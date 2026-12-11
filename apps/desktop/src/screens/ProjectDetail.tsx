@@ -1,14 +1,16 @@
 import {
+  CircleAlert,
   Eraser,
   FileWarning,
   FolderOpen,
   HardDriveDownload,
   History,
+  RotateCw,
   Trash2,
   Undo2,
 } from "lucide-react";
 import { href } from "../app/route";
-import { useTasks } from "../app/tasks";
+import { useTasks, type FailedTask, type TaskKind } from "../app/tasks";
 import { useLive } from "../engine/context";
 import { ProblemList } from "../dialogs/ProblemList";
 import type {
@@ -31,6 +33,7 @@ import {
 import {
   Avatar,
   FileList,
+  Notice,
   ProgressBar,
   Skeleton,
   StatusSymbol,
@@ -85,8 +88,9 @@ function Loaded({
   project: Detail;
   actions: Actions;
 }) {
-  const { running } = useTasks();
+  const { running, failed } = useTasks();
   const task = running[project.id];
+  const failure = task ? undefined : failed[project.id];
   const action = primaryAction(project, actions);
   const folder = project.folder;
   const trashed = project.status === "in-trash";
@@ -120,7 +124,14 @@ function Loaded({
               You’re changing it too. Whoever shares second will be asked what to keep.
             </p>
           )}
-          {task && <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />}
+          {task && (
+            <ProgressBar
+              progress={task.progress}
+              label={`Working on ${project.name}`}
+              secondsLeft={task.secondsLeft}
+              showLeft
+            />
+          )}
         </div>
         {!task && action && (
           <div className="status-card-action">
@@ -134,6 +145,8 @@ function Loaded({
           </div>
         )}
       </div>
+
+      {failure && <Failure projectId={project.id} failure={failure} />}
 
       {project.problems.length > 0 && <ProblemList problems={project.problems} />}
 
@@ -231,6 +244,49 @@ function Loaded({
         </section>
       )}
     </>
+  );
+}
+
+const unfinished: Record<TaskKind, string> = {
+  download: "Downloading didn’t finish.",
+  share: "Sharing didn’t finish.",
+  update: "Getting the latest version didn’t finish.",
+  restore: "Restoring didn’t finish.",
+  add: "Sharing didn’t finish.",
+  other: "That didn’t work.",
+};
+
+function Failure({ projectId, failure }: { projectId: string; failure: FailedTask }) {
+  const tasks = useTasks();
+  return (
+    <Notice tone="problem" icon={CircleAlert}>
+      <p>
+        <strong>{unfinished[failure.kind]}</strong> {errorMessage(failure.error)}
+      </p>
+      <div className="button-row">
+        {failure.retry && (
+          <button
+            type="button"
+            className="button button-small"
+            onClick={() => {
+              failure.retry?.();
+            }}
+          >
+            <RotateCw aria-hidden size={16} />
+            Try again
+          </button>
+        )}
+        <button
+          type="button"
+          className="button button-quiet button-small"
+          onClick={() => {
+            tasks.dismissFailure(projectId);
+          }}
+        >
+          Dismiss
+        </button>
+      </div>
+    </Notice>
   );
 }
 

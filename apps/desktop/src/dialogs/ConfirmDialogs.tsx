@@ -1,8 +1,8 @@
-import { Archive, CircleAlert, HardDriveDownload, Send, Trash2, Undo2 } from "lucide-react";
+import { Archive, CircleAlert, HardDriveDownload, Send, Trash2, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { navigate } from "../app/route";
 import { useEngine } from "../engine/context";
-import type { ProjectSummary, RegisterInfo } from "../engine/types";
+import type { AddingProject, ProjectSummary, RegisterInfo } from "../engine/types";
 import { formatSize, plural, totalCount } from "../format";
 import { Modal, Notice, errorMessage } from "../ui/ui";
 import { NoteField } from "./NoteField";
@@ -207,6 +207,47 @@ export function ConfirmPutBack({
           {errorMessage(operation.error)}
         </Notice>
       )}
+    </Modal>
+  );
+}
+
+export function ConfirmCancelAdd({
+  adding,
+  onClose,
+  onConfirm,
+}: {
+  adding: AddingProject;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Modal
+      title={`Stop sharing ${adding.name}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="button" onClick={onClose}>
+            Keep sharing
+          </button>
+          <button
+            type="button"
+            className="button button-danger-solid"
+            onClick={() => {
+              onConfirm();
+              onClose();
+            }}
+          >
+            <X aria-hidden size={18} />
+            Stop sharing
+          </button>
+        </>
+      }
+    >
+      <p>
+        <strong>{adding.name}</strong> leaves the list, and nobody else gets it. Its folder on this
+        computer stays exactly as it is, so you can add it again any time.
+      </p>
+      <p className="muted small">If you add it again later, all of it is sent once more.</p>
     </Modal>
   );
 }

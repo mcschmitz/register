@@ -1,53 +1,118 @@
 import { CircleAlert, Folder, FolderOpen, Send } from "lucide-react";
-import { useId, useState } from "react";
-import { navigate } from "../app/route";
-import { useEngine, useLive } from "../engine/context";
-import type { RegisterInfo } from "../engine/types";
+import { useEffect, useId, useRef, useState } from "react";
+import { useTasks } from "../app/tasks";
+import { useEngine, useLive, type Live } from "../engine/context";
+import type {
+  AddingProject,
+  LiveSetInfo,
+  NewFolder,
+  RegisterInfo,
+  SharePreview,
+} from "../engine/types";
 import { fileManagerName, formatSize, plural } from "../format";
-import { Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
+import { Modal, Notice, Skeleton, errorMessage } from "../ui/ui";
 import { ProblemList } from "./ProblemList";
 import { ProfileNotes } from "./ProfileNotes";
-import { useOperation } from "./useOperation";
 
 export function AddProjectDialog({
   register,
   onClose,
+  onStarted,
 }: {
   register: RegisterInfo;
   onClose: () => void;
+  /** The folders that are now being added, in the order they were listed. */
+  onStarted: (started: AddingProject[]) => void;
 }) {
   const engine = useEngine();
+  const tasks = useTasks();
   const folders = useLive((e) => e.listNewFolders(register.id), `new-folders:${register.id}`);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [checks, setChecks] = useState<Record<string, Live<SharePreview> | undefined>>({});
   const [message, setMessage] = useState("First version");
-  const operation = useOperation(`add:${register.id}`, "add");
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const messageId = useId();
-  const busy = Boolean(operation.running);
 
-  const preview = useLive(
-    (e) => (chosen ? e.previewAddProject(register.id, chosen) : Promise.resolve(null)),
-    `add-preview:${chosen ?? ""}`,
-  );
-  const ready = preview.state === "ready" ? preview.data : null;
-  const blocked = Boolean(ready && ready.problems.length > 0);
+  const all = folders.state === "ready" ? folders.data : [];
+  const ticked = all.filter((folder) => chosen.has(folder.name));
+  const checkOf = (folder: NewFolder) => checks[folder.name] ?? { state: "loading" };
+  const shareable = ticked.filter((folder) => {
+    const check = checkOf(folder);
+    return check.state === "ready" && check.data.problems.length === 0;
+  });
+  const checking = ticked.some((folder) => checkOf(folder).state === "loading");
+  const leftOut = ticked.filter((folder) => {
+    const check = checkOf(folder);
+    return check.state === "error" || (check.state === "ready" && check.data.problems.length > 0);
+  }).length;
+
+  const choose = (names: string[], on: boolean) => {
+    setChosen((current) => {
+      const next = new Set(current);
+      for (const name of names) {
+        if (on) next.add(name);
+        else next.delete(name);
+      }
+      return next;
+    });
+    for (const name of on ? names : []) {
+      if (checks[name]) continue;
+      setChecks((current) => ({ ...current, [name]: { state: "loading" } }));
+      engine.previewAddProject(register.id, name).then(
+        (data) => {
+          setChecks((current) => ({ ...current, [name]: { state: "ready", data } }));
+        },
+        (failure: unknown) => {
+          setChecks((current) => ({ ...current, [name]: { state: "error", error: failure } }));
+        },
+      );
+    }
+  };
+
+  const share = async () => {
+    setStarting(true);
+    setError(null);
+    const started: AddingProject[] = [];
+    const refused: [string, unknown][] = [];
+    for (const folder of shareable) {
+      try {
+        started.push(await engine.startAdd(register.id, folder.name, message.trim()));
+      } catch (failure) {
+        refused.push([folder.name, failure]);
+      }
+    }
+    if (started.length === 0) {
+      setStarting(false);
+      setError(refused[0]?.[1] ?? null);
+      return;
+    }
+    for (const [name, failure] of refused) {
+      tasks.notify(`Couldn’t add ${name}. ${errorMessage(failure)}`, "problem");
+    }
+    onStarted(started);
+    onClose();
+  };
 
   return (
     <Modal
-      title="Add a project"
+      title="Add projects"
       onClose={onClose}
+      busy={starting}
+      wide
       footer={
         <>
-          <button type="button" className="button" onClick={onClose}>
-            {busy ? "Hide" : "Cancel"}
+          <button type="button" className="button" onClick={onClose} disabled={starting}>
+            Cancel
           </button>
           <button
             type="submit"
             form="add-form"
             className="button button-primary"
-            disabled={!ready || blocked || busy || !message.trim()}
+            disabled={shareable.length === 0 || checking || starting || !message.trim()}
           >
             <Send aria-hidden size={18} />
-            Share as version 1
+            Share {plural(shareable.length, "project")}
           </button>
         </>
       }
@@ -56,62 +121,55 @@ export function AddProjectDialog({
         id="add-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!chosen) return;
-          operation.start(
-            (onProgress) => engine.addProject(register.id, chosen, message.trim(), onProgress),
-            {
-              message: (project) => `${project.name} is shared with ${register.name}.`,
-              then: (project) => {
-                onClose();
-                navigate({ screen: "register", registerId: register.id, projectId: project.id });
-              },
-            },
-            (error) => `Couldn’t add ${chosen}. ${errorMessage(error)}`,
-          );
+          void share();
         }}
       >
         <p>
-          Projects are folders inside <span className="path">{register.folder}</span>. Choose one to
-          share with everyone in {register.name}.
+          Projects are folders inside <span className="path">{register.folder}</span>. Choose the
+          ones to share with everyone in {register.name}. Each becomes a project of its own.
         </p>
         {folders.state !== "ready" ? (
           <Skeleton lines={2} />
-        ) : folders.data.length === 0 ? (
+        ) : all.length === 0 ? (
           <Notice tone="info" icon={FolderOpen}>
             Every folder there is already shared. Move or copy a project folder into it in{" "}
             {fileManagerName}, and it shows up here.
           </Notice>
         ) : (
-          <fieldset className="choice-list" disabled={busy}>
-            <legend className="field-label">Folder</legend>
-            {folders.data.map((folder) => (
-              <label
+          <fieldset className="choice-list" disabled={starting}>
+            <legend className="field-label">Folders</legend>
+            {all.length > 1 && (
+              <ChooseAll
+                count={all.length}
+                chosen={ticked.length}
+                onChange={(on) => {
+                  choose(
+                    all.map((folder) => folder.name),
+                    on,
+                  );
+                }}
+              />
+            )}
+            {all.map((folder) => (
+              <FolderChoice
                 key={folder.name}
-                className={chosen === folder.name ? "option selected" : "option"}
-              >
-                <input
-                  type="radio"
-                  name="folder"
-                  value={folder.name}
-                  checked={chosen === folder.name}
-                  onChange={() => {
-                    setChosen(folder.name);
-                  }}
-                />
-                <Folder aria-hidden size={18} />
-                <span>
-                  <strong>{folder.name}</strong>
-                  <span className="muted small">
-                    {plural(folder.fileCount, "file")} · {formatSize(folder.sizeBytes)}
-                  </span>
-                </span>
-              </label>
+                folder={folder}
+                chosen={chosen.has(folder.name)}
+                check={chosen.has(folder.name) ? checkOf(folder) : undefined}
+                onChange={(on) => {
+                  choose([folder.name], on);
+                }}
+              />
             ))}
           </fieldset>
         )}
-        {blocked && ready && <ProblemList problems={ready.problems} />}
-        {ready && !blocked && <ProfileNotes warnings={ready.warnings} liveSets={ready.liveSets} />}
-        {chosen && !blocked && (
+        {leftOut > 0 && (
+          <p className="muted small">
+            {leftOut === 1 ? "One folder is" : `${leftOut} folders are`} left out until their files
+            are sorted out. The others are shared.
+          </p>
+        )}
+        {ticked.length > 0 && (
           <div className="field">
             <label className="field-label" htmlFor={messageId}>
               A note for the first version
@@ -120,22 +178,110 @@ export function AddProjectDialog({
               id={messageId}
               type="text"
               value={message}
-              disabled={busy}
+              disabled={starting}
               onChange={(event) => {
                 setMessage(event.target.value);
               }}
             />
+            {ticked.length > 1 && (
+              <span className="muted small">The same note goes with each project.</span>
+            )}
           </div>
         )}
-        {operation.running && (
-          <ProgressBar progress={operation.running.progress} label="Adding the project" />
-        )}
-        {operation.error !== null && (
+        {error !== null && (
           <Notice tone="problem" icon={CircleAlert}>
-            {errorMessage(operation.error)}
+            {errorMessage(error)}
           </Notice>
         )}
       </form>
     </Modal>
   );
+}
+
+function ChooseAll({
+  count,
+  chosen,
+  onChange,
+}: {
+  count: number;
+  chosen: number;
+  onChange: (on: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = chosen > 0 && chosen < count;
+  }, [chosen, count]);
+  return (
+    <label className="option">
+      <input
+        ref={ref}
+        type="checkbox"
+        checked={chosen === count}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+      />
+      <span>
+        <strong>All {count} folders</strong>
+      </span>
+    </label>
+  );
+}
+
+function FolderChoice({
+  folder,
+  chosen,
+  check,
+  onChange,
+}: {
+  folder: NewFolder;
+  chosen: boolean;
+  check?: Live<SharePreview>;
+  onChange: (on: boolean) => void;
+}) {
+  const ready = check?.state === "ready" ? check.data : null;
+  const blocked = Boolean(ready && ready.problems.length > 0);
+  const live = ready ? newestLive(ready.liveSets) : null;
+  const size =
+    `${plural(folder.fileCount, "file")} · ${formatSize(folder.sizeBytes)}` +
+    (live ? ` · Saved with Live ${live}` : "");
+  const state =
+    check?.state === "loading"
+      ? " · Checking its files…"
+      : check?.state === "error"
+        ? ` · Can’t be checked: ${errorMessage(check.error)}`
+        : blocked
+          ? " · Left out: some files need attention"
+          : "";
+  return (
+    <>
+      <label className={chosen ? "option selected" : "option"}>
+        <input
+          type="checkbox"
+          checked={chosen}
+          onChange={(event) => {
+            onChange(event.target.checked);
+          }}
+        />
+        <Folder aria-hidden size={18} />
+        <span>
+          <strong>{folder.name}</strong>
+          <span className="muted small">
+            {size}
+            {state}
+          </span>
+        </span>
+      </label>
+      {ready && blocked && <ProblemList problems={ready.problems} />}
+      {ready && !blocked && <ProfileNotes warnings={ready.warnings} liveSets={[]} />}
+    </>
+  );
+}
+
+/** Members with an older Live cannot open the folder's newest set. */
+function newestLive(sets: LiveSetInfo[]): string | null {
+  const versions = sets.flatMap((set) => (set.savedWith ? [set.savedWith] : []));
+  versions.sort((a, b) => b.major - a.major || b.minor - a.minor || b.patch - a.patch);
+  const newest = versions[0];
+  return newest ? `${newest.major}.${newest.minor}.${newest.patch}` : null;
 }

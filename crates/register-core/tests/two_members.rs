@@ -316,3 +316,50 @@ async fn a_project_folder_that_is_a_link_is_listed_as_unavailable_next_to_the_ot
         ]
     );
 }
+
+#[tokio::test]
+async fn a_folder_being_added_is_listed_apart_until_its_first_version_exists() {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = Engine::new(Arc::new(MemoryKeychain::default()), provider)
+        .create_register(&setup, "Band", "Kim", folder.path())
+        .await
+        .unwrap();
+    write(folder.path(), "Song/Song.als", "song");
+
+    let adding = kim.start_add("Song", "first").await.unwrap();
+
+    let list = kim.projects().await.unwrap();
+    assert_eq!(list.projects, []);
+    let listed: Vec<_> = (list.adding.iter())
+        .map(|a| (a.id, a.name.as_str(), a.message.as_str()))
+        .collect();
+    assert_eq!(listed, [(adding.id, "Song", "first")]);
+    assert_eq!(kim.new_folders().await.unwrap(), []);
+    assert!(matches!(
+        kim.project(adding.id).await,
+        Err(Error::ProjectNotFound)
+    ));
+    let reported = Mutex::new(Vec::new());
+    let shared = kim
+        .continue_add(adding.id, &|p| reported.lock().unwrap().push(p.phase))
+        .await
+        .unwrap();
+    let mut phases = reported.into_inner().unwrap();
+    phases.dedup();
+    assert_eq!(
+        phases,
+        [
+            Phase::Waiting,
+            Phase::Preparing,
+            Phase::Uploading,
+            Phase::Finishing
+        ]
+    );
+    let list = kim.projects().await.unwrap();
+    assert_eq!((list.projects[0].id, list.adding.len()), (shared.id, 0));
+}

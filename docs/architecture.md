@@ -68,6 +68,7 @@ clock/<ulid>.json                     written and deleted again to read the stor
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     pending.json            a config not confirmed yet: a register being created or a member joining again
     projects/<id>.json      checked-out version, version being published, scan cache
+    adding/<id>.json        a folder being shared for the first time and the note for its version 1
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
     staging/<project id>/…  verified content waiting to be moved into a project folder; removed
@@ -129,6 +130,40 @@ folder swapped for a link in the microseconds between them is still followed
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.
+  It takes two steps. The first assigns the id and records the folder and the note in
+  `.register/adding/<id>.json`; nothing is stored yet. The record only claims the folder, which
+  is then not offered or added again and no download goes into it. It is not a project, for
+  anyone: the project list, the activity monitor and every operation on projects read
+  `projects/` and the storage, so they do not see it, and the app lists it apart as being added.
+  The second step scans the folder, checks the name again, uploads the content and creates v1
+  like a publish (recorded as being published first), then removes the record. Adding the
+  folder again while its record exists continues that add. Adds take turns, one at a time per
+  register in a process: one upload already moves several files at once and fills a home
+  connection, so a second would only make the first finish later.
+
+  An add that stops part way (the app closed, the connection lost, a failed request) keeps its
+  record, and the app shows it as not finished. Continuing it uploads only content that is not
+  stored under `blobs/<id>/` yet, because every upload checks that first; a create whose outcome
+  never arrived is settled as for any publish. Until its upload is done, an add can be
+  cancelled: the upload stops where it is, the record is removed, and the folder is not
+  touched. Once the upload is done it finishes. Content an add uploaded before it was cancelled
+  (or abandoned) stays under `blobs/<id>/`: no record refers to it, no app deletes it
+  (invariant 1), and adding the folder again gets a new id and uploads everything again. A large
+  file cut off in the middle leaves an unfinished multipart upload, which the Google Cloud
+  bucket's lifecycle rule aborts after 7 days.
+
+  A cancel waits for the project's lock, which the add holds from its scan until version 1 is
+  recorded, so it answers only once the add has stopped or finished; an add already creating
+  its version finishes, and the cancel reports the project as shared.
+
+  Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
+  add unfinished, it offers the folder as new, and adding it there makes a project under another
+  id; the newer copy then refuses to finish its own add because the name is taken, and the
+  person cancels it. A download from 0.1.0 into that folder name goes ahead only where the folder
+  is empty or holds just that version's files, as for any folder. Nothing on this computer is
+  lost either way: 0.1.0 never deletes or replaces files because of `adding/`, and the content
+  the unfinished add uploaded stays unreferenced in the storage, like a cancelled one's. Other
+  computers never see `adding/`.
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
   download leaves it).
@@ -469,6 +504,16 @@ member to revoke when that fails too. Only the owner sees the People screen, whe
 are invited and their access removed. The trash retention chosen when creating a register is written as its first
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.
+
+Adding projects, sharing changes, getting the latest version, restoring and downloading run in
+the background: their dialog closes when they start, and the project's row and panel show the
+progress, how much is left and, once a transfer has run for 20 seconds, a coarse time left from
+the speed of the last minute, leaving out its first 10 seconds, in which content that was already
+stored counts as sent at once. Several folders can be added at once with one note; those
+whose files need attention are left out. Folders being added are listed apart, from their
+records, as sharing, waiting their turn, not finished or failed, with Continue or Try again and
+Cancel on their panel. A failure stays on the project's panel with Try again until it is
+retried or dismissed; when someone shared first, the panel offers the latest version instead.
 
 Each open register runs one activity monitor; its updates and the progress of transfers reach the
 window through Tauri channels. Polling slows to every five minutes while the window is in the

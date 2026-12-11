@@ -66,3 +66,13 @@ that member's folder too and their window says both of you are changing it. Shar
 window and the other tells about the new version. While a window is in the background, it also
 uses the system's notifications (each trial window looks in every minute while in front, every
 five minutes behind).
+
+## Licence
+
+Copyright (C) 2026 mcschmitz
+
+Register is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License, version 3, as published by the Free Software Foundation. It is
+distributed in the hope that it will be useful, but without any warranty; without even the
+implied warranty of merchantability or fitness for a particular purpose. See
+[LICENSE](LICENSE) for the full text.

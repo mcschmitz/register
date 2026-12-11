@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   cancelled without touching its folder, and one that stopped part way (Register closed, the
   connection lost) can be continued without sending its files again. When something fails, the
   project's page says so and offers to try again.
+- Register is free software now, published under the GNU General Public License, version 3.
 
 ## [0.1.0] - 2026-12-10
 

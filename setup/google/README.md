@@ -117,7 +117,8 @@ which narrower owner key Google allows. Today's key can grant any role on the bu
 keys for every account in the project, its own included (see "A lost or leaked owner key" in
 `docs/threat-model.md`). The script tries, each with a pass/fail line:
 
-- key creation on the project with a condition that matches only `m-…` accounts;
+- key creation and account deletion on the project with a condition that matches only `m-…`
+  accounts;
 - key creation granted on single accounts, and whether the right to set that up for new accounts
   can be turned on the owner account itself;
 - changing the bucket's access with a condition that allows granting only the member role;
@@ -141,7 +142,9 @@ It asks before it creates anything. It works only in a new project named
 there are several), and deletes the project when it ends, also after an error or Ctrl-C. Google
 keeps a deleted project for 30 days. If Cloud Shell disconnects first, delete the project with the
 command the script printed at the start. A run takes about 30 to 45 minutes, at most about 90,
-most of it waiting for access changes to apply, and costs well under a cent. Key files and tokens
+most of it waiting for access changes to apply (it says when it waits), and costs well under a
+cent. Every test account works in a gcloud configuration of its own, and the script stops if one
+does not act as its account, so no test can run as you by mistake. Key files and tokens
 stay in a temporary folder and are never printed. At the end it prints a block to send back, with
 the test results and the throwaway project's name.
 

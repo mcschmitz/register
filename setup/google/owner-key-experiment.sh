@@ -80,8 +80,8 @@ cleanup() {
   local status=$?
   set +e
   trap - EXIT
-  # A second Ctrl-C must not stop the project from being deleted.
-  trap '' INT TERM
+  # Neither a second Ctrl-C nor a lost terminal may stop the project from being deleted.
+  trap '' INT TERM HUP
   report
   if $attempted && ours; then
     say "Deleting the throwaway project $project and everything in it. Please wait ..."
@@ -98,6 +98,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
+# Once the terminal is gone, writing to it must fail quietly instead of ending the run before the
+# trap above has deleted the project.
+trap '' PIPE
 
 record() { # VERDICT ID SENTENCE [DETAIL]
   local line
@@ -111,7 +115,7 @@ record() { # VERDICT ID SENTENCE [DETAIL]
 error_class() {
   local found
   found=$(grep -o -E "PERMISSION_DENIED|NOT_FOUND|FAILED_PRECONDITION|INVALID_ARGUMENT|ALREADY_EXISTS|UNAUTHENTICATED|RESOURCE_EXHAUSTED|invalid_grant|AccessDenied|PreconditionFailed|HTTPError [0-9]{3}|HTTP [0-9]{3}|Permission '[a-zA-Z0-9.]+'" "$work/err" 2>/dev/null |
-    awk '!seen[$0]++' | head -n 3 | paste -s -d ' ' - || true)
+    awk '!seen[$0]++' 2>/dev/null | head -n 3 | paste -s -d ' ' - || true)
   if grep -q -i 'deny polic' "$work/err" 2>/dev/null; then
     found="$found, by a deny policy"
   fi
@@ -133,13 +137,17 @@ try() { "$@" >"$work/out" 2>"$work/err"; }
 # Tries CMD every 15 seconds until it succeeds or DEADLINE (seconds since 1970) has passed.
 # Sets waited to the seconds it took.
 until_ok() {
-  local deadline=$1 from
+  local deadline=$1 from told=false
   shift
   from=$(now)
   until try "$@"; do
     if [[ $(now) -ge $deadline ]]; then
       waited=$(($(now) - from))
       return 1
+    fi
+    if ! $told; then
+      echo "        waiting for Google, at most $(((deadline - $(now) + 59) / 60)) min ..."
+      told=true
     fi
     sleep 15
   done
@@ -159,16 +167,25 @@ sa() { printf 'serviceAccount:%s' "$(email "$1")"; }
 role() { printf 'projects/%s/roles/%s' "$project" "$1"; }
 
 # Runs gcloud as the test account NAME with its key, in a gcloud configuration of its own inside
-# the temporary folder, so your own Cloud Shell sign-in is neither used nor changed.
+# the temporary folder, so your own Cloud Shell sign-in is neither used nor changed. Settings
+# that would pick an account or a token over the configuration's are left out.
 as() {
   local name=$1
   shift
-  CLOUDSDK_CONFIG="$work/gcloud-$name" gcloud --quiet --verbosity=error "$@"
+  env -u CLOUDSDK_CORE_ACCOUNT -u CLOUDSDK_AUTH_ACCESS_TOKEN_FILE \
+    -u CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT CLOUDSDK_CONFIG="$work/gcloud-$name" \
+    gcloud --quiet --verbosity=error "$@"
 }
 
-sign_in() { # NAME [CONFIG]: signs NAME in with its key file, in configuration CONFIG (or NAME)
-  CLOUDSDK_CONFIG="$work/gcloud-${2:-$1}" gcloud auth activate-service-account \
-    --key-file="$work/keys/$1.json" --quiet >/dev/null 2>&1
+# Signs NAME in with its key file, in configuration CONFIG (or NAME), and stops the run unless
+# that configuration then acts as NAME: otherwise its calls would run as you and mean nothing.
+sign_in() { # NAME [CONFIG]
+  local config=${2:-$1} active
+  as "$config" auth activate-service-account --key-file="$work/keys/$1.json" >/dev/null 2>"$work/err" ||
+    stop "Could not sign in test account $1 with its key."
+  active=$(as "$config" auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
+  [[ "$active" == "$(email "$1")" ]] ||
+    stop "A test configuration does not act as test account $1, so its results would mean nothing."
 }
 
 # Writes an access token for NAME as a header line to FILE, for curl. Never printed.
@@ -280,7 +297,7 @@ file_work() {
   step="upload a part"
   http "$work/auth-files" PUT "$base/experiment/big?partNumber=1&uploadId=$upload" \
     --data-binary @"$work/hello.txt" || return 1
-  etag=$(tr -d '\r' <"$work/headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' | head -n 1)
+  etag=$(tr -d '\r' <"$work/headers" | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' 2>/dev/null | head -n 1)
   step="finish an upload in parts"
   http "$work/auth-files" POST "$base/experiment/big?uploadId=$upload" \
     -H 'Content-Type: application/xml' \
@@ -309,10 +326,8 @@ list_with() { # AUTH_FILE
   http "$1" GET "https://storage.googleapis.com/$bucket?list-type=2&max-keys=1"
 }
 
-# A token from the member key, which has been deleted: signs in afresh and lists files.
+# A new token from the member key, which has been deleted, signed in afresh, and a listing with it.
 fresh_access() {
-  rm -rf "$work/gcloud-fresh"
-  sign_in m-slot-one fresh || return 1
   token_for fresh "$work/auth-fresh" || return 1
   list_with "$work/auth-fresh"
 }
@@ -372,6 +387,7 @@ make_role registerBucket storage.buckets.get,storage.buckets.getIamPolicy,storag
 make_role registerMemberFiles storage.objects.get,storage.objects.list,storage.objects.create,storage.objects.delete,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts
 # Pieces of the narrower setups under test.
 make_role expKeyCreate iam.serviceAccountKeys.create
+make_role expMemberAccounts iam.serviceAccountKeys.create,iam.serviceAccounts.delete
 make_role expKeyManage iam.serviceAccountKeys.create,iam.serviceAccountKeys.delete,iam.serviceAccountKeys.get,iam.serviceAccountKeys.list,iam.serviceAccounts.get,iam.serviceAccounts.update,iam.serviceAccounts.disable,iam.serviceAccounts.enable
 make_role expAccountCreate iam.serviceAccounts.create,iam.serviceAccounts.get
 make_role expAccountPolicy iam.serviceAccounts.getIamPolicy,iam.serviceAccounts.setIamPolicy
@@ -385,11 +401,13 @@ say "Creating test accounts ..."
 cond_forms="ctl proj any cont type uid"
 actors="register-admin probe-peracct probe-setiam probe-grants probe-grants-ctl probe-control slot-admin"
 for form in $cond_forms; do actors="$actors probe-cond-$form"; done
-for account in m-member-one m-slot-one $actors; do
+# Only for the deletion tests, so no other test loses an account it needs.
+spares="m-spare-ctl m-spare-proj m-spare-any m-spare-cont spare-proj spare-any spare-cont"
+for account in m-member-one m-slot-one $spares $actors; do
   try gcloud iam service-accounts create "$account" --project="$project" \
     --display-name="Experiment $account" --quiet || stop "Could not create account $account."
 done
-for account in m-member-one m-slot-one $actors; do
+for account in m-member-one m-slot-one $spares $actors; do
   until_ok "$(later 180)" gcloud iam service-accounts describe "$(email "$account")" \
     --project="$project" || stop "Account $account did not appear."
 done
@@ -401,7 +419,7 @@ for account in $actors; do
   until_ok "$(later 120)" gcloud iam service-accounts keys create "$work/keys/$account.json" \
     --iam-account="$(email "$account")" --project="$project" --quiet ||
     stop "Google refused to make a key. If your account belongs to a company or school, it may not allow keys."
-  sign_in "$account" || stop "Could not sign in a test account with its key."
+  sign_in "$account"
 done
 
 say "Granting access ..."
@@ -411,8 +429,9 @@ for target in "$bucket" "$deny_bucket"; do
   grant_bucket "$target" "$(sa register-admin)" "$(role registerBucket)" || stop "Could not grant today's roles."
 done
 
-# A: key creation on the project, limited by a condition on the account's name. "ctl" always
-# holds; "type" and "uid" only show what Google puts into the account's type and name.
+# A: key creation and account deletion on the project, limited by a condition on the account's
+# name. "ctl" always holds; "type" and "uid" only show what Google puts into the account's type
+# and name.
 cond_expression() {
   case "$1" in
     ctl) echo "request.time > timestamp('2020-01-01T00:00:00Z')" ;;
@@ -426,7 +445,7 @@ cond_expression() {
 # Google's error, when it does not take a condition, goes to cond-FORM.refused.
 for form in $cond_forms; do
   make_condition "$work/cond-$form.json" "experiment $form" "$(cond_expression "$form")"
-  if ! grant_project "$(sa "probe-cond-$form")" "$(role expKeyCreate)" "$work/cond-$form.json" 60; then
+  if ! grant_project "$(sa "probe-cond-$form")" "$(role expMemberAccounts)" "$work/cond-$form.json" 60; then
     error_class >"$work/cond-$form.refused"
   fi
 done
@@ -583,6 +602,41 @@ for form in type uid; do
   fi
 done
 
+# Deleting accounts under the same conditions, on the spare accounts. No probe deletes itself.
+sentence="Control: deleting accounts granted with a condition that always holds works"
+delete_applied=false
+if [[ -n "$(condition_refused ctl)" ]]; then
+  record UNCLEAR A6 "$sentence" "Google refused the condition: $(condition_refused ctl)"
+elif until_ok "$(at_least "$deadline")" as probe-cond-ctl iam service-accounts delete \
+  "$(email m-spare-ctl)" --project="$project"; then
+  record PASS A6 "$sentence"
+  delete_applied=true
+else
+  record UNCLEAR A6 "$sentence" "$(error_class) for ${waited}s"
+fi
+for form in proj any cont; do
+  case "$form" in
+    proj) id=A7 ;;
+    any) id=A8 ;;
+    cont) id=A9 ;;
+  esac
+  sentence="Deleting accounts with the condition $(cond_expression "$form") works for member accounts only"
+  if [[ -n "$(condition_refused "$form")" ]]; then
+    record FAIL "$id" "$sentence" "Google refused the condition: $(condition_refused "$form")"
+  elif ! $delete_applied; then
+    record UNCLEAR "$id" "$sentence" "the control never worked"
+  elif ! until_ok "$(at_least "$deadline")" as "probe-cond-$form" iam service-accounts delete \
+    "$(email "m-spare-$form")" --project="$project"; then
+    record FAIL "$id" "$sentence" "it could not delete even a member account: $(error_class)"
+  elif try as "probe-cond-$form" iam service-accounts delete "$(email "spare-$form")" --project="$project"; then
+    record FAIL "$id" "$sentence" "it also deleted an account that is not a member's"
+  elif refused; then
+    record PASS "$id" "$sentence"
+  else
+    record UNCLEAR "$id" "$sentence" "$(error_class)"
+  fi
+done
+
 # --- B: key creation granted on one account ---------------------------------------------------
 
 if until_ok "$deadline" key_for probe-peracct m-member-one; then
@@ -644,7 +698,8 @@ slot_key=false
 if until_ok "$deadline" as slot-admin iam service-accounts keys create "$work/keys/m-slot-one.json" \
   --iam-account="$(email m-slot-one)" --project="$project"; then
   record PASS S1 "$sentence" "after ${waited}s"
-  sign_in m-slot-one && slot_key=true
+  sign_in m-slot-one
+  slot_key=true
 else
   record FAIL S1 "$sentence" "$(error_class) for ${waited}s"
 fi
@@ -799,6 +854,7 @@ fi
 deny_created=$(now)
 
 sentence="The deny policy stops the owner key, holding a broad role, from changing bucket settings"
+d2=UNCLEAR
 if ! $deny; then
   record UNCLEAR D2 "$sentence" "no deny policy"
 elif ! $control_ready; then
@@ -806,6 +862,7 @@ elif ! $control_ready; then
 else
   verdict=FAIL
   detail="still allowed after $((apply_wait / 60)) min"
+  echo "        waiting for the deny policy to apply, at most $((apply_wait / 60)) min ..."
   while [[ $(now) -lt $((deny_created + apply_wait)) ]]; do
     if ! try label_update register-admin owner-key-again && refused; then
       class="$(error_class)"
@@ -822,17 +879,7 @@ else
     sleep 20
   done
   record "$verdict" D2 "$sentence" "$detail"
-fi
-
-sentence="...and from deleting the bucket"
-if ! $deny; then
-  record UNCLEAR D3 "$sentence" "no deny policy"
-elif try as register-admin storage buckets delete "gs://$deny_bucket"; then
-  record FAIL D3 "$sentence" "the bucket is gone"
-elif refused; then
-  record PASS D3 "$sentence" "$(error_class)"
-else
-  record UNCLEAR D3 "$sentence" "$(error_class)"
+  d2=$verdict
 fi
 
 sentence="...while your own Google user can still change the bucket's settings"
@@ -842,6 +889,19 @@ elif try gcloud storage buckets update "gs://$deny_bucket" --soft-delete-duratio
   record PASS D4 "$sentence"
 else
   record FAIL D4 "$sentence" "$(error_class)"
+fi
+
+# Only once D2 showed the policy at work: otherwise the owner key, holding a broad role, would
+# really delete the bucket.
+sentence="...and from deleting the bucket"
+if [[ "$d2" != PASS ]]; then
+  record UNCLEAR D3 "$sentence" "D2 did not pass"
+elif try as register-admin storage buckets delete "gs://$deny_bucket"; then
+  record FAIL D3 "$sentence" "the bucket is gone"
+elif refused; then
+  record PASS D3 "$sentence" "$(error_class)"
+else
+  record UNCLEAR D3 "$sentence" "$(error_class)"
 fi
 
 # --- S, continued: removing a member by deleting their key ------------------------------------
@@ -871,10 +931,20 @@ else
   deleted=$(now)
 
   fresh_ended=
+  fresh_unclear=
   early_ended=
+  echo "        watching for 5 min how soon the deleted key stops working ..."
   while [[ $(now) -lt $((deleted + 300)) ]]; do
-    if [[ -z "$fresh_ended" ]] && ! try fresh_access; then
-      fresh_ended="$(($(now) - deleted))s after deleting; $(error_class)"
+    if [[ -z "$fresh_ended" ]]; then
+      rm -rf "$work/gcloud-fresh"
+      sign_in m-slot-one fresh
+      if ! try fresh_access; then
+        if grep -q -E 'invalid_grant|HTTP 40[13]' "$work/err"; then
+          fresh_ended="$(($(now) - deleted))s after deleting; $(error_class)"
+        else
+          fresh_unclear="$(error_class)"
+        fi
+      fi
     fi
     if [[ -z "$early_ended" ]] && early_access_ended; then
       early_ended=$(($(now) - deleted))
@@ -884,6 +954,8 @@ else
   done
   if [[ -n "$fresh_ended" ]]; then
     record PASS S9 "A deleted member key gets no new access" "$fresh_ended"
+  elif [[ -n "$fresh_unclear" ]]; then
+    record UNCLEAR S9 "A deleted member key gets no new access" "failed, but not as a refusal: $fresh_unclear"
   else
     record FAIL S9 "A deleted member key gets no new access" "it still did after 5 min"
   fi

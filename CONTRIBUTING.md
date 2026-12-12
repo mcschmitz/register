@@ -75,6 +75,9 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 - Text people see in the app avoids Git words (commit, push, pull, merge, branch) and cloud
   jargon (bucket, blob, credential). Say "share", "version", "storage", "access".
 - Never log, print or serialize keys, setup codes or invite codes.
+- Keep private conversations, prompts and session links out of commits, pull requests, issues
+  and comments. Check screenshots and pasted output for personal details before sharing.
+  You can credit an AI tool by name.
 - Documentation does not point to issue or pull request numbers unless nothing else can say it;
   describe the thing instead.
 

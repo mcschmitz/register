@@ -26,8 +26,11 @@ does not exist*.
 
 ## Remote layout
 
-All keys live under the register's prefix. **Apps only ever create objects and never overwrite
-one; they delete only when erasing.**
+All keys live under the register's prefix. Invariant 1 requires create-only writes and limits
+deletion to erased projects and the app's own clock objects. Version records use conditional
+creation. There is a known gap for file content over 32 MiB. The app checks for an existing
+object before starting a multipart upload and verifies the hash before finishing, but the
+finish cannot exclude another write in between. See [the threat model](threat-model.md).
 
 ```
 register.json                         written once by the owner: {format, id, name}
@@ -292,7 +295,7 @@ folder swapped for a link in the microseconds between them is still followed
   never for a folder another project's record claims; from folder listings only, stopping at the first entry a scan would list or report, links and
   names that cannot be shared included; an empty folder still downloads as before). Comparing it is an Update from a version with no files: `B` is
   empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
-  By the table above, a path only in `R` is taken (added, never read as removed by the person),
+  Under the update rules below, a path only in `R` is taken (added, never read as removed by the person),
   a path only in `L` stays as an unshared change, the same content on both sides needs nothing,
   and a path both have with different content is a conflict, settled per path with the same
   choices and conflict names. The comparison reads every file once, reports each file's size
@@ -342,7 +345,7 @@ folder swapped for a link in the microseconds between them is still followed
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
-  record. If the create fails, run Update and let the user publish again. Add project checks
+  record. If someone else shared first, offer Update and let the user publish again. Add project checks
   the same way; restore builds its record and checks it before it changes the folder. The limit
   covers the whole record, so a long note counts too: when the record would fit with a
   one-byte note (the shortest the app accepts), the message asks for a shorter note instead of
@@ -352,7 +355,7 @@ folder swapped for a link in the microseconds between them is still followed
   - `R == B` → keep the local file; it stays an unpublished change.
   - `L == R` → nothing to do.
   - all three differ → conflict. Default resolution keeps both: `R`'s file takes the path, the
-    local file is renamed `name (conflict, <member>, <date>).ext`, numbered if that name is
+    local file is renamed `name (conflict, <local member>, <date>).ext`, numbered if that name is
     taken. When only one side still has a file, keeping both keeps that file. The user may instead
     pick one. Project files such as `.als` are opaque binaries; there is no content merge.
 

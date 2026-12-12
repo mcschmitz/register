@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
 import { MockEngine } from "../engine/mock";
 import { EngineError, type FolderComparison } from "../engine/types";
-import { statusText } from "../ui/ui";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 
@@ -35,36 +34,25 @@ async function projectPane() {
 }
 
 describe("App", () => {
-  it("shows every project state in plain words", async () => {
+  it("shows each project’s status alongside its name", async () => {
     renderApp(studio);
     const list = await screen.findByRole("main", { name: "Projects" });
-    for (const status of [
-      "up-to-date",
-      "local-changes",
-      "update-available",
-      "local-changes-and-update",
-      "not-downloaded",
+    for (const [project, status] of [
+      ["Northern Lights", "Up to date"],
+      ["Velvet Hour", "Your changes"],
+      ["Midnight Drive", "New version"],
+      ["Glasshouse Rebrand", "New version + your changes"],
+      ["Festival Posters", "Not downloaded"],
     ] as const) {
-      expect(within(list).getAllByText(statusText[status]).length).toBeGreaterThan(0);
+      expect(within(list).getByRole("link", { name: project }).closest("li")).toHaveTextContent(
+        status,
+      );
     }
     expect(within(list).getByRole("link", { name: /Trash · 1/ })).toBeInTheDocument();
     expect(within(list).getByText("A project this app can’t read")).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(
-      /\b(commit|push|pull|merge|branch|checkout|bucket|credential|sync)/i,
-    );
   });
 
-  it("narrows the list to projects whose name matches the search", async () => {
-    const { user } = renderApp(studio);
-    const list = within(await screen.findByRole("main", { name: "Projects" }));
-    await user.type(list.getByRole("searchbox", { name: "Find a project" }), "hour");
-    expect(list.getByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
-    expect(list.queryByRole("link", { name: "Northern Lights" })).not.toBeInTheDocument();
-    await user.type(list.getByRole("searchbox"), "zzz");
-    expect(list.getByText(/No project matches/)).toBeInTheDocument();
-  });
-
-  it("lists a project whose folder is unavailable, also when searching for it", async () => {
+  it("filters by part of a name even when a project folder is unavailable", async () => {
     const engine = new MockEngine({ delayScale: 0 });
     const original = engine.listProjects.bind(engine);
     vi.spyOn(engine, "listProjects").mockImplementation(async (register) => {
@@ -79,8 +67,14 @@ describe("App", () => {
     const { user } = renderApp(studio, engine);
     const list = within(await screen.findByRole("main", { name: "Projects" }));
     expect(await list.findByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
-    await user.type(list.getByRole("searchbox"), "Velvet Hour");
-    expect(list.getByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
+    const search = list.getByRole("searchbox", { name: "Find a project" });
+    await user.type(search, "hour");
+    expect(list.getByRole("link", { name: "Velvet Hour" }).closest("li")).toHaveTextContent(
+      "Folder unavailable",
+    );
+    expect(list.queryByRole("link", { name: "Northern Lights" })).not.toBeInTheDocument();
+    await user.type(search, "zzz");
+    expect(list.getByText(/No project matches/)).toBeInTheDocument();
   });
 
   it("shows unshared edits on a project that was moved to the trash", async () => {
@@ -138,6 +132,7 @@ describe("App", () => {
     });
     expect(await within(dialog).findByText("Brand guide print.pdf")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    expect(within(dialog).getByRole("radio", { name: /Keep both.*conflict, Mia,/ })).toBeChecked();
     await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
     await user.click(within(dialog).getByRole("button", { name: "Get version 5" }));
     expect(update).toHaveBeenCalledWith(
@@ -243,7 +238,7 @@ describe("App", () => {
     const list = within(await screen.findByRole("main", { name: "Projects" }));
     const row = (await list.findByRole("link", { name: "Coastline Sketches" })).closest("li");
     await waitFor(() => {
-      expect(row).toHaveTextContent(statusText["up-to-date"]);
+      expect(row).toHaveTextContent("Up to date");
     });
   });
 

@@ -43,6 +43,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- When one person removes a file and another changes it, the choices now explain which
+  file stays, what keeps its name and when a backup is made.
 - Renaming, moving or deleting a downloaded project's folder no longer stops the whole project
   list from loading. That project now shows *Folder missing*, explains what happened and offers
   to download it again; giving the folder its old name back picks it up again. *Add projects*

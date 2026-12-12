@@ -6,8 +6,8 @@
 // relative to the project folder. Absent values are `null`.
 
 export type RegisterId = string;
-export type ProjectId = string;
-export type MemberId = string;
+type ProjectId = string;
+type MemberId = string;
 
 export interface Member {
   id: MemberId;
@@ -172,7 +172,7 @@ export interface ProjectDetail extends ProjectSummary {
   problems: FileProblem[];
 }
 
-export type FileChangeKind = "added" | "changed" | "removed";
+type FileChangeKind = "added" | "changed" | "removed";
 
 export interface FileChange {
   path: string;
@@ -372,7 +372,7 @@ export interface InviteMade {
 export type InvitePart = "code" | "passphrase";
 
 /** Everything a project stores: all its versions and their files. Erasing it frees this. */
-export interface ProjectStorage {
+interface ProjectStorage {
   id: ProjectId;
   name: string;
   inTrash: boolean;
@@ -458,7 +458,7 @@ export type Notice =
   | { kind: "new-versions"; versions: SharedVersion[] };
 
 /** Where a clicked system notification leads; no register means the list of registers. */
-export interface NoticeTarget {
+interface NoticeTarget {
   register: RegisterId | null;
   project: ProjectId | null;
 }
@@ -479,7 +479,7 @@ export type EngineEvent =
   /** A system notification was clicked. */
   | { type: "show"; target: NoticeTarget };
 
-export type EngineErrorKind =
+type EngineErrorKind =
   | "newer-version-exists"
   | "blocked-by-files"
   | "offline"

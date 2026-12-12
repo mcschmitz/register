@@ -230,16 +230,10 @@ async fn adds_upload_one_at_a_time() {
     let song = alex.start_add("Song", "first").await.unwrap();
     let beat = alex.start_add("Beat", "first").await.unwrap();
     let song_turn = alex.add_turn(song).await.unwrap();
-    let waiting = tokio::spawn({
-        let alex = alex.clone();
-        async move { alex.add_turn(beat).await.map(drop) }
-    });
-
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!waiting.is_finished());
+    let mut waiting = std::pin::pin!(alex.add_turn(beat));
+    assert!(futures::poll!(&mut waiting).is_pending());
     drop(song_turn);
-
-    waiting.await.unwrap().unwrap();
+    waiting.await.unwrap();
 }
 
 #[tokio::test]

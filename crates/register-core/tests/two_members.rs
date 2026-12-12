@@ -582,7 +582,7 @@ async fn a_member_who_joins_with_their_own_copy_compares_it_and_shares_on_top() 
 /// Kim shares `files` as the Song project and Alex joins; the folders must outlive the test.
 async fn joined_after_sharing(
     files: &[(&str, &str)],
-) -> (Vec<tempfile::TempDir>, Register, ProjectId) {
+) -> (Vec<tempfile::TempDir>, Register, Register, ProjectId) {
     let bucket = tempfile::tempdir().unwrap();
     let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
         bucket: bucket.path().to_owned(),
@@ -603,12 +603,12 @@ async fn joined_after_sharing(
         .join_register(code.expose(), None, alexs.path())
         .await
         .unwrap();
-    (vec![bucket, kims, alexs], alex, song)
+    (vec![bucket, kims, alexs], kim, alex, song)
 }
 
 #[tokio::test]
 async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
-    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    let (_dirs, _, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
     let elsewhere = tempfile::tempdir().unwrap();
     write(elsewhere.path(), "take.wav", "ten bytes!");
     link_folder(elsewhere.path(), &alex.root().join("Song"));
@@ -633,7 +633,7 @@ async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
 #[tokio::test]
 async fn shared_files_a_folders_kind_would_ignore_are_added_and_stay_shared() {
     let shared = [("take.wav", "take"), ("take.wav.asd", "analysis")];
-    let (_dirs, alex, song) = joined_after_sharing(&shared).await;
+    let (_dirs, _, alex, song) = joined_after_sharing(&shared).await;
     write(alex.root(), "Song/Song.als", "alex 1");
 
     let compared = alex.compare_folder(song, None, &no_progress).await.unwrap();
@@ -659,7 +659,7 @@ async fn shared_files_a_folders_kind_would_ignore_are_added_and_stay_shared() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_folder_holding_only_what_blocks_a_scan_is_offered_for_comparison() {
-    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    let (_dirs, _, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
     std::fs::create_dir_all(alex.root().join("Song/Empty")).unwrap();
     let existing = || async { alex.projects().await.unwrap().projects[0].existing_folder };
     assert!(!existing().await);
@@ -675,8 +675,10 @@ async fn a_folder_holding_only_what_blocks_a_scan_is_offered_for_comparison() {
 
 #[tokio::test]
 async fn a_folder_back_with_other_files_is_compared_with_the_version_on_this_computer() {
-    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    let (_dirs, kim, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
     alex.download(song, &no_progress).await.unwrap();
+    write(kim.root(), "Song/Song.als", "kim 2");
+    kim.share(song, "second", &no_progress).await.unwrap();
     std::fs::remove_dir_all(alex.root().join("Song")).unwrap();
 
     let missing = alex.projects().await.unwrap().projects.remove(0);
@@ -695,13 +697,16 @@ async fn a_folder_back_with_other_files_is_compared_with_the_version_on_this_com
     assert!(!back.existing_folder);
     assert!(compared.folder_returned);
     assert_eq!(compared.target_version, 1);
-    assert_eq!(status(&alex, song).await, ProjectStatus::LocalChanges);
+    assert_eq!(
+        status(&alex, song).await,
+        ProjectStatus::LocalChangesAndUpdate
+    );
 }
 
 #[tokio::test]
 async fn a_kept_copy_of_a_kind_the_folder_ignores_stays_one_of_the_changes_and_is_shared() {
     let shared = [("take.wav", "take"), ("take.wav.asd", "kim's analysis")];
-    let (_dirs, alex, song) = joined_after_sharing(&shared).await;
+    let (_dirs, _, alex, song) = joined_after_sharing(&shared).await;
     write(alex.root(), "Song/Song.als", "alex 1");
     write(alex.root(), "Song/take.wav.asd", "alex's analysis");
 
@@ -723,7 +728,7 @@ async fn a_kept_copy_of_a_kind_the_folder_ignores_stays_one_of_the_changes_and_i
 
 #[tokio::test]
 async fn a_folder_differing_only_in_a_shared_file_its_kind_ignores_is_compared_not_replaced() {
-    let (_dirs, alex, song) = joined_after_sharing(&[("take.wav.asd", "kim's analysis")]).await;
+    let (_dirs, _, alex, song) = joined_after_sharing(&[("take.wav.asd", "kim's analysis")]).await;
     std::fs::create_dir_all(alex.root().join("Song/Ableton Project Info")).unwrap();
     write(alex.root(), "Song/take.wav.asd", "alex's analysis");
 
@@ -745,7 +750,7 @@ async fn a_folder_differing_only_in_a_shared_file_its_kind_ignores_is_compared_n
 
 #[tokio::test]
 async fn a_folder_holding_only_what_the_project_ignores_downloads_as_offered() {
-    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    let (_dirs, _, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
     write(alex.root(), "Song/take.wav.asd", "alex's analysis");
 
     let listed = alex.projects().await.unwrap().projects.remove(0);

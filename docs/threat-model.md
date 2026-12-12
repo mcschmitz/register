@@ -122,8 +122,9 @@ Malware running as the user.
   - Read the clipboard and the keys typed, so a passphrase entered there is lost too.
   - On the owner's computer, take the owner key.
 - **Prevents:**
-  - Keys never go into files, logs, error messages or version records, so backups, sync
-    tools and support logs do not carry them.
+  - Register keeps keys out of its configuration, logs, error messages and version records.
+    Setup and invite codes contain keys. A saved invite can travel with backups or synced
+    folders. Protect it with a passphrase and keep the passphrase separate.
   - Each key reaches only its own bucket.
 - **Not covered:**
   - Keys are not wiped from memory. Anything that can read the app's memory can read the
@@ -294,21 +295,22 @@ Only your own Google account can restore files; the owner key cannot.
    done
    ```
 
-2. **Restore the project's deleted files.** Run this without a pause before step 3: every
-   member's app deletes the files of an erased project again at its next pass.
+2. **Restore the project's deleted files.** For an erased project, first have everyone quit
+   Register, including you. An open app can erase the restored files again at its next pass.
 
    ```bash
    gcloud storage restore 'gs://BUCKET/projects/ID/**' 'gs://BUCKET/blobs/ID/**'
    ```
 
-   For a large project add `--async`. The console also shows deleted files: open the bucket
-   and choose "Show deleted data".
+   Wait for restoration to finish successfully for both paths before continuing. If you used
+   `--async`, wait for the background operation to complete. Confirm the version records and
+   file content are back. Leave the erased record in place if restoration is incomplete.
 3. **Delete the erased record** found in step 1:
    `gcloud storage rm gs://BUCKET/projects/ID/v/000000NN.json`.
 4. **Put the project back.** Restart Register on your computer, open the trash and put the
    project back at once. Until then it is in the trash past its date, and any member's next
-   pass erases it again; if that happens, repeat from step 1. Members who had Register open
-   see the project again after they restart it.
+   pass erases it again. If that happens, repeat from step 1. Once you see the project back
+   in the list, tell the other members they can start Register again.
 
 For files deleted some other way, step 2 alone brings them back.
 

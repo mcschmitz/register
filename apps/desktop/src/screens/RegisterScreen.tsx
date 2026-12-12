@@ -35,7 +35,7 @@ import { MemberAccessRefused, isMemberAccessRefused } from "./JoinAgain";
 import { OwnerAccessRefused, isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 import { Settings } from "./Settings";
 
-export type DialogRequest =
+type DialogRequest =
   | { kind: "add" | "invite" }
   | { kind: "cancel-add"; adding: AddingProject }
   | {

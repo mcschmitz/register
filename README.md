@@ -36,12 +36,13 @@ earlier version can be brought back. There is no Register server in between, and
 
 - **Share a version with a note.** Register lists what changed in your folder. Share it, and
   everyone gets it as the next version, with your note next to it.
-- **Keep the whole history.** Every version stays, with who shared it and when. Going back to an
-  earlier one shares it again as a new version, so nothing is lost.
+- **Keep the whole history.** Until a project is erased, you can see who shared each version
+  and when, and bring an earlier version back.
 - **See who is working on what.** The project list shows who has changes they have not shared
   yet, and Register tells you when you start changing a project someone else is changing too.
 - **Two people changed the same file.** Files like Live Sets cannot be combined, so Register
-  asks what to keep. The safe choice keeps both, side by side.
+  asks what to keep. **Keep both** puts your name on your copy. If one person removed the
+  file, the remaining copy keeps its original name.
 - **Add many projects at once** and keep working while they are sent; each project shows how far
   it got. *(Coming with the next version; 0.1.0 adds one project at a time.)*
 - **Join with the copy you already have.** Register compares your folder with the shared version
@@ -58,7 +59,7 @@ earlier version can be brought back. There is no Register server in between, and
 Each person's copy of Register talks straight to the owner's storage at Google, with its own
 key. There is no Register server and no Register account: the owner pays Google for the space,
 decides who gets in, and can take anyone's access away again. A file that did not change is
-stored once, however many versions contain it.
+stored once per project, however many versions contain it.
 
 [How Register works](docs/how-it-works.md) explains versions, sharing at the same time and the
 trash in more detail.
@@ -102,18 +103,18 @@ folder on one computer instead of at Google. Both need the source code; see
 
 - **It never throws away work nobody else has.** Before it replaces or removes a file with
   changes that were never shared, it moves the file to *Backups*.
-- **History is never rewritten.** Every version stays. Going back to an old one adds a new
-  version on top.
+- **Going back preserves history.** Restoring an older version adds a new one when the content
+  differs from the latest. Erasing a project removes its history.
 - **Nobody's sharing silently replaces yours.** When two people share at the same time, the
   second is told and gets the other version first. Where both changed the same file, they choose
   what to keep.
-- **A missing folder is never taken as deleted files.** When a project's folder is renamed,
-  moved or deleted, Register shares and changes nothing for it, and says how to get it back
-  (see *Renaming and moving* in the [user guide](docs/user-guide.md#everyday-use)), or lets you
-  keep its new name with *Use another folder*. A folder that turns up under its name with other
-  files, or that you point it to, is compared with what you had before it is used.
+- **Coming in the next version**, Register pauses sharing when it notices a missing project
+  folder. You can reconnect a renamed folder or compare a replacement with your last version.
+  In 0.1.0, keep the original folder name and location. See
+  [Renaming and moving](docs/user-guide.md#everyday-use).
 - **Every file it downloads is checked** against what was shared before it goes into your folder.
-- **Keys stay in your computer's password storage**, never in files, logs or shared versions.
+- **Register keeps its keys in your computer's password storage.** Setup and invite codes
+  contain keys too. Keep them private, including any invite you save as a file.
 
 And where its limits are:
 
@@ -139,9 +140,9 @@ Register itself is free. Google bills the owner directly for the storage, at Goo
 | Space the projects take | about $0.02 per GB a month |
 | Downloads | about $0.12 per GB |
 
-A register of 50 GB that people download 50 GB from each month costs about $7 a month. A small
-register stored in North America stays within Google's free allowance of 5 GB of space and
-100 GB of downloads a month. Members pay nothing. The details are in
+Before free allowances, storing 50 GB and downloading 50 GB in a month comes to about $7
+plus a small charge for requests. Google's [free allowance](https://cloud.google.com/storage/pricing)
+covers some usage in three US regions. Members pay nothing. See
 [setup/google/README.md](setup/google/README.md#what-it-costs).
 
 ## Building from source and contributing

@@ -35,6 +35,9 @@ moon toolchain plugins.
 - Documentation does not refer to issue or pull request numbers unless nothing else can say it:
   describe the thing instead.
 - Never log, print or serialize credentials or invite codes.
+- Keep prompts, transcripts, session links and private discussions out of tracked files,
+  commit messages, pull requests, issues and comments. Check generated text and screenshots
+  before sharing. AI attribution is welcome without a session link.
 - Every pull request runs the core and UI unit tests on Ubuntu when opened, reopened or
   updated with new commits. Pull requests targeting `main` also run full Linux, macOS and
   Windows checks and the storage emulator suite on Linux. Pushes to `development` and `main`

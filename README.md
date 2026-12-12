@@ -125,7 +125,8 @@ And where its limits are:
   the owner can restore them.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
-- Empty folders, and some file properties such as the executable flag, are not kept in a version.
+- Empty folders, and some file properties such as the executable flag, are not kept in a
+  version; the [user guide](docs/user-guide.md#everyday-use) says what that means.
 
 The [threat model](docs/threat-model.md) goes through who could do harm, what Register stops,
 and how the owner recovers.

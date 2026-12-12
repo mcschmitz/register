@@ -22,6 +22,8 @@ flowchart LR
 
 - **A version** is a small JSON record: its number, the project folder's name, who shared it,
   when, the note, and the list of files with each file's size and [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) hash.
+  Nothing else about a file is kept: not empty folders, the executable flag, extended attributes
+  or dates, so files arrive as new files with default permissions.
 - **File content** is stored once per project under its hash. A version that changes one sample
   in a project of a hundred files uploads just that sample; the other 99 are already there.
 - **Version records cannot overwrite one another.** File uploads over 32 MiB have a

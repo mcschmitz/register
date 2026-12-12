@@ -223,6 +223,16 @@ the background it uses your system's notifications too; you can turn those off i
 Register checks for news about once a minute while open, so it can take a minute or two to
 notice.
 
+**What a version does not keep.** A version holds each file's name and content, nothing around
+it. Empty folders, a file's *runnable* setting, tags and other extra information your system
+attaches to a file, and dates do not travel. So after a download:
+
+- An empty folder you want the others to get needs a file in it.
+- A script you run from a terminal needs to be made runnable again.
+- A file's original dates are not kept; it shows roughly when it arrived on your computer.
+
+Changing only one of these on a file does not count as a change, so there is nothing to share.
+
 **Ableton Live projects.** Register leaves out the files Live makes again by itself (`.asd`
 analysis files and Live's own backups) and warns before sharing when a set uses samples that are
 missing or lie outside the project folder, because the others would not get them. Use *Collect

@@ -69,6 +69,22 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
   [setup/google/README.md](setup/google/README.md#testing-against-a-real-bucket)). A plain
   `cargo test` skips both.
 
+## Dependency audits
+
+The [Dependency audit](.github/workflows/dependency-audit.yml) workflow checks the default
+branch every Monday and pull requests that change either lockfile or the workflow itself.
+You can also run it from Actions. To reproduce the checks locally, run these commands from
+the repository root with cargo-audit 0.23.0 installed.
+
+```sh
+cargo audit --file Cargo.lock --deny yanked
+pnpm audit
+```
+
+Known vulnerabilities and yanked Rust releases fail the checks. Unmaintained crates produce
+warnings. Trace a warning with `cargo tree --locked --workspace --target all -i CRATE` before
+deciding whether to replace a direct dependency or update a package that brings it in.
+
 ## Optional maintenance checks
 
 Run these from the repository root to compare two revisions with the same tools.

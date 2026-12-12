@@ -352,7 +352,8 @@ impl WorkingCopy {
         let (from, folder, local) = match self.checked_out().cloned() {
             Some(base) => {
                 known.extend(hashes(&base.files));
-                let scan = self.scan(rules).await?;
+                let rules = rules.keeping(source.files.iter().map(|file| &file.path));
+                let scan = self.scan(&rules).await?;
                 if !scan.problems.is_empty() {
                     return Err(VersionsError::Blocked(scan.problems));
                 }
@@ -410,7 +411,8 @@ impl WorkingCopy {
         if target.deleted {
             return Err(VersionsError::InTrash);
         }
-        let scan = self.scan(rules).await?;
+        let rules = rules.keeping(target.files.iter().map(|file| &file.path));
+        let scan = self.scan(&rules).await?;
         let folder = self.state.as_ref().map(|state| state.folder.clone());
         let folder = folder.ok_or(VersionsError::NotDownloaded)?;
         let plan = self.plan(
@@ -478,6 +480,13 @@ impl WorkingCopy {
         cache.extend(placed);
         self.record_checked_out(&prepared.folder, version.clone(), cache)
             .await?;
+        let copies = prepared.plan.copies.iter().map(|(_, copy)| copy.clone());
+        if let Some(state) = self.state.as_mut()
+            && !prepared.plan.copies.is_empty()
+        {
+            state.kept.extend(copies);
+            self.save().await?;
+        }
         remove_staging(&self.register.root, self.project).await?;
         Ok(Applied {
             version,
@@ -493,7 +502,8 @@ impl WorkingCopy {
         let Some(path) = self.unclaimed_folder(name).await? else {
             return Ok(Vec::new());
         };
-        let scan = scan_folder(path, name, rules, ScanCache::default()).await?;
+        let rules = rules.keeping(version.files.iter().map(|file| &file.path));
+        let scan = scan_folder(path, name, &rules, ScanCache::default()).await?;
         only_files_of(version, scan).ok_or_else(|| VersionsError::FolderInUse(name.clone()))
     }
 

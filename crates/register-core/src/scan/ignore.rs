@@ -4,7 +4,7 @@ use std::sync::Arc;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::model::FileEntry;
+use crate::model::RelPath;
 
 /// Files the operating system or other apps leave behind, plus Register's own folder.
 const BUILT_IN: &[&str] = &[
@@ -43,7 +43,8 @@ const BUILT_IN: &[&str] = &[
 pub struct IgnoreRules {
     built_in: Patterns,
     supplied: Patterns,
-    /// NFC paths and the folders they are in.
+    /// NFC paths and the folders they are in, lowercased as the update plan compares paths, so
+    /// that a name differing only by case is listed too and reported as clashing.
     tracked: Arc<HashSet<String>>,
 }
 
@@ -79,16 +80,16 @@ impl IgnoreRules {
         })
     }
 
-    /// These rules, with `files` tracked.
-    pub fn keeping(&self, files: &[FileEntry]) -> Self {
-        let mut tracked = HashSet::new();
-        for file in files {
-            let full = file.path.as_str();
+    /// These rules, with `paths` tracked too.
+    pub fn keeping<'a>(&self, paths: impl IntoIterator<Item = &'a RelPath>) -> Self {
+        let mut tracked = (*self.tracked).clone();
+        for path in paths {
+            let full = path.as_str().to_lowercase();
             tracked.extend(
                 full.match_indices('/')
                     .map(|(end, _)| full[..end].to_owned()),
             );
-            tracked.insert(full.to_owned());
+            tracked.insert(full);
         }
         Self {
             tracked: Arc::new(tracked),
@@ -101,7 +102,8 @@ impl IgnoreRules {
     pub fn is_ignored(&self, path: &str, is_folder: bool) -> bool {
         let path: String = path.nfc().collect();
         self.built_in.matches(&path, is_folder)
-            || (self.supplied.matches(&path, is_folder) && !self.tracked.contains(&path))
+            || (self.supplied.matches(&path, is_folder)
+                && !self.tracked.contains(&path.to_lowercase()))
     }
 }
 
@@ -169,19 +171,15 @@ impl Default for IgnoreRules {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ContentHash, RelPath};
 
     #[test]
     fn tracked_paths_override_supplied_patterns_but_not_built_in_ones() {
-        let tracked = ["Backup/take.wav.asd", ".DS_Store"].map(|path| FileEntry {
-            path: RelPath::new(path).unwrap(),
-            size: 0,
-            hash: ContentHash::of(b""),
-        });
+        let tracked = ["Backup/take.wav.asd", ".DS_Store"].map(|path| RelPath::new(path).unwrap());
         let rules = IgnoreRules::new(["*.asd", "Backup/"])
             .unwrap()
             .keeping(&tracked);
 
+        assert!(!rules.is_ignored("backup/Take.wav.ASD", false));
         assert!(!rules.is_ignored("Backup", true));
         assert!(!rules.is_ignored("Backup/take.wav.asd", false));
         assert!(rules.is_ignored("Backup/kick.wav.asd", false));

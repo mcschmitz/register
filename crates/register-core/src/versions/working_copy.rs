@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -118,6 +119,7 @@ impl WorkingCopy {
                     checked_out: Some(version),
                     publishing: None,
                     cache: placed,
+                    kept: BTreeSet::new(),
                 });
             }
         }
@@ -131,6 +133,18 @@ impl WorkingCopy {
         self.save().await
     }
 
+    /// The paths scans list whatever the ignore rules say: the checked-out version's files and
+    /// the local files kept next to them under conflict names.
+    pub(crate) fn tracked(&self) -> Result<Vec<RelPath>> {
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
+        let base = state
+            .checked_out
+            .as_ref()
+            .ok_or(VersionsError::NotDownloaded)?;
+        let files = base.files.iter().map(|file| file.path.clone());
+        Ok(files.chain(state.kept.iter().cloned()).collect())
+    }
+
     /// Hashes from the last scan of the folder and of the files operations placed since.
     pub(crate) fn cache(&self) -> ScanCache {
         (self.state.as_ref())
@@ -138,15 +152,11 @@ impl WorkingCopy {
             .unwrap_or_default()
     }
 
-    /// Scans the project folder away from the async runtime and keeps the new scan cache. Files
-    /// of the checked-out version are listed even where `rules` would ignore them.
+    /// Scans the project folder away from the async runtime and keeps the new scan cache. The
+    /// [tracked](Self::tracked) files are listed even where `rules` would ignore them.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
+        let rules = rules.keeping(&self.tracked()?);
         let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
-        let base = state
-            .checked_out
-            .as_ref()
-            .ok_or(VersionsError::NotDownloaded)?;
-        let rules = rules.keeping(&base.files);
         let path = self.register.root.join(&state.folder);
         let scan = scan_folder(path, &state.folder, &rules, state.cache.clone()).await?;
         if let Some(state) = self.state.as_mut()
@@ -296,6 +306,7 @@ impl WorkingCopy {
             checked_out: None,
             publishing: None,
             cache,
+            kept: BTreeSet::new(),
         });
         match self.commit(version).await? {
             PublishOutcome::Published(version) => Ok(version),

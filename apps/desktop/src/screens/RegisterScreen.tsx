@@ -68,9 +68,11 @@ export function RegisterScreen({
   const engine = useEngine();
   const tasks = useTasks();
   const [opened, setDialog] = useState<DialogRequest | null>(null);
-  /** Finished comparisons wait here, one at a time, while another dialog is open. */
-  const [compared, setCompared] = useState<DialogRequest[]>([]);
-  const dialog = opened ?? compared[0] ?? null;
+  /** Finished comparisons wait with the tasks, one at a time, while another dialog is open. */
+  const held = tasks.comparisons[register.id]?.[0];
+  const dialog: DialogRequest | null =
+    opened ??
+    (held ? { kind: "compare", project: held.project, comparison: held.comparison } : null);
   const [invited, setInvited] = useState(0);
   /** Shared, but maybe not in the list that was last loaded yet. */
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
@@ -113,7 +115,7 @@ export function RegisterScreen({
           failed: (error) => `Couldn’t compare ${project.name}. ${errorMessage(error)}`,
           ignore: (error) => error instanceof EngineError && error.kind === "cancelled",
           then: (comparison) => {
-            setCompared((all) => [...all, { kind: "compare", project, comparison }]);
+            tasks.holdComparison(register.id, { project, comparison });
           },
         },
       );
@@ -170,7 +172,7 @@ export function RegisterScreen({
 
   const close = () => {
     if (opened) setDialog(null);
-    else setCompared((all) => all.slice(1));
+    else tasks.dropComparison(register.id);
   };
 
   const back =

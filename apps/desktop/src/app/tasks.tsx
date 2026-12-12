@@ -7,7 +7,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { OnProgress, Progress } from "../engine/types";
+import type {
+  FolderComparison,
+  OnProgress,
+  Progress,
+  ProjectSummary,
+  RegisterId,
+} from "../engine/types";
 import { recent, secondsLeft, type Sample } from "./timeLeft";
 
 export type TaskKind =
@@ -45,6 +51,12 @@ export interface Outcome<T> {
   then?: (result: T) => void;
 }
 
+/** A finished comparison waiting to be shown. */
+export interface HeldComparison {
+  project: ProjectSummary;
+  comparison: FolderComparison;
+}
+
 interface Tasks {
   running: Record<string, RunningTask | undefined>;
   failed: Record<string, FailedTask | undefined>;
@@ -60,6 +72,11 @@ interface Tasks {
     outcome: Outcome<T>,
   ): void;
   dismissFailure(key: string): void;
+  /** Finished comparisons by register, oldest first. They outlive the screen that started them. */
+  comparisons: Record<RegisterId, HeldComparison[] | undefined>;
+  holdComparison(register: RegisterId, held: HeldComparison): void;
+  /** Lets go of the oldest one. */
+  dropComparison(register: RegisterId): void;
   notify(message: string, tone?: Toast["tone"]): void;
   dismiss(id: number): void;
 }
@@ -72,6 +89,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   const [running, setRunning] = useState<Record<string, RunningTask | undefined>>({});
   const [failed, setFailed] = useState<Record<string, FailedTask | undefined>>({});
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [comparisons, setComparisons] = useState<Record<RegisterId, HeldComparison[] | undefined>>(
+    {},
+  );
   const nextToast = useRef(1);
 
   const dismiss = useCallback((id: number) => {
@@ -88,6 +108,14 @@ export function TasksProvider({ children }: { children: ReactNode }) {
     },
     [dismiss],
   );
+
+  const holdComparison = useCallback((register: RegisterId, held: HeldComparison) => {
+    setComparisons((all) => ({ ...all, [register]: [...(all[register] ?? []), held] }));
+  }, []);
+
+  const dropComparison = useCallback((register: RegisterId) => {
+    setComparisons((all) => ({ ...all, [register]: all[register]?.slice(1) }));
+  }, []);
 
   const dismissFailure = useCallback((key: string) => {
     setFailed((all) => ({ ...all, [key]: undefined }));
@@ -148,8 +176,32 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ running, failed, toasts, run, start, dismissFailure, notify, dismiss }),
-    [running, failed, toasts, run, start, dismissFailure, notify, dismiss],
+    () => ({
+      running,
+      failed,
+      toasts,
+      comparisons,
+      run,
+      start,
+      dismissFailure,
+      holdComparison,
+      dropComparison,
+      notify,
+      dismiss,
+    }),
+    [
+      running,
+      failed,
+      toasts,
+      comparisons,
+      run,
+      start,
+      dismissFailure,
+      holdComparison,
+      dropComparison,
+      notify,
+      dismiss,
+    ],
   );
   return <TasksContext value={value}>{children}</TasksContext>;
 }

@@ -114,11 +114,16 @@ version.
 
 Scanning a project folder skips operating-system junk, temporary files, `.register/`, partial
 downloads and the profile's ignore patterns (globs, case-insensitive; no `/` matches a name at
-any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). A path of
-the checked-out version (or, when comparing an existing folder, of the version compared with)
-is listed whatever the profile's patterns say, and so are the folders on its way, so a file that
-is already shared never reads as removed when the folder's profile changes, for example once a
-Live Set is added to a project that had none; only the built-in patterns always apply. Links
+any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Tracked
+paths are listed whatever the profile's patterns say, and so are the folders on their way, so a
+file that is already shared never reads as removed when the folder's profile changes, for
+example once a Live Set is added to a project that had none; only the built-in patterns always
+apply. Tracked are the checked-out version's paths, the local files the app kept next to a
+version's file under a conflict name (recorded with the project's local state), and, while an
+operation plans, the paths of the version it brings: an update or restore, a download claiming
+a folder, and comparing, sizing or offering an existing folder. They match ignoring case, as
+the update plan compares paths, so a local name that differs only by case from a tracked one
+is listed and reported as a clash instead of being hidden. Links
 (symbolic links, and junctions on Windows) are not followed and are reported even where an
 ignore rule matches their name. Invalid names, links, unreadable files and files that change
 while being read are reported and left out of `L`; names that clash by case are reported and

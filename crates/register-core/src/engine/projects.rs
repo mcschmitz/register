@@ -354,7 +354,7 @@ impl Register {
         let target = self.versions.read_version(project, latest).await?;
         let folder = self.root().join(&target.name);
         let profile = profile::detect_with(&folder, &target.files);
-        let rules = profile.ignore_rules();
+        let rules = (profile.ignore_rules()).keeping(target.files.iter().map(|file| &file.path));
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let plan =
@@ -411,6 +411,7 @@ impl Register {
         let target = self.versions.read_version(project, to).await?;
         let folder = self.root().join(&target.name);
         let rules = profile::detect_with(&folder, &target.files).ignore_rules();
+        let rules = rules.keeping(target.files.iter().map(|file| &file.path));
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let never = Arc::new(AtomicBool::new(false));
@@ -613,7 +614,7 @@ impl Register {
         let existing_folder = status.state == ProjectState::NotDownloaded
             && link.is_none()
             && !latest.deleted
-            && holds_anything(&self.root().join(&latest.name)).await?;
+            && holds_anything(&self.root().join(&latest.name), &latest.files).await?;
         let state = match status.state {
             _ if latest.deleted => ProjectStatus::InTrash,
             _ if link.is_some() => ProjectStatus::FolderUnavailable,
@@ -806,14 +807,16 @@ async fn sized(folder: &Path, rules: &IgnoreRules) -> Result<(u64, u64)> {
 
 /// Whether `folder` is a folder, not a link, holding anything a scan would list or report: a
 /// file, a link or other entry that is not a folder, a name that cannot be shared, or a folder
-/// that cannot be read. Stops at the first one.
-async fn holds_anything(folder: &Path) -> Result<bool> {
+/// that cannot be read. Paths of `files`, the version it would get, count whatever the ignore
+/// rules say. Stops at the first one.
+async fn holds_anything(folder: &Path, files: &[FileEntry]) -> Result<bool> {
     let folder = folder.to_path_buf();
+    let tracked: Vec<RelPath> = files.iter().map(|file| file.path.clone()).collect();
     let holds = tokio::task::spawn_blocking(move || {
         if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
             return false;
         }
-        let rules = rules_for(&folder);
+        let rules = rules_for(&folder).keeping(&tracked);
         let mut pending = vec![(folder, String::new())];
         while let Some((dir, prefix)) = pending.pop() {
             let Ok(entries) = fs::read_dir(&dir) else {

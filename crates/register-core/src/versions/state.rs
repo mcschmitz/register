@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use ulid::Ulid;
 
 use super::{Result, VersionsError, project_name};
 use crate::access::{LOCAL_DIR, resolves_into_local_dir};
-use crate::model::{ProjectId, Version};
+use crate::model::{ProjectId, RelPath, Version};
 use crate::scan::ScanCache;
 
 /// `projects/<id>.json` in the register's local folder.
@@ -25,6 +26,10 @@ pub(super) struct StateFile {
     pub publishing: Option<Version>,
     #[serde(default)]
     pub cache: ScanCache,
+    /// Local files the app renamed to keep them next to a version's file. Scans list them
+    /// whatever the ignore rules say, like the checked-out version's files.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub kept: BTreeSet<RelPath>,
 }
 
 impl StateFile {

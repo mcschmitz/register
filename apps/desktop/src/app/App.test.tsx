@@ -426,6 +426,42 @@ describe("App", () => {
     expect(useFolder).toHaveBeenLastCalledWith("reg-tour", photos, 1, {}, expect.any(Function));
   });
 
+  it("shows a comparison that finished while the person was on another screen", async () => {
+    const { engine, user } = renderApp("#/join");
+    const original = engine.compareFolder.bind(engine);
+    let release: (() => void) | undefined;
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
+      const result = await original(register, project, () => undefined);
+      return new Promise((resolve) => {
+        release = () => {
+          resolve(result);
+        };
+      });
+    });
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+    await waitFor(() => {
+      expect(release).toBeDefined();
+    });
+
+    act(() => {
+      window.location.hash = "#/";
+    });
+    await screen.findByRole("heading", { name: "Your registers" });
+    act(() => {
+      release?.();
+    });
+    act(() => {
+      window.location.hash = "#/r/reg-tour";
+    });
+
+    expect(
+      await screen.findByRole("dialog", { name: "Your folder and version 2" }),
+    ).toBeInTheDocument();
+  });
+
   it("walks the owner through creating a register and lets go of the setup code", async () => {
     const { engine, user } = renderApp("#/create");
     const checkSetupCode = vi.spyOn(engine, "checkSetupCode");

@@ -671,3 +671,48 @@ async fn a_missing_project_folder_is_never_offered_for_comparison() {
         Err(Error::AlreadyDownloaded)
     ));
 }
+
+#[tokio::test]
+async fn a_kept_copy_of_a_kind_the_folder_ignores_stays_one_of_the_changes_and_is_shared() {
+    let shared = [("take.wav", "take"), ("take.wav.asd", "kim's analysis")];
+    let (_dirs, alex, song) = joined_after_sharing(&shared).await;
+    write(alex.root(), "Song/Song.als", "alex 1");
+    write(alex.root(), "Song/take.wav.asd", "alex's analysis");
+
+    let compared = alex.compare_folder(song, &no_progress).await.unwrap();
+    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    let detail = alex.project(song).await.unwrap();
+    let shared = alex.share(song, "mine", &no_progress).await.unwrap();
+
+    let copy = compared.conflicts[0].copy.clone().unwrap();
+    assert!(copy.as_str().ends_with(".asd"), "{copy}");
+    let changes: Vec<&str> = (detail.local_file_changes.iter())
+        .map(|c| c.path.as_str())
+        .collect();
+    assert_eq!(changes, ["Song.als", copy.as_str()]);
+    assert_eq!((shared.changes.added, shared.changes.removed), (2, 0));
+}
+
+#[tokio::test]
+async fn a_folder_differing_only_in_a_shared_file_its_kind_ignores_is_compared_not_replaced() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("take.wav.asd", "kim's analysis")]).await;
+    std::fs::create_dir_all(alex.root().join("Song/Ableton Project Info")).unwrap();
+    write(alex.root(), "Song/take.wav.asd", "alex's analysis");
+
+    let listed = alex.projects().await.unwrap().projects.remove(0);
+    let downloaded = alex.download(song, &no_progress).await;
+    let totals = Mutex::new(Vec::new());
+    let note = |p: Progress| totals.lock().unwrap().push((p.phase, p.total_files));
+    let compared = alex.compare_folder(song, &note).await.unwrap();
+
+    assert!(listed.existing_folder);
+    assert!(
+        matches!(downloaded, Err(Error::FolderNotEmpty(_))),
+        "{downloaded:?}"
+    );
+    assert_eq!(read(alex.root(), "Song/take.wav.asd"), "alex's analysis");
+    assert!(totals.into_inner().unwrap().contains(&(Phase::Reading, 1)));
+    assert_eq!(compared.conflicts.len(), 1);
+}

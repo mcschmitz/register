@@ -378,3 +378,33 @@ async fn identical_folder_ends_as_a_download_leaves_it() {
     );
     assert_eq!(backed_up(&bo), backed_up(&carol));
 }
+
+#[tokio::test]
+async fn a_name_that_differs_only_by_case_from_a_shared_file_a_rule_ignores_blocks() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    publish_files(&alex, project, 1, &[("take.wav.asd", "Alex's analysis")]).await;
+    put(
+        &bo,
+        &[("Song.als", "set by Bo"), ("Take.wav.asd", "Bo's analysis")],
+    );
+    let before = project_files(&bo);
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+
+    let mut copy = bo.working_copy(project).await.unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let compared = (copy.compare_folder(None, &Choices::new(), &live, &|_| {}, stop)).await;
+
+    let Err(VersionsError::Blocked(problems)) = compared else {
+        panic!("{:?}", compared.map(|plan| plan.comparison().clone()));
+    };
+    assert_eq!(
+        problems,
+        [Problem::NameClash {
+            paths: vec![rel("Take.wav.asd"), rel("take.wav.asd")]
+        }]
+    );
+    assert_eq!(project_files(&bo), before);
+}

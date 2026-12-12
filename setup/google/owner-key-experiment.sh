@@ -7,7 +7,7 @@
 set -euo pipefail
 umask 077
 
-version=1
+version=2
 region=us-central1
 # Google says access changes usually apply within a minute or two and can take up to 7 minutes.
 apply_wait=600
@@ -415,9 +415,15 @@ actors="register-admin probe-peracct probe-setiam probe-grants probe-grants-ctl 
 for form in $cond_forms; do actors="$actors probe-cond-$form"; done
 # Only for the deletion tests, so no other test loses an account it needs.
 spares="m-spare-ctl m-spare-proj m-spare-any m-spare-cont spare-proj spare-any spare-cont"
+# Google limits how many accounts a project creates per minute, so creating waits and retries.
+# An account a refused-looking try did create counts as made.
+create_account() { # ID
+  gcloud iam service-accounts create "$1" --project="$project" --display-name="Experiment $1" \
+    --quiet && return 0
+  grep -q ALREADY_EXISTS "$work/err"
+}
 for account in m-member-one m-slot-one $spares $actors; do
-  try gcloud iam service-accounts create "$account" --project="$project" \
-    --display-name="Experiment $account" --quiet || stop "Could not create account $account."
+  until_ok "$(later 600)" create_account "$account" || stop "Could not create account $account."
 done
 for account in m-member-one m-slot-one $spares $actors; do
   until_ok "$(later 180)" gcloud iam service-accounts describe "$(email "$account")" \
@@ -523,8 +529,12 @@ fi
 
 self_granted=
 sentence="Creating an account gives the creator no right to make keys for it"
-if until_ok "$deadline" as probe-setiam iam service-accounts create m-created --project="$project" \
-  --display-name="Created by a test owner account"; then
+created_by_probe() {
+  as probe-setiam iam service-accounts create m-created --project="$project" \
+    --display-name="Created by a test owner account" && return 0
+  grep -q ALREADY_EXISTS "$work/err"
+}
+if until_ok "$deadline" created_by_probe; then
   until_ok "$(later 180)" gcloud iam service-accounts describe "$(email m-created)" --project="$project" || true
   # Never granted, so there is nothing to wait for.
   if try key_for probe-setiam m-created; then
@@ -710,11 +720,17 @@ fi
 
 sentence="With rights on one prepared member account, a narrow owner key can make a key for it"
 slot_key=false
+slot_signin=
 if until_ok "$deadline" as slot-admin iam service-accounts keys create "$work/keys/m-slot-one.json" \
   --iam-account="$(email m-slot-one)" --project="$project"; then
   record PASS S1 "$sentence" "after ${waited}s"
-  sign_in m-slot-one
-  slot_key=true
+  # Whether the new key works is S4's result, so a failure here does not stop the run.
+  if until_ok "$(later 300)" activate m-slot-one m-slot-one; then
+    check_identity m-slot-one m-slot-one
+    slot_key=true
+  else
+    slot_signin="$(error_class)"
+  fi
 else
   record FAIL S1 "$sentence" "$(error_class) for ${waited}s"
 fi
@@ -739,7 +755,9 @@ else
 fi
 
 sentence="The new member key adds files without any change to the bucket's access"
-if ! $slot_key; then
+if [[ -n "$slot_signin" ]]; then
+  record FAIL S4 "$sentence" "the new key could not even sign in: $slot_signin"
+elif ! $slot_key; then
   record UNCLEAR S4 "$sentence" "no member key from S1"
 elif until_ok "$(later 300)" put_new_file m-slot-one; then
   record PASS S4 "$sentence" "after ${waited}s"
@@ -922,7 +940,7 @@ fi
 # --- S, continued: removing a member by deleting their key ------------------------------------
 
 if ! $slot_key; then
-  record UNCLEAR S8 "Removing a member by deleting their key" "no member key from S1"
+  record UNCLEAR S8 "Removing a member by deleting their key" "no working member key from S1"
 else
   # An access token the member key gets before it is deleted.
   token_for m-slot-one "$work/auth-early" 2>/dev/null || true

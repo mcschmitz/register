@@ -121,16 +121,22 @@ not the project's, and since it is named like the project it is not offered for 
 that a record claims is never offered as a new folder, never offered for comparison as another
 project's folder of that name, and a download into it is refused.
 
-The first time any operation, the project list or the activity monitor finds the folder missing
-(every one of them takes the project's working copy, which checks), the local record notes it
-(`gone`), so it holds across restarts. The note is written under the project's lock, which the
+The first time any operation, the project list, the activity monitor or the listing of folders
+to add finds the folder missing (every one of them takes the project's working copy, which
+checks), the local record notes it (`gone`), so it holds across restarts. The note is written under the project's lock, which the
 command line and the app on the same register share, and atomically; where it cannot be written
 (a read-only drive) nothing is noted and the folder is treated as before. A folder that appears
 under the name again is the project's folder only when it is as it was: it holds the
-checked-out version's files, or exactly the files, with the same content, that the record's scan
-cache held from the last scan before the folder went missing. Whenever the folder is about to be
-scanned this is decided from file metadata against the saved hashes alone, without reading any
-file, since the project list and the activity monitor do it and a project can be gigabytes: when
+checked-out version's files, or exactly the files, with the same content, that the last scan
+without problems found before the folder went missing. That scan's files are recorded as a
+digest of every path, size and hash (`seen`); the scan cache alone cannot say, since it leaves
+out files modified in the seconds before a scan. Operations that change the folder clear the
+digest until the next scan. Where the record cannot be written, a scan still succeeds when all it
+had to record was a first digest; one that would replace a digest the record holds fails the
+scan, and is tried again by the next one, since the old digest would vouch for files the folder
+no longer has. Until a scan can record it, the record keeps that older digest: a folder that
+goes missing in that time and comes back holding exactly those older files is taken as it was. Whenever the folder is about to be scanned this is decided from file
+metadata against the saved hashes alone, without reading any file, since the project list and the activity monitor do it and a project can be gigabytes: when
 every file's size and time match a saved hash and the files are as it was, the note is cleared
 and the project is back, unshared changes included. Otherwise the folder is *folder returned*:
 every scan of it is refused (`FolderReturned`), so sharing, updating, restoring and freeing up
@@ -293,7 +299,12 @@ folder swapped for a link in the microseconds between them is still followed
   local). Paths only in that version are the files the folder lacks. Using the folder then needs
   one answer for all of them, refused without it: they come back from the version (written, as
   above), or they were removed on purpose and stay out (not written; afterwards they read as the
-  person's removals). A file at one of the version's paths counts as something in common
+  person's removals). The answer names the files it was given for, the ones the comparison
+  showed; if the folder lacks others by the time it is used, nothing changes and it is compared
+  again. The command line prints a short code for those files with the comparison and takes it
+  back with the answer (`--missing`), and refuses the answer for a folder that did not come back.
+  Files kept removed are planned as if they came back and only their writes are left out, so
+  names that differ only by case from them block, and conflict copies never take their names. A file at one of the version's paths counts as something in common
   with it, whatever its content: the folder held this project. The project stays at the
   checked-out version; a newer one then shows as
   available as usual. Nothing is uploaded or deleted; files that make way go to a backup unless

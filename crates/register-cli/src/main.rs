@@ -6,10 +6,12 @@ use std::sync::{Arc, Mutex};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
-    self, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange,
-    FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus, ProjectSummary,
-    Register, RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning, local,
+    self, AbsentAnswer, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error,
+    FileChange, FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus,
+    ProjectSummary, Register, RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning,
+    local,
 };
+use register_core::model::ContentHash;
 use serde::Serialize;
 use serde_json::json;
 
@@ -115,9 +117,13 @@ enum Command {
         #[arg(long, value_name = "VERSION", requires = "use_folder")]
         to: Option<u64>,
         /// With --use, for a folder that is back: whether the files it lacks come back from the
-        /// version or stay removed. Needed when it lacks any.
+        /// version or stay removed. Needed when it lacks any, with --missing.
         #[arg(long, value_enum, requires = "use_folder")]
         absent: Option<Absent>,
+        /// With --absent: the code `register compare` printed for the files the folder lacks,
+        /// so that the answer applies to those files only.
+        #[arg(long, value_name = "CODE", requires = "absent")]
+        missing: Option<String>,
     },
     /// Share the changes in a project's folder as a new version.
     Share {
@@ -552,36 +558,105 @@ async fn on_register(
             take_theirs,
             to,
             absent,
+            missing,
         } => {
             let id = find(register, project).await?;
             let folder = folder.as_deref();
             if *use_folder {
-                let to = match to {
-                    Some(to) => *to,
-                    None => {
-                        let compared = register.compare_folder(id, folder, progress).await?;
-                        if compared.reconnected {
-                            out.print(&compared, comparison_text);
-                            return Ok(());
-                        }
-                        compared.target_version
-                    }
+                // An answer about missing files applies to the files this comparison finds.
+                let compared = match (to, absent) {
+                    (Some(_), None) => None,
+                    _ => Some(register.compare_folder(id, folder, progress).await?),
                 };
+                if let Some(compared) = compared.clone().filter(|c| c.reconnected) {
+                    let shown = Compared {
+                        comparison: compared,
+                        missing_code: None,
+                    };
+                    out.print(&shown, comparison_text);
+                    return Ok(());
+                }
+                let to = match (to, &compared) {
+                    (Some(to), Some(compared)) if *to != compared.target_version => {
+                        return Err(Failure(format!(
+                            "the folder is compared with v{}, not v{to}",
+                            compared.target_version
+                        )));
+                    }
+                    (Some(to), _) => *to,
+                    (None, compared) => compared.as_ref().map_or(0, |c| c.target_version),
+                };
+                let lacking: Vec<RelPath> = (compared.iter())
+                    .flat_map(|c| c.only_shared.iter().map(|f| f.path.clone()))
+                    .collect();
+                if let Some(compared) = compared.as_ref().filter(|_| absent.is_some()) {
+                    if !compared.folder_returned {
+                        return Err(Failure(
+                            "--absent is only for a project's folder that came back after it \
+                             was missing"
+                                .to_owned(),
+                        ));
+                    }
+                    let code = missing_code(&lacking);
+                    match missing.as_deref() {
+                        Some(given) if given == code => {}
+                        None if lacking.is_empty() => {}
+                        Some(_) => {
+                            return Err(Failure(format!(
+                                "the files the folder lacks changed since it was compared; \
+                                 compare it again. It lacks now: {}",
+                                match lacking.is_empty() {
+                                    true => "nothing".to_owned(),
+                                    false => format!("{} (code {code})", list(&lacking)),
+                                }
+                            )));
+                        }
+                        None => {
+                            return Err(Failure(
+                                "add --missing with the code `register compare` printed, to \
+                                 confirm which files the answer is for"
+                                    .to_owned(),
+                            ));
+                        }
+                    }
+                }
                 let choices = conflict_choices(keep_mine, take_theirs)?;
-                let absent = absent.map(Into::into);
-                let applied = register.use_folder(id, to, &choices, absent, folder, progress);
+                let answer = absent.map(|choice| AbsentAnswer {
+                    choice: choice.into(),
+                    files: lacking.clone(),
+                });
+                let applied = register.use_folder(id, to, &choices, answer, folder, progress);
                 let applied = applied.await?;
+                let settled = match absent {
+                    Some(_) if lacking.is_empty() => String::new(),
+                    Some(Absent::BringBack) => format!("; brought back: {}", list(&lacking)),
+                    Some(Absent::KeepRemoved) => format!("; kept removed: {}", list(&lacking)),
+                    None => String::new(),
+                };
                 out.print(&applied, |a| {
                     format!(
                         "The folder is now the project's folder at v{}; your own files are \
-                         unshared changes{}",
+                         unshared changes{settled}{}",
                         a.version,
                         backup_text(a.backup.as_ref())
                     )
                 });
             } else {
                 let compared = register.compare_folder(id, folder, progress).await?;
-                out.print(&compared, comparison_text);
+                let missing_code = (compared.folder_returned && !compared.only_shared.is_empty())
+                    .then(|| {
+                        let lacking: Vec<RelPath> = compared
+                            .only_shared
+                            .iter()
+                            .map(|f| f.path.clone())
+                            .collect();
+                        missing_code(&lacking)
+                    });
+                let shown = Compared {
+                    comparison: compared,
+                    missing_code,
+                };
+                out.print(&shown, comparison_text);
             }
         }
         Command::Share {
@@ -1071,7 +1146,32 @@ fn conflict_choices(
     Ok(choices)
 }
 
-fn comparison_text(c: &FolderComparison) -> String {
+fn list(paths: &[RelPath]) -> String {
+    let paths: Vec<&str> = paths.iter().map(RelPath::as_str).collect();
+    paths.join(", ")
+}
+
+/// A comparison as the command shows it, with the code for the files a folder that came back
+/// lacks, which `--missing` gives back.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Compared {
+    #[serde(flatten)]
+    comparison: FolderComparison,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_code: Option<String>,
+}
+
+/// A short code for a set of paths, so that an answer can name the files it was shown.
+fn missing_code(paths: &[RelPath]) -> String {
+    let mut sorted: Vec<&str> = paths.iter().map(RelPath::as_str).collect();
+    sorted.sort_unstable();
+    let digest = ContentHash::of(sorted.join("\n").as_bytes()).to_string();
+    digest.chars().take(8).collect()
+}
+
+fn comparison_text(shown: &Compared) -> String {
+    let c = &shown.comparison;
     if c.reconnected {
         return format!(
             "the folder {:?} is as this computer had it at v{}; it is the project's folder on \
@@ -1105,12 +1205,11 @@ fn comparison_text(c: &FolderComparison) -> String {
                 .to_owned(),
         );
     }
-    if c.folder_returned && !c.only_shared.is_empty() {
-        lines.push(
+    if let Some(code) = &shown.missing_code {
+        lines.push(format!(
             "the folder lacks files of this version; with --use, say whether they come back \
-             (--absent bring-back) or stay removed (--absent keep-removed)"
-                .to_owned(),
-        );
+             (--absent bring-back) or stay removed (--absent keep-removed), with --missing {code}"
+        ));
     }
     lines.extend(c.only_shared.iter().map(|f| format!("+ {}", f.path)));
     lines.extend(

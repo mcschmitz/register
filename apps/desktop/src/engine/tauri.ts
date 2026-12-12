@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
-  type AbsentFiles,
+  type AbsentAnswer,
   type AddingProject,
   EngineError,
   type Applied,
@@ -189,7 +189,7 @@ export class TauriEngine implements Engine {
     project: string,
     to: number,
     choices: Record<string, ConflictChoice>,
-    absent: AbsentFiles | null,
+    absent: AbsentAnswer | null,
     folder: string | null,
     onProgress: OnProgress,
   ) {

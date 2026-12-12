@@ -37,6 +37,7 @@ export function CompareDialog({
   const returned = comparison.folderReturned;
   const renamed = returned && comparison.folder !== folderNameOf(project);
   const allMine =
+    returned &&
     comparison.conflicts.length > 0 &&
     comparison.conflicts.every((conflict) => choices[conflict.path] === "keep-mine");
   const needsDecision = comparison.conflicts.length > 0 && step === "summary" && !allMine;
@@ -52,7 +53,10 @@ export function CompareDialog({
           project.id,
           version,
           choices,
-          absent,
+          absent && {
+            choice: absent,
+            files: comparison.onlyShared.map((file) => file.path),
+          },
           renamed ? comparison.folder : null,
           onProgress,
         ),

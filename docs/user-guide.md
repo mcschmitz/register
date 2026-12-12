@@ -170,11 +170,18 @@ or changed for it until you choose what to do:
   sent. A folder may ask once for a comparison even though nothing in it changed, when you had
   just changed a file before it went missing; your change then shows as a different file, and
   **Keep mine for all** is the answer.
+
+  On the command line, `register compare "Project A"` shows the comparison and, when the folder
+  lacks files, a code for them. Then
+  `register compare "Project A" --use --absent bring-back --missing CODE` brings them back, or
+  `--absent keep-removed` keeps them removed. If the folder lacks other files by then, nothing
+  changes and you compare again.
 - If you renamed it and want to keep the new name, choose **Use another folder…** on the
   project's page and pick it (the one with the project's files comes first). Register checks it
   against the version you had, exactly as above, and then the project uses that folder on this
   computer. Only your folder is called differently: everyone else still sees the project under
-  its name, and the list and the page show your folder's name next to it.
+  its name, and the list and the page show your folder's name next to it. On the command
+  line, add `--folder NAME` to the `register compare` commands above.
 - If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
   latest version goes into a new folder with the project's name; nothing else is touched, so a
   renamed copy stays as it is.

@@ -1,5 +1,6 @@
 import {
   EngineError,
+  type AbsentAnswer,
   type AbsentFiles,
   type AddingProject,
   type Applied,
@@ -756,7 +757,7 @@ export class MockEngine implements Engine {
     projectId: string,
     targetVersion: number,
     choices: Record<string, ConflictChoice>,
-    absent: AbsentFiles | null,
+    answer: AbsentAnswer | null,
     folder: string | null,
     onProgress: OnProgress,
   ): Promise<Applied> {
@@ -766,7 +767,15 @@ export class MockEngine implements Engine {
     if (!existing) {
       throw new EngineError("already-downloaded", "This project is already on this computer.");
     }
+    const absent = answer?.choice ?? null;
     const plan = folderPlan(p, existing, choices, absent, folder);
+    const lacking = plan.comparison.onlyShared.map((f) => f.path).join("\n");
+    if (answer && plan.comparison.folderReturned && answer.files.join("\n") !== lacking) {
+      throw new EngineError(
+        "absent-files-changed",
+        "The files missing from the folder changed since it was compared. Compare it again.",
+      );
+    }
     if (plan.comparison.folderReturned && plan.comparison.onlyShared.length > 0 && !absent) {
       throw new EngineError(
         "absent-files-not-chosen",

@@ -332,6 +332,12 @@ impl From<Error> for Problem {
                 "folder-not-missing",
                 "This project’s folder is there, so it keeps that one.".to_owned(),
             ),
+            E::AbsentFilesChanged => (
+                "absent-files-changed",
+                "The files missing from the folder changed since it was compared. Compare it \
+                 again."
+                    .to_owned(),
+            ),
             E::AbsentFilesNotChosen => (
                 "absent-files-not-chosen",
                 "Choose whether the files missing from the folder come back or stay removed."

@@ -241,6 +241,13 @@ export interface ComparedFile {
 /** What happens to the files a folder that came back lacks. */
 export type AbsentFiles = "bring-back" | "keep-removed";
 
+/** The answer for the files a folder that came back lacks, with the files that were shown:
+ * the comparison's `onlyShared`. If the folder lacks others by then, nothing changes. */
+export interface AbsentAnswer {
+  choice: AbsentFiles;
+  files: string[];
+}
+
 /** A folder of a project's name compared with the shared version. Nothing in it changed. */
 export interface FolderComparison {
   /** Using the folder makes it this version. */
@@ -589,7 +596,7 @@ export interface Engine {
     project: ProjectId,
     targetVersion: number,
     choices: Record<string, ConflictChoice>,
-    absent: AbsentFiles | null,
+    absent: AbsentAnswer | null,
     folder: string | null,
     onProgress: OnProgress,
   ): Promise<Applied>;

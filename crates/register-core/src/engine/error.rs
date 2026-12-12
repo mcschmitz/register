@@ -143,6 +143,8 @@ pub enum Error {
     FolderNotMissing,
     #[error("choose whether the files the folder lacks come back or stay removed")]
     AbsentFilesNotChosen,
+    #[error("the files the folder lacks changed since it was compared; compare it again")]
+    AbsentFilesChanged,
     #[error("the folder was compared with another version; compare it again")]
     ComparedWithOtherVersion,
     #[error("the project has changes that are not shared")]
@@ -275,6 +277,7 @@ impl From<VersionsError> for Error {
             E::FolderReturned(folder) => Self::FolderReturned(folder),
             E::AbsentNotChosen => Self::AbsentFilesNotChosen,
             E::FolderNotMissing => Self::FolderNotMissing,
+            E::AbsentChanged => Self::AbsentFilesChanged,
             E::ComparedWithOtherVersion => Self::ComparedWithOtherVersion,
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },

@@ -4,7 +4,7 @@ import { useTasks, type FailedTask, type RunningTask } from "../app/tasks";
 import type { AddingProject, RegisterInfo } from "../engine/types";
 import { fileManagerName } from "../format";
 import { ProgressBar, StatusSymbol, addingText, errorMessage, type AddingStatus } from "../ui/ui";
-import type { Actions } from "./RegisterScreen";
+import type { Actions } from "./useRegisterActions";
 
 export function addingStatus(task?: RunningTask, failure?: FailedTask): AddingStatus {
   if (task)

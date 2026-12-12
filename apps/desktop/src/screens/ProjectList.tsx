@@ -10,10 +10,10 @@ import type {
   RegisterInfo,
   UnreadableProject,
 } from "../engine/types";
-import { formatClock, formatDay, formatWhen } from "../format";
+import { formatDay, formatWhen } from "../format";
 import { ProgressBar, StatusSymbol, addingText, otherFolderName, statusText } from "../ui/ui";
 import { addingStatus } from "./AddingDetail";
-import { changingToo } from "./primaryAction";
+import { ProjectActivity } from "./ProjectActivity";
 
 const groupTitles = ["Needs a look", "Up to date", "Not on this computer"] as const;
 
@@ -261,13 +261,7 @@ function ProjectRow({
               : `Kept until ${register.isOwner ? "you erase" : "the owner erases"} it`}
           </p>
         )}
-        {project.activity.map((activity) => (
-          <p key={activity.member.id} className="activity">
-            <span className="activity-dot" aria-hidden />
-            {activity.member.name} has been working on this since {formatClock(activity.since)}
-          </p>
-        ))}
-        {changingToo(project) && <p className="activity-overlap">You’re changing it too.</p>}
+        <ProjectActivity project={project} />
         {task && <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />}
       </div>
     </li>

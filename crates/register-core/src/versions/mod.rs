@@ -118,6 +118,9 @@ pub enum VersionsError {
     /// held. It is compared with the checked-out version before anything uses it.
     #[error("the folder {0:?} is back but differs from the version on this computer")]
     FolderReturned(String),
+    /// Only a project whose folder is missing can be given another folder.
+    #[error("the project's folder is there")]
+    FolderNotMissing,
     /// Using a folder that came back needs to know whether the files it lacks come back.
     #[error("it is not chosen whether the files the folder lacks come back")]
     AbsentNotChosen,

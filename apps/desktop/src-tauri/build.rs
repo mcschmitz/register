@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "list_projects",
     "get_project",
     "list_new_folders",
+    "list_folders_for",
     "preview_add",
     "start_add",
     "continue_add",

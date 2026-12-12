@@ -35,7 +35,7 @@ plugins.
 `http://localhost:1420` with made-up projects and no engine behind it. Add to the address:
 `?trial` for the trial banner, `?scenario=empty` for a first start, `?newer=0.2.0` for an
 available update, `?others` for other members starting and sharing work a few seconds in,
-`?missing` for a project whose folder was renamed, `?returned` for one whose folder came back with
+`?missing` for a project whose folder was renamed (and can use it under its new name), `?returned` for one whose folder came back with
 other files, and `?speed=0` to finish transfers at once.
 
 **A trial on one computer.** Started with `--local-storage` and `--local-keychain`, the app keeps

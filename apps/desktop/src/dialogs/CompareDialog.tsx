@@ -12,7 +12,7 @@ import type {
   RegisterInfo,
 } from "../engine/types";
 import { formatSize, plural } from "../format";
-import { FileList, Modal, Notice, PathList, errorMessage } from "../ui/ui";
+import { FileList, Modal, Notice, PathList, errorMessage, folderNameOf } from "../ui/ui";
 import { ConflictChoices, type TheirSide } from "./UpdateDialog";
 
 const LISTED = 30;
@@ -35,6 +35,7 @@ export function CompareDialog({
   const [absent, setAbsent] = useState<AbsentFiles | null>(null);
   const version = comparison.targetVersion;
   const returned = comparison.folderReturned;
+  const renamed = returned && comparison.folder !== folderNameOf(project);
   const allMine =
     comparison.conflicts.length > 0 &&
     comparison.conflicts.every((conflict) => choices[conflict.path] === "keep-mine");
@@ -46,12 +47,22 @@ export function CompareDialog({
       project.id,
       "use-folder",
       (onProgress) =>
-        engine.useFolder(register.id, project.id, version, choices, absent, onProgress),
+        engine.useFolder(
+          register.id,
+          project.id,
+          version,
+          choices,
+          absent,
+          renamed ? comparison.folder : null,
+          onProgress,
+        ),
       {
         done: (applied) =>
-          (returned
-            ? `${project.name} uses its folder again, at version ${applied.version}.`
-            : `${project.name} is on this computer at version ${applied.version}.`) +
+          (renamed
+            ? `${project.name} uses the folder “${comparison.folder}” on this computer now, at version ${applied.version}.`
+            : returned
+              ? `${project.name} uses its folder again, at version ${applied.version}.`
+              : `${project.name} is on this computer at version ${applied.version}.`) +
           ` Your own files are under Your changes.` +
           (applied.backup ? " The files you replaced are in Backups." : ""),
         failed: (error) => `Couldn’t use your ${project.name} folder. ${errorMessage(error)}`,
@@ -171,10 +182,17 @@ function Summary({
   const returned = comparison.folderReturned;
   const conflicts = comparison.conflicts.length;
   const changesNothing = comparison.onlyShared.length === 0 && conflicts === 0;
-  const folder = project.folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
+  const folder = comparison.folder;
+  const renamed = returned && folder !== folderNameOf(project);
   return (
     <>
-      {returned ? (
+      {renamed ? (
+        <p>
+          Register read the folder “{folder}” and compared it with version {version}, the version
+          you had. Nothing in it has changed yet. Using it makes it this project’s folder on this
+          computer; everyone else still sees the project as “{project.name}”.
+        </p>
+      ) : returned ? (
         <p>
           Your folder “{folder}” is back, but it isn’t what this computer had. Register read it and
           compared it with version {version}, the version you had. Nothing in it has changed yet.

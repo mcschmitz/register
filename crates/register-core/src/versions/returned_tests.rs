@@ -290,3 +290,37 @@ async fn an_interrupted_use_of_a_returned_folder_leaves_it_to_be_compared_again(
     }
     assert!(crash_after >= 3, "only {crash_after} steps");
 }
+
+#[tokio::test]
+async fn only_a_missing_project_takes_a_folder_no_other_project_claims() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    write(&alex, "Beat/Beat.als", "beat");
+    let rules = IgnoreRules::default();
+    alex.add_project("Beat", "first", &rules, &no_progress)
+        .await
+        .unwrap();
+    write(&alex, "Spare/Song.als", "set 1");
+    let compare = async |folder: &str| {
+        let mut copy = alex.working_copy(v1.project).await.unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let choices = Choices::new();
+        (copy.compare_renamed(folder, &choices, None, &rules, &|_| {}, stop))
+            .await
+            .map(|_| ())
+    };
+
+    let while_there = compare("Spare").await;
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    let claimed = compare("Beat").await;
+
+    assert!(
+        matches!(while_there, Err(VersionsError::FolderNotMissing)),
+        "{while_there:?}"
+    );
+    assert!(
+        matches!(claimed, Err(VersionsError::AlreadyAProject(_))),
+        "{claimed:?}"
+    );
+}

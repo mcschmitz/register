@@ -15,9 +15,12 @@ use std::sync::{Arc, PoisonError};
 use super::operations::{Applied, Prepared, hashes};
 use super::plan::{Choices, UpdatePlan};
 use super::working_copy::scan_folder_watched;
-use super::{Register, Result, VersionsError, WorkingCopy};
+use super::{
+    Register, Result, VersionsError, WorkingCopy, local_dir_name, project_name, same_name, state,
+};
+use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{Diff, IgnoreRules, ScanCache};
+use crate::scan::{self, Diff, IgnoreRules, Scan, ScanCache};
 use crate::store::Progress;
 
 /// What happens to the files a folder that came back lacks.
@@ -68,18 +71,46 @@ impl FolderPlan {
     pub fn comparison(&self) -> &FolderComparison {
         &self.comparison
     }
+
+    /// The folder compared, directly in the register.
+    pub fn folder(&self) -> &str {
+        &self.prepared.folder
+    }
+}
+
+/// The folder a comparison reads and the version it compares it with.
+struct Place {
+    target: Version,
+    folder: String,
+    /// The project's own folder, compared with the version on this computer.
+    own: bool,
+}
+
+impl Place {
+    fn own(target: Version, folder: String) -> Self {
+        Self {
+            target,
+            folder,
+            own: true,
+        }
+    }
+}
+
+struct Answers<'a> {
+    choices: &'a Choices,
+    absent: Option<Absent>,
 }
 
 impl WorkingCopy {
     /// Reads every file of the folder named after version `to` (the latest when `None`) and
     /// compares it with that version, changing nothing. For a project whose folder came back
-    /// (see [`folder_returned`](Self::folder_returned)) it reads that folder and compares it
-    /// with the checked-out version instead; `to`, when given, must be that version, and
-    /// `absent` settles the files the folder lacks. `on_file` gets the size of each file
-    /// read; once `stop` is set the comparison ends with [`VersionsError::Cancelled`]. Files a
-    /// scan cannot take block it, as they would block sharing. A choice for a path that does not
-    /// differ is refused with [`VersionsError::NotCompared`]. `rules` are those of the folder
-    /// once it holds the version; they never hide the version's own paths.
+    /// (see [`folder_returned`](Self::folder_returned)) it compares that folder with the
+    /// checked-out version instead; `to`, when given, must be that version, and `absent` settles
+    /// the files the folder lacks. `on_file` gets the size of each file read; once `stop` is set
+    /// the comparison ends with [`VersionsError::Cancelled`]. Files a scan cannot take block it,
+    /// as they would block sharing. A choice for a path that does not differ is refused with
+    /// [`VersionsError::NotCompared`]. `rules` are those of the folder once it holds the
+    /// version; they never hide the version's own paths.
     pub async fn compare_folder(
         &mut self,
         to: Option<u64>,
@@ -91,13 +122,12 @@ impl WorkingCopy {
     ) -> Result<FolderPlan> {
         self.resolve().await?;
         let returned = self.folder_returned().await?;
-        let (target, folder, path) = match (self.checked_out(), &self.state) {
+        let place = match (self.checked_out(), &self.state) {
             (Some(base), Some(state)) if returned => {
                 if to.is_some_and(|to| to != base.number) {
                     return Err(VersionsError::ComparedWithOtherVersion);
                 }
-                let path = self.register.root.join(&state.folder);
-                (base.clone(), state.folder.clone(), path)
+                Place::own(base.clone(), state.folder.clone())
             }
             (Some(_), _) => return Err(VersionsError::AlreadyDownloaded),
             (None, _) => {
@@ -111,34 +141,117 @@ impl WorkingCopy {
                     return Err(VersionsError::InTrash);
                 }
                 let name = target.name.clone();
-                let path = (self.unclaimed_folder(&name).await?)
+                (self.unclaimed_folder(&name).await?)
                     .ok_or_else(|| VersionsError::FolderNotFound(name.clone()))?;
-                (target, name, path)
+                Place {
+                    target,
+                    folder: name,
+                    own: false,
+                }
             }
         };
-        let cache = self.register.compared_cache(self.project);
+        let answers = Answers { choices, absent };
+        self.compare_at(place, answers, rules, on_file, stop).await
+    }
+
+    /// Like [`compare_folder`](Self::compare_folder) for a project whose folder is missing,
+    /// comparing `folder`, another folder directly in the register, with the checked-out
+    /// version: the project's folder under a new name. Using it makes the record point at
+    /// `folder`. A folder another project or add claims, or named like another project, is
+    /// refused.
+    pub async fn compare_renamed(
+        &mut self,
+        folder: &str,
+        choices: &Choices,
+        absent: Option<Absent>,
+        rules: &IgnoreRules,
+        on_file: &(dyn Fn(u64) + Sync),
+        stop: Arc<AtomicBool>,
+    ) -> Result<FolderPlan> {
+        self.resolve().await?;
+        if !self.folder_missing().await? {
+            return Err(VersionsError::FolderNotMissing);
+        }
+        let base = self
+            .checked_out()
+            .ok_or(VersionsError::NotDownloaded)?
+            .clone();
+        let name = project_name(folder)?;
+        let root = &self.register.root;
+        let path = root.join(folder);
+        if resolves_into_local_dir(root, &path) {
+            return Err(local_dir_name(folder));
+        }
+        scan::refuse_link(&path)?;
+        if !(tokio::fs::symlink_metadata(&path).await).is_ok_and(|m| m.is_dir()) {
+            return Err(VersionsError::FolderNotFound(folder.to_owned()));
+        }
+        let claimed = state::folders(root, Some(self.project)).await?;
+        if claimed.iter().any(|claimed| same_name(claimed, folder)) {
+            return Err(VersionsError::AlreadyAProject(folder.to_owned()));
+        }
+        self.register
+            .refuse_taken_name(&name, Some(self.project))
+            .await?;
+        let place = Place::own(base, folder.to_owned());
+        let answers = Answers { choices, absent };
+        self.compare_at(place, answers, rules, on_file, stop).await
+    }
+
+    /// Compares `place` with its version. A project's own folder that metadata alone, or else
+    /// reading it, shows as it was is taken as the project's folder at once.
+    async fn compare_at(
+        &mut self,
+        place: Place,
+        answers: Answers<'_>,
+        rules: &IgnoreRules,
+        on_file: &(dyn Fn(u64) + Sync),
+        stop: Arc<AtomicBool>,
+    ) -> Result<FolderPlan> {
+        let Place {
+            target,
+            folder,
+            own,
+        } = place;
+        let path = self.register.root.join(&folder);
         let kept = self.kept();
         let rules = (rules.keeping(target.files.iter().map(|file| &file.path))).keeping(&kept);
-        let scan = scan_folder_watched(path, &folder, &rules, cache, on_file, stop).await?;
-        self.register
-            .keep_compared_cache(self.project, Some(scan.cache.clone()));
+        let known = match own {
+            true => self.known_as_it_was(path.clone(), &folder, &rules).await?,
+            false => None,
+        };
+        let scan = match known {
+            Some(files) => Scan {
+                files,
+                problems: Vec::new(),
+                cache: self.cache(),
+            },
+            None => {
+                let cache = self.register.compared_cache(self.project);
+                let scan = scan_folder_watched(path, &folder, &rules, cache, on_file, stop);
+                let scan = scan.await?;
+                self.register
+                    .keep_compared_cache(self.project, Some(scan.cache.clone()));
+                scan
+            }
+        };
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
         }
-        let reconnected = returned && self.as_it_was(&scan.files);
+        let reconnected = own && self.as_it_was(&scan.files);
         if reconnected {
             if let Some(state) = self.state.as_mut() {
                 state.cache = scan.cache.clone();
             }
-            self.reconnect().await;
+            self.reconnect(&folder).await;
         }
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
+        let keep_removed = own && answers.absent == Some(Absent::KeepRemoved);
         let written: Vec<FileEntry> = (target.files.iter())
-            .filter(|file| {
-                !returned || absent != Some(Absent::KeepRemoved) || here.contains(&file.path)
-            })
+            .filter(|file| !keep_removed || here.contains(&file.path))
             .cloned()
             .collect();
+        let choices = answers.choices;
         let plan = self.plan(&folder, &[], &scan.files, Vec::new(), &written, choices)?;
         let conflicts: Vec<&RelPath> = plan.conflicts.iter().map(|c| &c.path).collect();
         if let Some(stray) = choices.keys().find(|path| !conflicts.contains(path)) {
@@ -153,12 +266,12 @@ impl WorkingCopy {
             cache: scan.cache,
             target,
         };
-        let mut comparison = compare(&prepared, returned);
+        let mut comparison = compare(&prepared, own);
         comparison.reconnected = reconnected;
         Ok(FolderPlan {
             prepared,
             comparison,
-            absent,
+            absent: answers.absent,
         })
     }
 

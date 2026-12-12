@@ -170,13 +170,18 @@ or changed for it until you choose what to do:
   sent. A folder may ask once for a comparison even though nothing in it changed, when you had
   just changed a file before it went missing; your change then shows as a different file, and
   **Keep mine for all** is the answer.
+- If you renamed it and want to keep the new name, choose **Use another folder…** on the
+  project's page and pick it (the one with the project's files comes first). Register checks it
+  against the version you had, exactly as above, and then the project uses that folder on this
+  computer. Only your folder is called differently: everyone else still sees the project under
+  its name, and the list and the page show your folder's name next to it.
 - If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
   latest version goes into a new folder with the project's name; nothing else is touched, so a
   renamed copy stays as it is.
 
 Until then, *Add projects* offers the renamed folder like any new folder, and says when it holds
-the files of a project whose folder is missing. Adding it would share the same files a second
-time, as another project. Renaming the register's folder itself is fine; see
+the files of a project whose folder is missing, with **Use it for …** to give it to that project.
+Adding it instead would share the same files a second time, as another project. Renaming the register's folder itself is fine; see
 [When access stops working](#when-access-stops-working).
 
 **Freeing up space.** **Free up space** removes a project's files from this computer. They stay

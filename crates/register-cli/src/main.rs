@@ -90,10 +90,16 @@ enum Command {
     Download { project: String },
     /// Compare a folder in the register that has a project's name, while the project is not on
     /// this computer, with the shared version. A project's folder that is back with other
-    /// files after it was missing is compared with the version on this computer instead.
-    /// Changes nothing unless --use is given.
+    /// files after it was missing is compared with the version on this computer instead, and
+    /// so is --folder for a project whose folder is missing. Changes nothing unless --use is
+    /// given.
     Compare {
         project: String,
+        /// For a project whose folder is missing: another folder directly in the register,
+        /// such as the project's folder under a new name, which becomes its folder on this
+        /// computer. The name others see does not change.
+        #[arg(long, value_name = "FOLDER")]
+        folder: Option<String>,
         /// Then make the folder the project's folder: add the shared files it lacks and settle
         /// the files that differ (both kept unless chosen otherwise). Its other files stay as
         /// unshared changes.
@@ -465,6 +471,11 @@ async fn on_register(
                         folder_name(&d.summary),
                         d.summary.name,
                     ));
+                    lines.push(format!(
+                        "If it is in the register folder under another name, use it there: \
+                         `register compare {:?} --folder NAME`; the name others see stays.",
+                        d.summary.name
+                    ));
                 }
                 lines.extend(d.local_file_changes.iter().map(change_text));
                 lines.extend(d.problems.iter().map(problem_text));
@@ -486,7 +497,9 @@ async fn on_register(
                         let hint = (f.missing_project.as_ref()).map(|project| {
                             format!(
                                 "  (holds the files of {project:?}, whose folder is missing; to \
-                                 keep it as that project, give it its old name back instead)"
+                                 keep it as that project, give it its old name back or use it \
+                                 with `register compare {project:?} --folder {:?}`)",
+                                f.name
                             )
                         });
                         format!(
@@ -533,6 +546,7 @@ async fn on_register(
         }
         Command::Compare {
             project,
+            folder,
             use_folder,
             keep_mine,
             take_theirs,
@@ -540,11 +554,12 @@ async fn on_register(
             absent,
         } => {
             let id = find(register, project).await?;
+            let folder = folder.as_deref();
             if *use_folder {
                 let to = match to {
                     Some(to) => *to,
                     None => {
-                        let compared = register.compare_folder(id, progress).await?;
+                        let compared = register.compare_folder(id, folder, progress).await?;
                         if compared.reconnected {
                             out.print(&compared, comparison_text);
                             return Ok(());
@@ -554,7 +569,8 @@ async fn on_register(
                 };
                 let choices = conflict_choices(keep_mine, take_theirs)?;
                 let absent = absent.map(Into::into);
-                let applied = (register.use_folder(id, to, &choices, absent, progress)).await?;
+                let applied = register.use_folder(id, to, &choices, absent, folder, progress);
+                let applied = applied.await?;
                 out.print(&applied, |a| {
                     format!(
                         "The folder is now the project's folder at v{}; your own files are \
@@ -564,7 +580,7 @@ async fn on_register(
                     )
                 });
             } else {
-                let compared = register.compare_folder(id, progress).await?;
+                let compared = register.compare_folder(id, folder, progress).await?;
                 out.print(&compared, comparison_text);
             }
         }
@@ -855,6 +871,13 @@ fn folder_name(project: &ProjectSummary) -> String {
 }
 
 fn missing_text(project: &ProjectSummary) -> String {
+    let folder = folder_name(project);
+    if project.folder.is_some() && folder != project.name {
+        return match project.status {
+            ProjectStatus::FolderMissing => format!(", no folder {folder:?}"),
+            _ => format!(", in folder {folder:?}"),
+        };
+    }
     match project.status {
         ProjectStatus::FolderMissing => format!(", no folder {:?}", folder_name(project)),
         ProjectStatus::FolderReturned => {
@@ -1051,8 +1074,9 @@ fn conflict_choices(
 fn comparison_text(c: &FolderComparison) -> String {
     if c.reconnected {
         return format!(
-            "the folder is as this computer had it at v{}; it is the project's folder again",
-            c.target_version
+            "the folder {:?} is as this computer had it at v{}; it is the project's folder on \
+             this computer now",
+            c.folder, c.target_version
         );
     }
     let only_shared = match c.folder_returned {

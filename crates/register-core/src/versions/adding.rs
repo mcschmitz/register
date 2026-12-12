@@ -216,7 +216,7 @@ impl Register {
         self.finish_add(&mut turn, rules, progress).await
     }
 
-    async fn refuse_taken_name(&self, name: &str, own: Option<ProjectId>) -> Result<()> {
+    pub(super) async fn refuse_taken_name(&self, name: &str, own: Option<ProjectId>) -> Result<()> {
         let taken = (self.projects().await?.projects.iter()).any(|project| {
             Some(project.id) != own && !project.trashed && same_name(&project.name, name)
         });

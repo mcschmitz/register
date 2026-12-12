@@ -245,6 +245,8 @@ export type AbsentFiles = "bring-back" | "keep-removed";
 export interface FolderComparison {
   /** Using the folder makes it this version. */
   targetVersion: number;
+  /** The folder compared, directly in the register folder. */
+  folder: string;
   /** The project's own folder, back after it was missing, compared with the version this
    * computer had. `onlyShared` are then the files it lacks, and using it needs an
    * `AbsentFiles` answer when there are any. */
@@ -290,6 +292,8 @@ export interface NewFolder {
   /** A project whose folder is missing and whose files are all in this folder by name: most
    * likely that folder, renamed or moved. */
   missingProject: string | null;
+  /** That project, which can use this folder instead. */
+  missingProjectId: string | null;
 }
 
 /** Files the app moved aside because nobody else had their content. */
@@ -547,6 +551,9 @@ export interface Engine {
   getProject(register: RegisterId, project: ProjectId): Promise<ProjectDetail>;
 
   listNewFolders(register: RegisterId): Promise<NewFolder[]>;
+  /** Folders a project whose folder is missing could use under their own name; those holding
+   * its files first. */
+  listFoldersFor(register: RegisterId, project: ProjectId): Promise<NewFolder[]>;
   previewAddProject(register: RegisterId, folderName: string): Promise<SharePreview>;
   /** Claims a folder for a new project; it is listed under `adding` until it is shared. */
   startAdd(register: RegisterId, folderName: string, message: string): Promise<AddingProject>;
@@ -563,11 +570,14 @@ export interface Engine {
 
   download(register: RegisterId, project: ProjectId, onProgress: OnProgress): Promise<Applied>;
   /** For a project not on this computer whose name a folder in the register has: reads every
-   * file and compares the folder with the latest version, changing nothing. Rejects with
-   * "cancelled" when `cancelCompare` stopped it. */
+   * file and compares the folder with the latest version, changing nothing. For a project whose
+   * folder came back, or with `folder` for one whose folder is missing, compares that folder
+   * with the version this computer had; found as it was, it's the project's folder at once.
+   * Rejects with "cancelled" when `cancelCompare` stopped it. */
   compareFolder(
     register: RegisterId,
     project: ProjectId,
+    folder: string | null,
     onProgress: OnProgress,
   ): Promise<FolderComparison>;
   cancelCompare(register: RegisterId, project: ProjectId): Promise<void>;
@@ -580,6 +590,7 @@ export interface Engine {
     targetVersion: number,
     choices: Record<string, ConflictChoice>,
     absent: AbsentFiles | null,
+    folder: string | null,
     onProgress: OnProgress,
   ): Promise<Applied>;
 

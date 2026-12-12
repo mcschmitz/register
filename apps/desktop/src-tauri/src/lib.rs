@@ -135,6 +135,7 @@ pub fn run(mode: Mode) {
             commands::list_projects,
             commands::get_project,
             commands::list_new_folders,
+            commands::list_folders_for,
             commands::preview_add,
             commands::start_add,
             commands::continue_add,

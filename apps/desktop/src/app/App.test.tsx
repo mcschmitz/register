@@ -351,6 +351,7 @@ describe("App", () => {
       2,
       { "Tour Jingle.als": "keep-mine" },
       null,
+      null,
       expect.any(Function),
     );
     expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
@@ -400,6 +401,63 @@ describe("App", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("uses a missing project's folder under its new name and lists it under that name", async () => {
+    const engine = new MockEngine({ delayScale: 0, missingFolder: true });
+    const { user } = renderApp(studio, engine);
+    const useFolder = vi.spyOn(engine, "useFolder");
+    const list = await screen.findByRole("main", { name: "Projects" });
+    await user.click(await within(list).findByRole("link", { name: /Ferry Documentary/ }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: /Use another folder/ }));
+
+    const choose = await screen.findByRole("dialog", {
+      name: "Use another folder for Ferry Documentary",
+    });
+    expect(
+      await within(choose).findByRole("radio", { name: /my edit.*this project’s files/ }),
+    ).toBeChecked();
+    expect(choose).toHaveTextContent("Everyone else still sees the project as “Ferry Documentary”");
+    await user.click(within(choose).getByRole("button", { name: "Use this folder" }));
+    const compare = await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ });
+    expect(compare).toHaveTextContent("read the folder “Ferry Documentary (my edit)”");
+    await user.click(within(compare).getByRole("button", { name: /^Keep mine for/ }));
+    await user.click(within(compare).getByRole("button", { name: "Use this folder" }));
+
+    expect(useFolder).toHaveBeenCalledWith(
+      "reg-harbour-lane",
+      expect.any(String),
+      expect.any(Number),
+      expect.any(Object),
+      null,
+      "Ferry Documentary (my edit)",
+      expect.any(Function),
+    );
+    expect(
+      await within(list).findByText("In the folder “Ferry Documentary (my edit)”"),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a folder holding a missing project's files to that project from Add projects", async () => {
+    const engine = new MockEngine({ delayScale: 0, missingFolder: true });
+    const { user } = renderApp(studio, engine);
+    const compareFolder = vi.spyOn(engine, "compareFolder");
+    await user.click(await screen.findByRole("button", { name: /Add project/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      await within(dialog).findByRole("button", { name: "Use it for “Ferry Documentary”" }),
+    );
+
+    expect(compareFolder).toHaveBeenCalledWith(
+      "reg-harbour-lane",
+      expect.any(String),
+      "Ferry Documentary (my edit)",
+      expect.any(Function),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ }),
+    ).toBeInTheDocument();
+  });
+
   it("shows which files stop a folder from being compared", async () => {
     const { engine, user } = renderApp("#/join");
     vi.spyOn(engine, "compareFolder").mockRejectedValue(
@@ -422,7 +480,7 @@ describe("App", () => {
     const original = engine.compareFolder.bind(engine);
     const results: Record<string, FolderComparison> = {};
     vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
-      results[project] = await original(register, project, () => undefined);
+      results[project] = await original(register, project, null, () => undefined);
       return new Promise((resolve) => {
         finish[project] = resolve;
       });
@@ -463,6 +521,7 @@ describe("App", () => {
       2,
       { "Tour Jingle.als": "take-theirs" },
       null,
+      null,
       expect.any(Function),
     );
 
@@ -474,6 +533,7 @@ describe("App", () => {
       1,
       {},
       null,
+      null,
       expect.any(Function),
     );
   });
@@ -483,7 +543,7 @@ describe("App", () => {
     const original = engine.compareFolder.bind(engine);
     let release: (() => void) | undefined;
     vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
-      const result = await original(register, project, () => undefined);
+      const result = await original(register, project, null, () => undefined);
       return new Promise((resolve) => {
         release = () => {
           resolve(result);

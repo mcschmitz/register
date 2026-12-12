@@ -98,10 +98,28 @@ sharing, updating and restoring are refused with the folder's name before anythi
 or changed; the activity monitor counts the project as having no unpublished changes, so it
 starts no activity and closes one it had open, and keeps watching the old name so the folder is
 noticed when it comes back; nothing is deleted. Downloading the project again (see Download)
-starts it afresh. Pointing the record at the folder under its new name is not offered. Names are
-compared as the file system does: on macOS and Windows a folder renamed only in letter case
-(`Song` to `song`) is still there; on Linux it is missing, and since project names are compared
-ignoring case it is not offered as a new folder either.
+starts it afresh, in a folder named after the project. Names are compared as the file system
+does: on macOS and Windows a folder renamed only in letter case (`Song` to `song`) is still
+there; on Linux it is missing, and since project names are compared ignoring case it is not
+offered as a new folder either.
+
+A project whose folder is missing can take another folder directly in the register folder as its
+folder on this computer: the folder under its new name. Offered are folders that no other
+project's record and no add claims and that are not named like another project, ignoring case
+(the project's own name in another case is offered, as it can only be a different folder where
+names are compared exactly); one holding the project's files comes first. Under the project's
+lock the chosen folder is compared with the checked-out version like a folder that came back
+(see Use an existing folder): when metadata alone, or else reading it, shows it as it was, the
+record points at it at once; otherwise the person settles the comparison, and the record points
+at it once the folder holds what they chose. Nothing in it is uploaded or deleted. Only the
+record's folder changes: versions keep the project's name, so the name others see stays, and the
+project list and page show the folder's name where it differs. Everything that works on the
+project afterwards uses the record's folder: scans, operations, backups (named after it) and the
+activity monitor, which watches it once the record changes. Downloading again, should it go
+missing too, makes a folder named after the project. Its old name is free; a folder there is
+not the project's, and since it is named like the project it is not offered for adding. A folder
+that a record claims is never offered as a new folder, never offered for comparison as another
+project's folder of that name, and a download into it is refused.
 
 The first time any operation, the project list or the activity monitor finds the folder missing
 (every one of them takes the project's working copy, which checks), the local record notes it
@@ -212,11 +230,12 @@ folder swapped for a link in the microseconds between them is still followed
   recorded, so it answers only once the add has stopped or finished; an add already creating
   its version finishes, and the cancel reports the project as shared.
 
-  Folders offered for adding are those directly in the register folder that are not projects,
-  being added, or named like a project, ignoring case. One that holds every file a project whose
-  folder is missing last had, by path (content is not read, and a path through a link does not
-  count), is marked with that project's name: it is most likely that folder renamed or moved,
-  and adding it would share the same files as a second project. An add whose folder went missing fails with the folder's name and keeps its
+  Folders offered for adding are those directly in the register folder that are not a project's
+  folder on this computer, being added, or named like a project, ignoring case. One that holds
+  every file a project whose folder is missing last had, by path (content is not read, and a path
+  through a link does not count), is marked with that project's name: it is most likely that
+  folder renamed or moved, and adding it would share the same files as a second project, so the
+  project is offered to use it instead. An add whose folder went missing fails with the folder's name and keeps its
   record, so it can be continued once the folder is back or cancelled.
 
   Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
@@ -240,7 +259,7 @@ folder swapped for a link in the microseconds between them is still followed
   it that holds other files (someone joining with the copy they already had) is read as the
   shared version plus that person's own changes. Nothing happens to it by itself: the project
   stays *not downloaded*, and its summary says that such a folder is there (`existing_folder`,
-  from folder listings only, stopping at the first entry a scan would list or report, links and
+  never for a folder another project's record claims; from folder listings only, stopping at the first entry a scan would list or report, links and
   names that cannot be shared included; an empty folder still downloads as before). Comparing it is an Update from a version with no files: `B` is
   empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
   By the table above, a path only in `R` is taken (added, never read as removed by the person),

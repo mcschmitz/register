@@ -491,6 +491,8 @@ pub struct ChangePreview {
 pub struct FolderComparison {
     /// The version compared with; using the folder makes it this version.
     pub target_version: u64,
+    /// The folder compared, directly in the register.
+    pub folder: String,
     /// The project's own folder, back after it was missing, compared with the version on this
     /// computer. `only_shared` are then the files it lacks, and using it needs an
     /// [`AbsentFiles`] choice when there are any.
@@ -545,6 +547,8 @@ pub struct NewFolder {
     /// A project whose folder is missing and whose files, by name, are all in this folder:
     /// probably that folder, renamed or moved. Adding it would share the files a second time.
     pub missing_project: Option<String>,
+    /// That project, which can use this folder instead.
+    pub missing_project_id: Option<ProjectId>,
 }
 
 /// After a download or an update.

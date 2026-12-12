@@ -79,6 +79,8 @@ interface MockProject {
   /** After it was missing, a folder is at its name again holding these files, which differ
    * from `local`. Nothing uses it until it's compared. */
   returned?: Files;
+  /** The project's folder on this computer when it isn't named like the project. */
+  folderName?: string;
   activity: { member: Member; since: string }[];
   /** The next share loses the race against another member. */
   loseNextShareTo?: Member;
@@ -90,7 +92,7 @@ interface MockProject {
   existing?: Files;
 }
 
-type MockFolder = Omit<NewFolder, "missingProject"> & {
+type MockFolder = Omit<NewFolder, "missingProject" | "missingProjectId"> & {
   files: Files;
   warnings?: Warning[];
   /** The first attempt to share it loses the connection part way. */
@@ -518,20 +520,13 @@ export class MockEngine implements Engine {
   }
 
   listNewFolders(registerId: string): Promise<NewFolder[]> {
-    const register = this.register(registerId);
-    const missing = register.projects.filter((p) => p.folderMissing && p.local);
-    return this.settle(
-      register.newFolders.map(({ name, fileCount, sizeBytes, files }) => ({
-        name,
-        fileCount,
-        sizeBytes,
-        missingProject:
-          missing.find((p) => {
-            const recorded = versionFiles(p, p.local?.base ?? 0);
-            return recorded.size > 0 && [...recorded.keys()].every((path) => files.has(path));
-          })?.name ?? null,
-      })),
-    );
+    return this.settle(newFolders(this.register(registerId)));
+  }
+
+  listFoldersFor(registerId: string, projectId: string): Promise<NewFolder[]> {
+    const folders = newFolders(this.register(registerId));
+    const holding = (folder: NewFolder) => (folder.missingProjectId === projectId ? 0 : 1);
+    return this.settle([...folders].sort((a, b) => holding(a) - holding(b)));
   }
 
   /** "Ferry Documentary" was renamed "Ferry Documentary (my edit)" in the register folder. */
@@ -541,6 +536,7 @@ export class MockEngine implements Engine {
     if (!studio || !p?.local) return;
     p.folderMissing = true;
     const files = new Map(p.local.files);
+    files.set("Notes for the edit.txt", file(6_000, "notes"));
     studio.newFolders.unshift({
       name: "Ferry Documentary (my edit)",
       fileCount: files.size,
@@ -697,11 +693,12 @@ export class MockEngine implements Engine {
   async compareFolder(
     registerId: string,
     projectId: string,
+    folder: string | null,
     onProgress: OnProgress,
   ): Promise<FolderComparison> {
     const p = this.project(registerId, projectId);
-    const existing = p.returned ?? p.existing;
-    if ((p.local && !p.returned) || !existing) {
+    const existing = this.comparedFiles(registerId, p, folder);
+    if (!existing) {
       throw new EngineError("folder-not-found", `There’s no folder “${p.name}” to compare.`);
     }
     this.stopComparing.delete(projectId);
@@ -720,13 +717,33 @@ export class MockEngine implements Engine {
       onProgress({ phase: "reading", doneBytes, totalBytes, doneFiles, totalFiles });
       await this.wait(120);
     }
-    const comparison = folderPlan(p, existing, {}, null).comparison;
-    if (p.returned && p.local && diff(p.local.files, p.returned).length === 0) {
-      p.returned = undefined;
-      this.changed(registerId);
+    const comparison = folderPlan(p, existing, {}, null, folder).comparison;
+    if (comparison.folderReturned && p.local && diff(p.local.files, existing).length === 0) {
+      this.connect(registerId, p, folder);
       return { ...comparison, reconnected: true };
     }
     return comparison;
+  }
+
+  /** The files of the folder a comparison of `p` reads, if there is one. */
+  private comparedFiles(registerId: string, p: MockProject, folder: string | null) {
+    if (folder !== null) {
+      if (!p.folderMissing) return undefined;
+      return this.register(registerId).newFolders.find((f) => f.name === folder)?.files;
+    }
+    return p.local && !p.returned ? undefined : (p.returned ?? p.existing);
+  }
+
+  /** Makes the folder that came back, or `folder`, the project's folder again. */
+  private connect(registerId: string, p: MockProject, folder: string | null) {
+    const register = this.register(registerId);
+    p.returned = undefined;
+    if (folder !== null) {
+      p.folderMissing = false;
+      p.folderName = folder;
+      register.newFolders = register.newFolders.filter((f) => f.name !== folder);
+    }
+    this.changed(registerId);
   }
 
   cancelCompare(_registerId: string, projectId: string): Promise<void> {
@@ -740,15 +757,16 @@ export class MockEngine implements Engine {
     targetVersion: number,
     choices: Record<string, ConflictChoice>,
     absent: AbsentFiles | null,
+    folder: string | null,
     onProgress: OnProgress,
   ): Promise<Applied> {
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
-    const existing = p.returned ?? p.existing;
-    if ((p.local && !p.returned) || !existing) {
+    const existing = this.comparedFiles(registerId, p, folder);
+    if (!existing) {
       throw new EngineError("already-downloaded", "This project is already on this computer.");
     }
-    const plan = folderPlan(p, existing, choices, absent);
+    const plan = folderPlan(p, existing, choices, absent, folder);
     if (plan.comparison.folderReturned && plan.comparison.onlyShared.length > 0 && !absent) {
       throw new EngineError(
         "absent-files-not-chosen",
@@ -758,7 +776,7 @@ export class MockEngine implements Engine {
     await this.transfer("downloading", plan.written, onProgress);
     p.local = { base: targetVersion, files: plan.result };
     p.existing = undefined;
-    p.returned = undefined;
+    this.connect(registerId, p, folder);
     const backup = this.backup(register, p, plan.backedUp);
     this.changed(registerId);
     return { version: targetVersion, backup };
@@ -1336,6 +1354,23 @@ function latestVersion(p: MockProject): VersionRecord {
   return latest;
 }
 
+function newFolders(register: MockRegister): NewFolder[] {
+  const missing = register.projects.filter((p) => p.folderMissing && p.local);
+  return register.newFolders.map(({ name, fileCount, sizeBytes, files }) => {
+    const project = missing.find((p) => {
+      const recorded = versionFiles(p, p.local?.base ?? 0);
+      return recorded.size > 0 && [...recorded.keys()].every((path) => files.has(path));
+    });
+    return {
+      name,
+      fileCount,
+      sizeBytes,
+      missingProject: project?.name ?? null,
+      missingProjectId: project?.id ?? null,
+    };
+  });
+}
+
 function versionFiles(p: MockProject, number: number): Files {
   return p.versions.find((v) => v.number === number)?.files ?? new Map<string, FileState>();
 }
@@ -1379,7 +1414,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     localChanges: changes.length > 0 ? counts(changes) : null,
     trashedAt: latest.deleted ? latest.createdAt : null,
     erasedOn: latest.deleted ? erasedOn(latest) : null,
-    folder: p.local ? `${register.info.folder}/${p.name}` : null,
+    folder: p.local ? `${register.info.folder}/${p.folderName ?? p.name}` : null,
     link: null,
     existingFolder: !p.local && !latest.deleted && (p.existing?.size ?? 0) > 0,
     activity: p.activity,
@@ -1520,12 +1555,14 @@ function folderPlan(
   existing: Files,
   choices: Record<string, ConflictChoice>,
   absent: AbsentFiles | null,
+  folder: string | null,
 ) {
-  const returned = Boolean(p.returned && p.local);
+  const returned = Boolean((p.returned || folder !== null) && p.local);
   const target =
     (returned && p.versions.find((v) => v.number === p.local?.base)) || latestVersion(p);
   const comparison: FolderComparison = {
     targetVersion: target.number,
+    folder: folder ?? p.folderName ?? p.name,
     folderReturned: returned,
     reconnected: false,
     same: [],

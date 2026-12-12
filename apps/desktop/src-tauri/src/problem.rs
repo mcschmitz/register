@@ -328,6 +328,10 @@ impl From<Error> for Problem {
                      it on the project’s page first."
                 ),
             ),
+            E::FolderNotMissing => (
+                "folder-not-missing",
+                "This project’s folder is there, so it keeps that one.".to_owned(),
+            ),
             E::AbsentFilesNotChosen => (
                 "absent-files-not-chosen",
                 "Choose whether the files missing from the folder come back or stay removed."

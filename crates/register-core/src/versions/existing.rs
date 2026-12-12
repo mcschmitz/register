@@ -9,13 +9,17 @@
 //! whether they come back or stay removed.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
+
+use same_file::Handle;
 
 use super::operations::{Applied, Prepared, hashes};
 use super::plan::{Choices, UpdatePlan};
 use super::state::StateFile;
-use super::working_copy::{listing, scan_folder, scan_folder_watched};
+use super::working_copy::{listing, scan_folder_watched};
 use super::{
     Register, Result, VersionsError, WorkingCopy, local_dir_name, project_name, same_name, state,
 };
@@ -75,6 +79,7 @@ pub struct FolderPlan {
     comparison: FolderComparison,
     absent: Option<AbsentAnswer>,
     rules: IgnoreRules,
+    dir: Arc<Handle>,
 }
 
 impl FolderPlan {
@@ -227,6 +232,7 @@ impl WorkingCopy {
             own,
         } = place;
         let path = self.register.root.join(&folder);
+        let dir = open_folder(&path, &folder)?;
         let stopped = stop.clone();
         let kept = self.kept();
         let rules = (rules.keeping(target.files.iter().map(|file| &file.path))).keeping(&kept);
@@ -241,18 +247,22 @@ impl WorkingCopy {
                 cache: self.cache(),
             },
             None => {
-                let cache = self.register.compared_cache(self.project, &folder);
+                let cache = self.register.compared_cache(self.project, &folder, &dir);
                 let scan = scan_folder_watched(path, &folder, &rules, cache, on_file, stop);
                 let scan = scan.await?;
-                (self.register)
-                    .keep_compared_cache(self.project, Some((&folder, scan.cache.clone())));
+                let compared = Compared {
+                    folder: folder.clone(),
+                    dir: dir.clone(),
+                    cache: scan.cache.clone(),
+                };
+                self.register
+                    .keep_compared_cache(self.project, Some(compared));
                 scan
             }
         };
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
         }
-        let reconnected = own && self.connects && self.as_it_was(&scan.files);
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
         let lacking: BTreeSet<RelPath> = (target.files.iter())
             .filter(|file| !here.contains(&file.path))
@@ -262,6 +272,14 @@ impl WorkingCopy {
             return Err(VersionsError::AbsentChanged);
         }
         let choices = answers.choices;
+        let bring_back = (answers.absent.as_ref())
+            .is_some_and(|absent| absent.choice == Absent::BringBack && !lacking.is_empty());
+        // Answers that change the folder are applied by using it, never skipped by connecting.
+        let reconnected = own
+            && self.connects
+            && !bring_back
+            && choices.is_empty()
+            && self.as_it_was(&scan.files);
         let mut plan = self.plan(
             &folder,
             &[],
@@ -288,10 +306,11 @@ impl WorkingCopy {
             let (cache, seen) = (scan.cache.clone(), Some(listing(&scan.files)));
             if self.renames_to(&folder) {
                 let read = Read {
+                    dir: &dir,
                     rules: &rules,
                     files: &scan.files,
                     cache: &scan.cache,
-                    stop: Some(&stopped),
+                    stop: stopped.clone(),
                 };
                 self.take_folder_name(&folder, read, |state| {
                     state.gone = false;
@@ -322,6 +341,7 @@ impl WorkingCopy {
             comparison,
             absent: answers.absent,
             rules,
+            dir,
         })
     }
 
@@ -354,10 +374,11 @@ impl WorkingCopy {
         if self.renames_to(&name) {
             // Claimed before anything in it changes; an interruption leaves it to be compared.
             let read = Read {
+                dir: &folder.dir,
                 rules: &folder.rules,
                 files: &folder.prepared.local,
                 cache: &folder.prepared.cache,
-                stop: None,
+                stop: Arc::default(),
             };
             self.take_folder_name(&name, read, |state| {
                 state.gone = true;
@@ -374,10 +395,37 @@ impl WorkingCopy {
 
 /// What a comparison read in a folder, to find it still the same before it is claimed.
 struct Read<'a> {
+    dir: &'a Handle,
     rules: &'a IgnoreRules,
     files: &'a [FileEntry],
     cache: &'a ScanCache,
-    stop: Option<&'a AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+/// Hashes a comparison read in a folder, kept for using it.
+#[derive(Debug)]
+pub(super) struct Compared {
+    folder: String,
+    /// The folder read, held open so that a folder put in its place is never taken for it.
+    dir: Arc<Handle>,
+    cache: ScanCache,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once a claim has read the folder again, as a stop arriving just then.
+    pub(super) static CLAIM_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn open_folder(path: &Path, folder: &str) -> Result<Arc<Handle>> {
+    match Handle::from_path(path) {
+        Ok(dir) => Ok(Arc::new(dir)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err(VersionsError::FolderNotFound(folder.to_owned()))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 impl WorkingCopy {
@@ -411,13 +459,26 @@ impl WorkingCopy {
     ) -> Result<()> {
         let _claims = self.register.lock_claims().await;
         self.refuse_claimed(folder).await?;
-        if read.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        let stopped = || read.stop.load(Ordering::Relaxed);
+        if stopped() {
             return Err(VersionsError::Cancelled);
         }
+        let changed = || VersionsError::ChangedSinceCompared(folder.to_owned());
         let path = self.register.root.join(folder);
-        let now = scan_folder(path, folder, read.rules, read.cache.clone()).await?;
+        match open_folder(&path, folder) {
+            Ok(dir) if *dir == *read.dir => {}
+            Ok(_) | Err(VersionsError::FolderNotFound(_)) => return Err(changed()),
+            Err(e) => return Err(e),
+        }
+        let (cache, stop) = (read.cache.clone(), read.stop.clone());
+        let now = scan_folder_watched(path, folder, read.rules, cache, &|_| {}, stop).await?;
+        #[cfg(test)]
+        CLAIM_READ.with_borrow_mut(|read| read.take().map(|read| read()));
+        if stopped() {
+            return Err(VersionsError::Cancelled);
+        }
         if !now.problems.is_empty() || now.files != read.files {
-            return Err(VersionsError::ChangedSinceCompared(folder.to_owned()));
+            return Err(changed());
         }
         let before = self.state.clone();
         if let Some(state) = self.state.as_mut() {
@@ -433,19 +494,20 @@ impl WorkingCopy {
 }
 
 impl Register {
-    /// Hashes a comparison of `folder` for the project read, if it was the last one compared.
-    pub(super) fn compared_cache(&self, project: ProjectId, folder: &str) -> ScanCache {
+    /// Hashes a comparison of `folder` for the project read, if it was the last one compared
+    /// and `dir` is still the folder it read.
+    fn compared_cache(&self, project: ProjectId, folder: &str, dir: &Handle) -> ScanCache {
         let compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
         (compared.get(&project))
-            .filter(|(compared, _)| compared == folder)
-            .map(|(_, cache)| cache.clone())
+            .filter(|compared| compared.folder == folder && *compared.dir == *dir)
+            .map(|compared| compared.cache.clone())
             .unwrap_or_default()
     }
 
-    pub(super) fn keep_compared_cache(&self, project: ProjectId, kept: Option<(&str, ScanCache)>) {
+    pub(super) fn keep_compared_cache(&self, project: ProjectId, kept: Option<Compared>) {
         let mut compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
         match kept {
-            Some((folder, cache)) => compared.insert(project, (folder.to_owned(), cache)),
+            Some(kept) => compared.insert(project, kept),
             None => compared.remove(&project),
         };
     }

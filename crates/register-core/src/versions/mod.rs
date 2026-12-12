@@ -37,7 +37,7 @@ use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
-use crate::scan::{LinkOnTheWay, Problem, ScanCache};
+use crate::scan::{LinkOnTheWay, Problem};
 use crate::store::{RemoteStore, StoreError};
 
 pub use adding::{AddTurn, Adding};
@@ -67,7 +67,7 @@ pub struct Register {
     claims: Arc<tokio::sync::Mutex<()>>,
     /// Hashes from comparing a folder with a project that is not on this computer, so that
     /// using the folder afterwards does not read every file again.
-    compared: Arc<Mutex<HashMap<ProjectId, (String, ScanCache)>>>,
+    compared: Arc<Mutex<HashMap<ProjectId, existing::Compared>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

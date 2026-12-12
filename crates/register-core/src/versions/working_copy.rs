@@ -17,7 +17,7 @@ pub struct WorkingCopy {
     pub(super) register: Register,
     pub(super) project: ProjectId,
     pub(super) state: Option<StateFile>,
-    /// False for a preview: comparing never makes a folder the project's.
+    /// False when comparing never makes a folder the project's by itself.
     pub(super) connects: bool,
     _lock: ProjectLock,
 }
@@ -61,10 +61,11 @@ impl Register {
 }
 
 impl WorkingCopy {
-    /// Makes comparisons on this working copy a preview: a folder found as it was is reported
-    /// ([`FolderComparison::reconnected`](super::FolderComparison::reconnected) stays false)
-    /// but not taken as the project's.
-    pub fn preview_only(&mut self) {
+    /// Makes comparisons on this working copy never take a folder found as it was as the
+    /// project's ([`FolderComparison::reconnected`](super::FolderComparison::reconnected) stays
+    /// false): for a preview, and for applying a comparison the person settled, which
+    /// [`use_folder`](Self::use_folder) applies with their answers.
+    pub fn connect_only_by_use(&mut self) {
         self.connects = false;
     }
 
@@ -302,7 +303,7 @@ impl WorkingCopy {
             state.gone = false;
         }
         let _ = self.save().await;
-        self.register.keep_compared_cache(self.project, None);
+        self.register.forget_compared(self.project);
     }
 
     pub async fn status(&mut self, rules: &IgnoreRules) -> Result<Status> {

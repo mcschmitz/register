@@ -793,6 +793,39 @@ async fn a_folder_under_a_new_name_that_differs_is_compared_and_used_as_chosen()
 }
 
 #[tokio::test]
+async fn conflicts_left_at_keep_both_keep_both_even_once_the_folder_is_as_it_was_last_read() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    std::fs::rename(folder.path().join("Beat 2"), folder.path().join("Beat")).unwrap();
+    write(folder.path(), "Beat/Beat.als", "beat by kim");
+    assert_eq!(status(&kim, beat).await, ProjectStatus::LocalChanges);
+    std::fs::rename(folder.path().join("Beat"), folder.path().join("Beat 2")).unwrap();
+    assert_eq!(status(&kim, beat).await, ProjectStatus::FolderMissing);
+    write(folder.path(), "Beat 2/extra.txt", "extra");
+    let compared = kim.compare_folder(beat, Some("Beat 2"), &no_progress).await;
+    assert_eq!(compared.unwrap().conflicts.len(), 1);
+
+    std::fs::remove_file(folder.path().join("Beat 2/extra.txt")).unwrap();
+    kim.use_folder(
+        beat,
+        1,
+        &BTreeMap::new(),
+        None,
+        Some("Beat 2"),
+        &no_progress,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(read(folder.path(), "Beat 2/Beat.als"), "beat");
+    let kept: Vec<_> = std::fs::read_dir(folder.path().join("Beat 2"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect();
+    assert!(kept.contains(&"beat by kim".to_owned()), "{kept:?}");
+}
+
+#[tokio::test]
 async fn a_project_named_like_a_folder_another_project_uses_is_not_offered_that_folder() {
     let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;

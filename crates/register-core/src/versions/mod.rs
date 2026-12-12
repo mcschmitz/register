@@ -65,9 +65,9 @@ pub struct Register {
     /// Held while a folder name is claimed for a project, by an add or by a project taking a
     /// folder under a new name, so that two never claim the same folder.
     claims: Arc<tokio::sync::Mutex<()>>,
-    /// Hashes from comparing a folder with a project that is not on this computer, so that
-    /// using the folder afterwards does not read every file again.
-    compared: Arc<Mutex<HashMap<ProjectId, existing::Compared>>>,
+    /// Hashes from the last comparison of a folder with a project that is not on this computer,
+    /// so that using the folder afterwards does not read every file again.
+    compared: Arc<Mutex<Option<existing::Compared>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

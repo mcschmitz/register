@@ -681,7 +681,6 @@ async fn a_rejected_answer_or_a_stop_leaves_the_project_without_the_new_folder()
     });
     let rejected = compare_renamed(&alex, v1.project, "Song 2", answer, false).await;
     let after_rejection = status(&alex, v1.project).await;
-    // Its metadata alone shows the folder as it was, so nothing is read before stopping.
     let stopped = compare_renamed(&alex, v1.project, "Song 2", None, true).await;
     let after_stop = status(&alex, v1.project).await;
 
@@ -761,7 +760,7 @@ async fn compare_while_claims_wait(
         Ok(plan.await?.comparison().clone())
     };
     let release = async {
-        while !compared_read(register, project) {
+        while !compared_read(register) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         meanwhile();
@@ -770,9 +769,9 @@ async fn compare_while_claims_wait(
     tokio::join!(compared, release).0
 }
 
-fn compared_read(register: &Register, project: ProjectId) -> bool {
+fn compared_read(register: &Register) -> bool {
     let compared = register.compared.lock().unwrap();
-    compared.contains_key(&project)
+    compared.as_ref().is_some()
 }
 
 /// Replaces "Song 2" with a folder holding `files`, each with the size and modification time
@@ -854,25 +853,131 @@ async fn a_stop_once_the_claim_has_read_the_folder_takes_no_folder() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
-    CLAIM_READ.set(Some(Box::new(move || {
+    let compared = compare_with_claim_read(&alex, v1.project, stop, move || {
         stopping.store(true, std::sync::atomic::Ordering::Relaxed);
-    })));
-    let mut copy = alex.working_copy(v1.project).await.unwrap();
-    let (rules, choices) = (IgnoreRules::default(), Choices::new());
-    let compared = (copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop)).await;
-    CLAIM_READ.set(None);
-    drop(copy);
+    })
+    .await;
 
     assert!(
         matches!(compared, Err(VersionsError::Cancelled)),
-        "{:?}",
-        compared.map(|plan| plan.comparison().clone())
+        "{compared:?}"
     );
     let after = status(&alex, v1.project).await;
     assert!(
         matches!(after, Err(VersionsError::FolderNotFound(ref f)) if f == "Song"),
         "{after:?}"
     );
+}
+
+#[tokio::test]
+async fn a_folder_put_in_place_of_one_read_before_is_never_vouched_for_by_saved_hashes() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    for path in ["Song/Song.als", "Song/Samples/kick.wav"] {
+        age(&alex, path);
+    }
+    status(&alex, v1.project).await.unwrap();
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    drop(alex.working_copy(v1.project).await.unwrap());
+    write(&alex, "Song 2/extra.txt", "extra");
+    compare_renamed(&alex, v1.project, "Song 2", None, false)
+        .await
+        .unwrap();
+
+    put_in_place_of_song_2(
+        &alex,
+        &[("Song.als", "set 2"), ("Samples/kick.wav", "kick 2")],
+    );
+    let compared = compare_renamed(&alex, v1.project, "Song 2", None, false).await;
+
+    let compared = compared.unwrap();
+    assert!(!compared.reconnected);
+    assert_eq!(compared.plan.conflicts.len(), 2, "{compared:?}");
+}
+
+/// Compares "Song 2" for the project of `register`, running `meanwhile` once the claim has read
+/// the folder again.
+async fn compare_with_claim_read(
+    register: &Register,
+    project: ProjectId,
+    stop: Arc<AtomicBool>,
+    meanwhile: impl FnOnce() + 'static,
+) -> Result<FolderComparison> {
+    CLAIM_READ.set(Some(Box::new(meanwhile)));
+    let mut copy = register.working_copy(project).await?;
+    let (rules, choices) = (IgnoreRules::default(), Choices::new());
+    let compared = (copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop)).await;
+    CLAIM_READ.set(None);
+    Ok(compared?.comparison().clone())
+}
+
+#[tokio::test]
+async fn a_folder_moved_away_while_the_claim_reads_it_is_not_taken() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_renamed_settled(&alex).await;
+    let root = alex.root().to_path_buf();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let compared = compare_with_claim_read(&alex, v1.project, stop, move || {
+        std::fs::rename(root.join("Song 2"), root.join("Song 3")).unwrap();
+        std::fs::create_dir_all(root.join("Song 2")).unwrap();
+        std::fs::write(root.join("Song 2/notes.txt"), "someone else's").unwrap();
+    })
+    .await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::ChangedSinceCompared(ref f)) if f == "Song 2"),
+        "{compared:?}"
+    );
+    let after = status(&alex, v1.project).await;
+    assert!(
+        matches!(after, Err(VersionsError::FolderNotFound(ref f)) if f == "Song"),
+        "{after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_project_whose_folder_is_back_before_the_claim_keeps_it() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_renamed_settled(&alex).await;
+    let root = alex.root().to_path_buf();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let compared = compare_with_claim_read(&alex, v1.project, stop, move || {
+        std::fs::create_dir_all(root.join("Song")).unwrap();
+        std::fs::write(root.join("Song/notes.txt"), "notes").unwrap();
+    })
+    .await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::FolderNotMissing)),
+        "{compared:?}"
+    );
+    let after = status(&alex, v1.project).await;
+    assert!(
+        matches!(after, Err(VersionsError::FolderReturned(ref f)) if f == "Song"),
+        "{after:?}"
+    );
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn a_comparison_that_is_blocked_keeps_no_folder_open() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    write(&alex, "Song 2/what?.wav", "take");
+
+    let compared = compare_renamed(&alex, v1.project, "Song 2", None, false).await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::Blocked(_))),
+        "{compared:?}"
+    );
+    assert!(!compared_read(&alex));
 }
 
 #[tokio::test]

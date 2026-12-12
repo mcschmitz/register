@@ -236,10 +236,13 @@ impl WorkingCopy {
         let stopped = stop.clone();
         let kept = self.kept();
         let rules = (rules.keeping(target.files.iter().map(|file| &file.path))).keeping(&kept);
-        let known = match own {
+        // The saved hashes are for the record's folder; another folder is read.
+        let known = match own && !self.renames_to(&folder) {
             true => self.known_as_it_was(path.clone(), &folder, &rules).await?,
             false => None,
         };
+        let cache = self.register.take_compared(self.project, &folder, &dir);
+        let read_all = known.is_none();
         let scan = match known {
             Some(files) => Scan {
                 files,
@@ -247,21 +250,20 @@ impl WorkingCopy {
                 cache: self.cache(),
             },
             None => {
-                let cache = self.register.compared_cache(self.project, &folder, &dir);
                 let scan = scan_folder_watched(path, &folder, &rules, cache, on_file, stop);
-                let scan = scan.await?;
-                let compared = Compared {
-                    folder: folder.clone(),
-                    dir: dir.clone(),
-                    cache: scan.cache.clone(),
-                };
-                self.register
-                    .keep_compared_cache(self.project, Some(compared));
-                scan
+                scan.await?
             }
         };
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
+        }
+        if read_all {
+            self.register.keep_compared(Compared {
+                project: self.project,
+                folder: folder.clone(),
+                dir: dir.clone(),
+                cache: scan.cache.clone(),
+            });
         }
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
         let lacking: BTreeSet<RelPath> = (target.files.iter())
@@ -317,7 +319,7 @@ impl WorkingCopy {
                     (state.cache, state.seen) = (cache, seen);
                 })
                 .await?;
-                self.register.keep_compared_cache(self.project, None);
+                self.register.forget_compared(self.project);
             } else {
                 if let Some(state) = self.state.as_mut() {
                     (state.cache, state.seen) = (cache, seen);
@@ -388,7 +390,7 @@ impl WorkingCopy {
         }
         let version = folder.prepared.target.clone();
         let applied = self.finish(folder.prepared, version, progress).await?;
-        self.register.keep_compared_cache(self.project, None);
+        self.register.forget_compared(self.project);
         Ok(applied)
     }
 }
@@ -405,6 +407,7 @@ struct Read<'a> {
 /// Hashes a comparison read in a folder, kept for using it.
 #[derive(Debug)]
 pub(super) struct Compared {
+    project: ProjectId,
     folder: String,
     /// The folder read, held open so that a folder put in its place is never taken for it.
     dir: Arc<Handle>,
@@ -465,13 +468,17 @@ impl WorkingCopy {
         }
         let changed = || VersionsError::ChangedSinceCompared(folder.to_owned());
         let path = self.register.root.join(folder);
-        match open_folder(&path, folder) {
-            Ok(dir) if *dir == *read.dir => {}
-            Ok(_) | Err(VersionsError::FolderNotFound(_)) => return Err(changed()),
-            Err(e) => return Err(e),
+        let same_folder = || match open_folder(&path, folder) {
+            Ok(dir) => Ok(*dir == *read.dir),
+            Err(VersionsError::FolderNotFound(_)) => Ok(false),
+            Err(e) => Err(e),
+        };
+        if !same_folder()? {
+            return Err(changed());
         }
         let (cache, stop) = (read.cache.clone(), read.stop.clone());
-        let now = scan_folder_watched(path, folder, read.rules, cache, &|_| {}, stop).await?;
+        let now = scan_folder_watched(path.clone(), folder, read.rules, cache, &|_| {}, stop);
+        let now = now.await?;
         #[cfg(test)]
         CLAIM_READ.with_borrow_mut(|read| read.take().map(|read| read()));
         if stopped() {
@@ -479,6 +486,12 @@ impl WorkingCopy {
         }
         if !now.problems.is_empty() || now.files != read.files {
             return Err(changed());
+        }
+        if !same_folder()? {
+            return Err(changed());
+        }
+        if !self.folder_missing().await? {
+            return Err(VersionsError::FolderNotMissing);
         }
         let before = self.state.clone();
         if let Some(state) = self.state.as_mut() {
@@ -494,22 +507,26 @@ impl WorkingCopy {
 }
 
 impl Register {
-    /// Hashes a comparison of `folder` for the project read, if it was the last one compared
-    /// and `dir` is still the folder it read.
-    fn compared_cache(&self, project: ProjectId, folder: &str, dir: &Handle) -> ScanCache {
-        let compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
-        (compared.get(&project))
-            .filter(|compared| compared.folder == folder && *compared.dir == *dir)
-            .map(|compared| compared.cache.clone())
+    /// Takes the last comparison's hashes: for reading `folder` for `project` again, if they
+    /// are of that folder and `dir` is still the folder they were read from.
+    fn take_compared(&self, project: ProjectId, folder: &str, dir: &Handle) -> ScanCache {
+        let mut compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
+        (compared.take())
+            .filter(|c| c.project == project && c.folder == folder && *c.dir == *dir)
+            .map(|compared| compared.cache)
             .unwrap_or_default()
     }
 
-    pub(super) fn keep_compared_cache(&self, project: ProjectId, kept: Option<Compared>) {
+    fn keep_compared(&self, kept: Compared) {
         let mut compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
-        match kept {
-            Some(kept) => compared.insert(project, kept),
-            None => compared.remove(&project),
-        };
+        *compared = Some(kept);
+    }
+
+    pub(super) fn forget_compared(&self, project: ProjectId) {
+        let mut compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
+        if compared.as_ref().is_some_and(|c| c.project == project) {
+            *compared = None;
+        }
     }
 }
 

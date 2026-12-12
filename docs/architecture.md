@@ -110,19 +110,25 @@ project's record and no add claims and that are not named like another project, 
 names are compared exactly); one holding the project's files comes first, tested against that
 project before any other whose folder is missing. Under the project's lock the chosen folder is
 compared with the checked-out version like a folder that came back (see Use an existing
-folder): when metadata alone, or else reading it, shows it as it was, the record points at it
-at once, unless an answer given would change it (files to bring back, conflicts to settle),
-which using it applies; otherwise the person settles the comparison. Hashes a comparison read are
-kept for that folder only, and only while it is the same folder: the comparison holds the folder
-open and compares its identity, so a folder put in its place under that name is read afresh.
+folder), reading every file: the saved hashes are for the record's folder and cannot vouch
+for another one, even one with the same files, sizes and times. When that shows it as it was,
+the record points at it at once, unless an answer given would change it (files to bring back,
+conflicts to settle), which using it applies; otherwise the person settles the comparison.
+Using a settled comparison always applies it, conflicts without a choice keeping both files,
+even when the folder has become as it was meanwhile. Hashes are kept from the last comparison
+only (one for the whole register), for that folder only, and only while it is the same folder:
+the comparison holds the folder open and compares its identity, so a folder put in its place
+under that name is read afresh. A comparison that ends without a result keeps nothing open.
 Every answer is checked and a stop is honoured before the record changes. The record then points at the new name only while
 the register's claim lock is held (`.register/locks/claims`, which adds take as well, in this
 app and other processes on the register folder). Under it the claim checks again that no
 other project's record or add claims the folder, that it is still the folder the comparison
 held open, and that it still holds what the comparison read (read again with the comparison's
 hashes, so a folder put in its place meanwhile is refused, even with files of the same sizes and
-times), and that it was not stopped before or while that read ran; the record changes only once
-that is saved, and a record
+times), and that it was not stopped before or while that read ran. After that read it checks
+again that the name still holds the folder held open and that the project's folder is still
+missing (one back meanwhile keeps the project at it). The record changes only once that is
+saved, and a record
 that cannot be written leaves the project missing. Using a compared folder claims it that way
 before anything in it changes, marked as come back, so an interruption leaves it to be compared
 again, also when the same folder is named again. The command line checks an answer against a

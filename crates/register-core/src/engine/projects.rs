@@ -407,7 +407,7 @@ impl Register {
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
         if !connects {
-            copy.preview_only();
+            copy.connect_only_by_use();
         }
         let (target, folder) = self.compared_with(&copy, None, renamed).await?;
         let (profile, rules) = holding(&folder, &target.files);
@@ -507,6 +507,7 @@ impl Register {
     ) -> Result<Applied> {
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
+        copy.connect_only_by_use();
         let (target, folder) = self.compared_with(&copy, Some(to), renamed).await?;
         let (_, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);

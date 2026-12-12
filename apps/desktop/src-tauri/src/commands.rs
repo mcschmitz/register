@@ -337,22 +337,35 @@ pub fn cancel_compare(
     Ok(())
 }
 
+/// What the person settled in a comparison, for [`use_folder`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settled {
+    to: u64,
+    choices: BTreeMap<RelPath, ConflictChoice>,
+    absent: Option<AbsentFiles>,
+    folder: Option<String>,
+}
+
 #[tauri::command]
 pub async fn use_folder(
     registers: State<'_, Registers>,
     register: RegisterId,
     project: ProjectId,
-    to: u64,
-    choices: BTreeMap<RelPath, ConflictChoice>,
-    absent: Option<AbsentFiles>,
-    folder: Option<String>,
+    settled: Settled,
     on_progress: Channel<Progress>,
 ) -> Answer<Applied> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
     let report = |p| progress.report(p);
-    let folder = folder.as_deref();
-    let applied = (open.use_folder(project, to, &choices, absent, folder, &report)).await;
+    let Settled {
+        to,
+        choices,
+        absent,
+        folder,
+    } = settled;
+    let applied = open.use_folder(project, to, &choices, absent, folder.as_deref(), &report);
+    let applied = applied.await;
     registers.check(register, project);
     Ok(applied?)
 }

@@ -196,10 +196,7 @@ export class TauriEngine implements Engine {
     return this.change<Applied>(register, "use_folder", {
       register,
       project,
-      to,
-      choices,
-      absent,
-      folder,
+      settled: { to, choices, absent, folder },
       onProgress: progress(onProgress),
     });
   }

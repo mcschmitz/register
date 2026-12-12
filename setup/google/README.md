@@ -117,17 +117,19 @@ which narrower owner key Google allows. Today's key can grant any role on the bu
 keys for every account in the project, its own included (see "A lost or leaked owner key" in
 `docs/threat-model.md`). The script tries, each with a pass/fail line:
 
-- key creation and account deletion on the project with a condition that matches only `m-…`
-  accounts;
-- key creation granted on single accounts, and whether the right to set that up for new accounts
-  can be turned on the owner account itself;
-- changing the bucket's access with a condition that allows granting only the member role;
-- a deny policy that leaves bucket settings and deletion to the owner's own Google user;
-- member accounts the setup prepares in advance, each already holding the member role, with the
-  owner account allowed only to create, list and delete their keys, rename them, and turn them off
-  and on, plus the app's file work with such a key and how soon a deleted key stops working.
+- key creation and account deletion on the project with a condition that leaves out only the
+  owner account itself, named by its number and its address. Its own account is tried in every
+  way a request can name it, key upload included, after a control account has shown which of
+  those ways Google accepts. The script also asks Google's rights check what it reports;
+- changing the bucket's access with a condition that allows granting only the member role,
+  to member accounts and to others, and nothing else, not even more of its own right;
+- whether the right to change an account's access lets the owner account give itself key
+  creation, on an account it created and on its own;
+- that an owner key with only file access cannot change who has access to the bucket.
 
-It also confirms that today's key really can do what the threat model says.
+It also confirms that today's key really can do what the threat model says. Earlier versions
+tried a condition on member account names, a deny policy, and member accounts prepared in
+advance; their questions are settled and they were left out to keep the run short.
 
 To run it, open Cloud Shell signed in as yourself, upload the file (the terminal's ⋮ menu →
 Upload) or fetch the version you reviewed, read it, and start it:
@@ -141,11 +143,12 @@ It asks before it creates anything. It works only in a new project named
 `register-experiment-<random>`, links the billing account the way `setup.sh` does (asking when
 there are several), and deletes the project when it ends, also after an error or Ctrl-C. Google
 keeps a deleted project for 30 days. If Cloud Shell disconnects first, delete the project with the
-command the script printed at the start. A run takes about 30 to 45 minutes, at most about 90,
+command the script printed at the start. A run takes about 20 to 30 minutes, at most about 60,
 most of it waiting for access changes to apply (it says when it waits), and costs well under a
 cent. Every test account works in a gcloud configuration of its own, and the script stops if one
-does not act as its account, so no test can run as you by mistake. When setup stops, it also
-shows Google's own message, outside the block to send back, with your address blanked out. Key files and tokens
+does not act as its account, so no test can run as you by mistake. Under a line that stops the
+run or is UNCLEAR, it shows Google's own message on the terminal, outside the block to send back,
+with your address blanked out and anything shaped like a key or a token hidden. Key files and tokens
 stay in a temporary folder and are never printed. At the end it prints a block to send back, with
 the test results and the throwaway project's name.
 

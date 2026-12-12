@@ -177,15 +177,27 @@ as() {
     gcloud --quiet --verbosity=error "$@"
 }
 
-# Signs NAME in with its key file, in configuration CONFIG (or NAME), and stops the run unless
-# that configuration then acts as NAME: otherwise its calls would run as you and mean nothing.
-sign_in() { # NAME [CONFIG]
-  local config=${2:-$1} active
-  as "$config" auth activate-service-account --key-file="$work/keys/$1.json" >/dev/null 2>"$work/err" ||
-    stop "Could not sign in test account $1 with its key."
-  active=$(as "$config" auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
+# Signing in fetches a token from Google at once.
+activate() { # NAME CONFIG
+  as "$2" auth activate-service-account --key-file="$work/keys/$1.json"
+}
+
+# Stops the run unless configuration CONFIG acts as test account NAME: otherwise its calls would
+# run as you and mean nothing.
+check_identity() { # NAME CONFIG
+  local active
+  active=$(as "$2" auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
   [[ "$active" == "$(email "$1")" ]] ||
     stop "A test configuration does not act as test account $1, so its results would mean nothing."
+}
+
+# Signs NAME in with its key file, in configuration CONFIG (or NAME). Google can take a minute or
+# two to accept a key it has just made.
+sign_in() { # NAME [CONFIG]
+  local config=${2:-$1}
+  until_ok "$(later 300)" activate "$1" "$config" ||
+    stop "Could not sign in test account $1 with its key."
+  check_identity "$1" "$config"
 }
 
 # Writes an access token for NAME as a header line to FILE, for curl. Never printed.
@@ -326,7 +338,7 @@ list_with() { # AUTH_FILE
   http "$1" GET "https://storage.googleapis.com/$bucket?list-type=2&max-keys=1"
 }
 
-# A new token from the member key, which has been deleted, signed in afresh, and a listing with it.
+# A token from the member key's configuration signed in afresh, and a listing with it.
 fresh_access() {
   token_for fresh "$work/auth-fresh" || return 1
   list_with "$work/auth-fresh"
@@ -419,6 +431,9 @@ for account in $actors; do
   until_ok "$(later 120)" gcloud iam service-accounts keys create "$work/keys/$account.json" \
     --iam-account="$(email "$account")" --project="$project" --quiet ||
     stop "Google refused to make a key. If your account belongs to a company or school, it may not allow keys."
+done
+say "Signing each test account in with its key ..."
+for account in $actors; do
   sign_in "$account"
 done
 
@@ -936,14 +951,14 @@ else
   echo "        watching for 5 min how soon the deleted key stops working ..."
   while [[ $(now) -lt $((deleted + 300)) ]]; do
     if [[ -z "$fresh_ended" ]]; then
+      # Signing in with the deleted key already asks Google for a token.
       rm -rf "$work/gcloud-fresh"
-      sign_in m-slot-one fresh
-      if ! try fresh_access; then
-        if grep -q -E 'invalid_grant|HTTP 40[13]' "$work/err"; then
-          fresh_ended="$(($(now) - deleted))s after deleting; $(error_class)"
-        else
-          fresh_unclear="$(error_class)"
-        fi
+      if try activate m-slot-one fresh && check_identity m-slot-one fresh && try fresh_access; then
+        :
+      elif grep -q -E 'invalid_grant|HTTP 40[13]' "$work/err"; then
+        fresh_ended="$(($(now) - deleted))s after deleting; $(error_class)"
+      else
+        fresh_unclear="$(error_class)"
       fi
     fi
     if [[ -z "$early_ended" ]] && early_access_ended; then

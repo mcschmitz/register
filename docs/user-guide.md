@@ -157,13 +157,17 @@ or changed for it until you choose what to do:
 
 - If you renamed or moved the folder, give it its old name back inside the register's folder.
   When it is just as it was, Register picks the project up again, with any changes you had made
-  in it. When it holds anything else, the project shows **Folder is back** and nothing in it is
-  shared or changed until you choose **Compare with version …**: Register reads the folder and
-  compares it with the version you had. You see what's the same, what's only in your folder (it
-  stays, as your changes) and what's different (you choose what to keep). For files the folder
-  lacks you choose once for all of them: bring them back from that version, or keep them removed
-  because you removed them on purpose; then sharing removes them for everyone. Nothing changes
-  until you confirm, and nothing is sent.
+  in it. When it holds anything else, or Register can't tell without reading it, the project
+  shows **Folder is back** and nothing in it is shared or changed until you choose **Compare with
+  version …**. That makes sure it's the folder you mean before its differences count as your
+  changes: Register reads the folder and compares it with the version you had. If it turns out
+  just as it was, the project simply has its folder again. Otherwise you see what's the same,
+  what's only in your folder (it stays, as your changes) and what's different: **Keep mine for
+  all** keeps your version of every different file, as you would for your own folder with more
+  work in it, or choose per file. For files the folder lacks you choose once for all of them:
+  bring them back from that version, or keep them removed because you removed them on purpose;
+  then sharing removes them for everyone. Nothing changes until you confirm, and nothing is
+  sent.
 - If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
   latest version goes into a new folder with the project's name; nothing else is touched, so a
   renamed copy stays as it is.

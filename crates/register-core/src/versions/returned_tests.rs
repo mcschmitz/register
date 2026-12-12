@@ -52,17 +52,29 @@ async fn compare_back(
 }
 
 #[tokio::test]
-async fn a_folder_given_its_name_back_unchanged_is_the_project_again() {
+async fn an_unchanged_folder_its_hashes_cannot_vouch_for_reconnects_once_compared() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
+    // Written just now, so the files' hashes were never saved and metadata cannot vouch for them.
     let v1 = song_gone(&alex).await;
-
     std::fs::rename(alex.root().join("Song 2"), alex.root().join("Song")).unwrap();
 
+    let checked = status(&alex, v1.project).await;
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let folder = compare_back(&mut copy, &Choices::new(), None)
+        .await
+        .unwrap();
+    let comparison = folder.comparison().clone();
+    copy.use_folder(folder, &no_progress).await.unwrap();
+    drop(copy);
+
+    assert!(
+        matches!(checked, Err(VersionsError::FolderReturned(_))),
+        "{checked:?}"
+    );
+    assert!(comparison.reconnected);
     let status = status(&alex, v1.project).await.unwrap();
     assert_eq!(status.state, ProjectState::UpToDate);
-    let copy = alex.working_copy(v1.project).await.unwrap();
-    assert!(!copy.folder_returned().await.unwrap());
 }
 
 #[tokio::test]

@@ -17,7 +17,7 @@ use super::plan::{Choices, UpdatePlan};
 use super::working_copy::scan_folder_watched;
 use super::{Register, Result, VersionsError, WorkingCopy};
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{IgnoreRules, ScanCache};
+use crate::scan::{Diff, IgnoreRules, ScanCache};
 use crate::store::Progress;
 
 /// What happens to the files a folder that came back lacks.
@@ -36,6 +36,9 @@ pub struct FolderComparison {
     /// The project's own folder, back after it was missing, compared with the version on this
     /// computer.
     pub returned: bool,
+    /// Reading the folder that came back found it as it was, so it is the project's folder again
+    /// and nothing needs choosing; using it changes nothing.
+    pub reconnected: bool,
     /// Files with the same content on both sides.
     pub same: Vec<FileEntry>,
     /// Files only in the folder; they stay and become unshared changes.
@@ -121,6 +124,13 @@ impl WorkingCopy {
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
         }
+        let reconnected = returned && self.as_it_was(&scan.files);
+        if reconnected {
+            if let Some(state) = self.state.as_mut() {
+                state.cache = scan.cache.clone();
+            }
+            self.reconnect().await;
+        }
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
         let written: Vec<FileEntry> = (target.files.iter())
             .filter(|file| {
@@ -142,7 +152,8 @@ impl WorkingCopy {
             cache: scan.cache,
             target,
         };
-        let comparison = compare(&prepared, returned);
+        let mut comparison = compare(&prepared, returned);
+        comparison.reconnected = reconnected;
         Ok(FolderPlan {
             prepared,
             comparison,
@@ -160,6 +171,18 @@ impl WorkingCopy {
         progress: Progress<'_>,
     ) -> Result<Applied> {
         let comparison = &folder.comparison;
+        if comparison.reconnected {
+            return Ok(Applied {
+                version: folder.prepared.target.clone(),
+                plan: UpdatePlan {
+                    from: Some(comparison.to),
+                    to: comparison.to,
+                    changes: Diff::default(),
+                    conflicts: Vec::new(),
+                },
+                backup: None,
+            });
+        }
         if comparison.returned && !comparison.only_shared.is_empty() && folder.absent.is_none() {
             return Err(VersionsError::AbsentNotChosen);
         }
@@ -213,6 +236,7 @@ fn compare(prepared: &Prepared, returned: bool) -> FolderComparison {
     FolderComparison {
         to: target.number,
         returned,
+        reconnected: false,
         same,
         only_here,
         only_shared,

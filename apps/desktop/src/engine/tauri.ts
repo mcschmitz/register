@@ -161,8 +161,9 @@ export class TauriEngine implements Engine {
     });
   }
 
+  /** Changes nothing, except that a folder that came back as it was is the project's again. */
   compareFolder(register: RegisterId, project: string, onProgress: OnProgress) {
-    return call<FolderComparison>("compare_folder", {
+    return this.change<FolderComparison>(register, "compare_folder", {
       register,
       project,
       onProgress: progress(onProgress),

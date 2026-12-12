@@ -495,6 +495,9 @@ pub struct FolderComparison {
     /// computer. `only_shared` are then the files it lacks, and using it needs an
     /// [`AbsentFiles`] choice when there are any.
     pub folder_returned: bool,
+    /// The folder that came back was read in full and found as it was: it is the project's
+    /// folder again and nothing needs choosing.
+    pub reconnected: bool,
     /// The same content on both sides.
     pub same: Vec<ComparedFile>,
     /// Added to the folder, unless the folder came back and they stay removed.

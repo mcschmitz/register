@@ -309,9 +309,11 @@ pub async fn compare_folder(
 ) -> Answer<FolderComparison> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
-    Ok(open
-        .compare_folder(project, &|p| progress.report(p))
-        .await?)
+    let compared = (open.compare_folder(project, &|p| progress.report(p))).await;
+    if compared.as_ref().is_ok_and(|compared| compared.reconnected) {
+        registers.check(register, project);
+    }
+    Ok(compared?)
 }
 
 #[tauri::command]

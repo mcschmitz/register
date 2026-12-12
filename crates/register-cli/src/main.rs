@@ -543,7 +543,14 @@ async fn on_register(
             if *use_folder {
                 let to = match to {
                     Some(to) => *to,
-                    None => register.compare_folder(id, progress).await?.target_version,
+                    None => {
+                        let compared = register.compare_folder(id, progress).await?;
+                        if compared.reconnected {
+                            out.print(&compared, comparison_text);
+                            return Ok(());
+                        }
+                        compared.target_version
+                    }
                 };
                 let choices = conflict_choices(keep_mine, take_theirs)?;
                 let absent = absent.map(Into::into);
@@ -1042,6 +1049,12 @@ fn conflict_choices(
 }
 
 fn comparison_text(c: &FolderComparison) -> String {
+    if c.reconnected {
+        return format!(
+            "the folder is as this computer had it at v{}; it is the project's folder again",
+            c.target_version
+        );
+    }
     let only_shared = match c.folder_returned {
         true => "not in the folder",
         false => "only shared",

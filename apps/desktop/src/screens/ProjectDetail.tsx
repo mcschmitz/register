@@ -452,9 +452,10 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
             someone else’s.
           </p>
           <p>
-            Compare it with version {project.localVersion}, the version you had, to see what’s the
-            same and what’s different, and choose what to keep. Until then nothing in it is shared
-            or changed.
+            Compare it with version {project.localVersion}, the version you had, to make sure it’s
+            the folder you mean before Register treats its differences as your changes. You see
+            what’s the same and what’s different, and choose what to keep. Until then nothing in it
+            is shared or changed.
           </p>
         </>
       );

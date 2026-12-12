@@ -720,7 +720,13 @@ export class MockEngine implements Engine {
       onProgress({ phase: "reading", doneBytes, totalBytes, doneFiles, totalFiles });
       await this.wait(120);
     }
-    return folderPlan(p, existing, {}, null).comparison;
+    const comparison = folderPlan(p, existing, {}, null).comparison;
+    if (p.returned && p.local && diff(p.local.files, p.returned).length === 0) {
+      p.returned = undefined;
+      this.changed(registerId);
+      return { ...comparison, reconnected: true };
+    }
+    return comparison;
   }
 
   cancelCompare(_registerId: string, projectId: string): Promise<void> {
@@ -1521,6 +1527,7 @@ function folderPlan(
   const comparison: FolderComparison = {
     targetVersion: target.number,
     folderReturned: returned,
+    reconnected: false,
     same: [],
     onlyShared: [],
     onlyHere: [],

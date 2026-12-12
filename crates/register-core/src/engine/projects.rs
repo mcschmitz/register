@@ -373,6 +373,7 @@ impl Register {
         Ok(FolderComparison {
             target_version: compared.to,
             folder_returned: compared.returned,
+            reconnected: compared.reconnected,
             same: ComparedFile::list(&compared.same),
             only_shared: ComparedFile::list(&compared.only_shared),
             only_here: ComparedFile::list(&compared.only_here),

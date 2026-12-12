@@ -8,7 +8,7 @@ use super::state::{self, StateFile};
 use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
+use crate::scan::{self, Diff, Glance, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
 use crate::store::{Progress, StoreError, keys};
 
 /// Exclusive use of one project's local copy, until dropped.
@@ -115,7 +115,10 @@ impl WorkingCopy {
             Ok(true)
         ) {
             self.state_mut()?.gone = true;
-            self.save().await?;
+            // Unrecorded, as on a read-only drive, the folder is noticed as it was before.
+            if self.save().await.is_err() {
+                self.state_mut()?.gone = false;
+            }
         }
         Ok(())
     }
@@ -193,17 +196,17 @@ impl WorkingCopy {
     /// Scans the project folder away from the async runtime and keeps the new scan cache. The
     /// [tracked](Self::tracked) files are listed even where `rules` would ignore them.
     ///
-    /// A folder that came back after it was missing is used only when it is as it was: with
-    /// the checked-out version's files, or with what the last scan before it went missing
-    /// found. Otherwise this fails with [`VersionsError::FolderReturned`], and the hashes read
-    /// are kept in memory only, so that the folder never becomes "as it was" by being checked.
+    /// A folder that came back after it was missing is used only when its metadata alone shows
+    /// it as it was (see [`as_it_was`](Self::as_it_was)); otherwise this fails with
+    /// [`VersionsError::FolderReturned`] without reading any file.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
         let rules = rules.keeping(&self.tracked()?);
         let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
         let path = self.register.root.join(&state.folder);
         if state.gone {
-            return self.scan_returned(path, &rules).await;
+            self.check_returned(path.clone(), &rules).await?;
         }
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
         let scan = scan_folder(path, &state.folder, &rules, state.cache.clone()).await?;
         if let Some(state) = self.state.as_mut()
             && state.cache != scan.cache
@@ -214,29 +217,51 @@ impl WorkingCopy {
         Ok(scan)
     }
 
-    async fn scan_returned(&mut self, path: PathBuf, rules: &IgnoreRules) -> Result<Scan> {
+    async fn check_returned(&mut self, path: PathBuf, rules: &IgnoreRules) -> Result<()> {
         let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
-        let base = state
-            .checked_out
-            .as_ref()
-            .ok_or(VersionsError::NotDownloaded)?;
         let folder = state.folder.clone();
-        let mut cache = state.cache.clone();
-        cache.extend(self.register.compared_cache(self.project));
-        let scan = scan_folder(path, &folder, rules, cache).await?;
-        let as_it_was = scan.problems.is_empty()
-            && (scan.files == base.files || state.cache.lists_exactly(&scan.files));
-        if !as_it_was {
-            self.register
-                .keep_compared_cache(self.project, Some(scan.cache));
+        let (rules, cache) = (rules.clone(), state.cache.clone());
+        let glanced = tokio::task::spawn_blocking(move || {
+            scan::refuse_link(&path)?;
+            scan::glance(&path, &rules, &cache)
+        })
+        .await
+        .map_err(io::Error::other)?;
+        let known = match glanced {
+            Ok(Glance::Known(files)) => files,
+            Ok(Glance::Unknown { .. }) => return Err(VersionsError::FolderReturned(folder)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(VersionsError::FolderNotFound(folder));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !self.as_it_was(&known) {
             return Err(VersionsError::FolderReturned(folder));
         }
-        let state = self.state_mut()?;
-        state.gone = false;
-        state.cache = scan.cache.clone();
-        self.save().await?;
+        self.reconnect().await;
+        Ok(())
+    }
+
+    /// Whether a folder that came back holds the checked-out version's files, or exactly the
+    /// files, with the same content, that the last scan before it went missing found.
+    pub(super) fn as_it_was(&self, files: &[FileEntry]) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            state
+                .checked_out
+                .as_ref()
+                .is_some_and(|base| base.files == files)
+                || state.cache.lists_exactly(files)
+        })
+    }
+
+    /// Takes the folder at the record's name as the project's again. Where the record cannot be
+    /// written, as on a read-only drive, the next check decides again.
+    pub(super) async fn reconnect(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.gone = false;
+        }
+        let _ = self.save().await;
         self.register.keep_compared_cache(self.project, None);
-        Ok(scan)
     }
 
     pub async fn status(&mut self, rules: &IgnoreRules) -> Result<Status> {

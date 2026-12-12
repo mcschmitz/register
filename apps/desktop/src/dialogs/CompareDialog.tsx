@@ -35,7 +35,10 @@ export function CompareDialog({
   const [absent, setAbsent] = useState<AbsentFiles | null>(null);
   const version = comparison.targetVersion;
   const returned = comparison.folderReturned;
-  const needsDecision = comparison.conflicts.length > 0 && step === "summary";
+  const allMine =
+    comparison.conflicts.length > 0 &&
+    comparison.conflicts.every((conflict) => choices[conflict.path] === "keep-mine");
+  const needsDecision = comparison.conflicts.length > 0 && step === "summary" && !allMine;
   const unanswered = returned && comparison.onlyShared.length > 0 && absent === null;
 
   const useFolder = () => {
@@ -125,7 +128,23 @@ export function CompareDialog({
           side={returned ? versionSide(version) : undefined}
         />
       ) : (
-        <Summary project={project} comparison={comparison} absent={absent} onAbsent={setAbsent} />
+        <Summary
+          project={project}
+          comparison={comparison}
+          absent={absent}
+          onAbsent={setAbsent}
+          allMine={allMine}
+          onAllMine={() => {
+            setChoices(
+              Object.fromEntries(
+                comparison.conflicts.map((conflict) => [conflict.path, "keep-mine" as const]),
+              ),
+            );
+          }}
+          onPerFile={() => {
+            setStep("conflicts");
+          }}
+        />
       )}
     </Modal>
   );
@@ -136,11 +155,17 @@ function Summary({
   comparison,
   absent,
   onAbsent,
+  allMine,
+  onAllMine,
+  onPerFile,
 }: {
   project: ProjectSummary;
   comparison: FolderComparison;
   absent: AbsentFiles | null;
   onAbsent: (absent: AbsentFiles) => void;
+  allMine: boolean;
+  onAllMine: () => void;
+  onPerFile: () => void;
 }) {
   const version = comparison.targetVersion;
   const returned = comparison.folderReturned;
@@ -219,14 +244,45 @@ function Summary({
           <Paths files={comparison.onlyHere} />
         </section>
       )}
-      {conflicts > 0 && (
+      {returned && conflicts > 0 && allMine && (
+        <Notice tone="info" icon={CircleCheck}>
+          <p>
+            <strong>
+              You keep your version of {conflicts === 1 ? "the file" : `all ${conflicts}`}.
+            </strong>{" "}
+            {conflicts === 1 ? "It shows" : "They show"} under Your changes.
+          </p>
+          <div className="button-row">
+            <button type="button" className="button button-quiet button-small" onClick={onPerFile}>
+              Choose per file instead
+            </button>
+          </div>
+        </Notice>
+      )}
+      {returned && conflicts > 0 && !allMine && (
+        <Notice tone="warn" icon={CircleAlert}>
+          <p>
+            <strong>
+              {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
+            </strong>{" "}
+            If this is your own folder with more work in it, keep yours. Otherwise choose per file
+            next; unless you choose otherwise, you keep both: the file from version {version} takes
+            the name and yours stays next to it.
+          </p>
+          <div className="button-row">
+            <button type="button" className="button button-small" onClick={onAllMine}>
+              Keep mine for {conflicts === 1 ? "it" : `all ${conflicts}`}
+            </button>
+          </div>
+        </Notice>
+      )}
+      {!returned && conflicts > 0 && (
         <Notice tone="warn" icon={CircleAlert}>
           <strong>
             {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
           </strong>{" "}
-          You’ll choose what to keep next. Unless you choose otherwise, you keep both:{" "}
-          {returned ? `the file from version ${version}` : "the shared file"} takes the name and
-          yours stays next to it.
+          You’ll choose what to keep next. Unless you choose otherwise, you keep both: the shared
+          file takes the name and yours stays next to it.
         </Notice>
       )}
       {comparison.profile === "ableton-live" && conflicts > 0 && (

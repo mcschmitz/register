@@ -249,6 +249,9 @@ export interface FolderComparison {
    * computer had. `onlyShared` are then the files it lacks, and using it needs an
    * `AbsentFiles` answer when there are any. */
   folderReturned: boolean;
+  /** The folder that came back was read in full and is just as this computer had it: it's the
+   * project's folder again and nothing needs choosing. */
+  reconnected: boolean;
   same: ComparedFile[];
   /** Added to the folder, unless it came back and they stay removed. */
   onlyShared: ComparedFile[];

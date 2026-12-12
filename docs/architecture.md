@@ -105,18 +105,24 @@ ignoring case it is not offered as a new folder either.
 
 The first time any operation, the project list or the activity monitor finds the folder missing
 (every one of them takes the project's working copy, which checks), the local record notes it
-(`gone`), so it holds across restarts. A folder that appears under the name again is the
-project's folder only when it is as it was: the scan has no problems and finds the checked-out
-version's files, or exactly the files, with the same content, that the record's scan cache held
-from the last scan before the folder went missing. That is checked whenever the folder is
-scanned, and clears the note; renaming the folder back unchanged brings the project back as it
-was, unshared changes included. A folder that differs is *folder returned*: every scan of it is
-refused (`FolderReturned`), so sharing, updating, restoring and freeing up space are refused
-before anything changes, the project list shows no local changes, and the activity monitor
-counts it as having none and reports the change. Its hashes are kept in memory only, never in
-the record, so checking it again cannot make it "as it was". It is compared with the
-checked-out version (see Use an existing folder), and using it clears the note in the same save
-that records the result. Downloading again and freeing up space also clear it, with the record;
+(`gone`), so it holds across restarts. The note is written under the project's lock, which the
+command line and the app on the same register share, and atomically; where it cannot be written
+(a read-only drive) nothing is noted and the folder is treated as before. A folder that appears
+under the name again is the project's folder only when it is as it was: it holds the
+checked-out version's files, or exactly the files, with the same content, that the record's scan
+cache held from the last scan before the folder went missing. Whenever the folder is about to be
+scanned this is decided from file metadata against the saved hashes alone, without reading any
+file, since the project list and the activity monitor do it and a project can be gigabytes: when
+every file's size and time match a saved hash and the files are as it was, the note is cleared
+and the project is back, unshared changes included. Otherwise the folder is *folder returned*:
+every scan of it is refused (`FolderReturned`), so sharing, updating, restoring and freeing up
+space are refused before anything changes, the project list shows no local changes, and the
+activity monitor counts it as having none and reports the change. Nothing it holds is written
+to the record, so checking it again cannot make it "as it was". The person compares it with the
+checked-out version (see Use an existing folder), which reads every file; when that finds it as
+it was (as for a file modified too recently before the folder left to have a saved hash), the
+note is cleared and nothing is asked. Using it otherwise clears the note in the same save that
+records the result. Downloading again and freeing up space also clear it, with the record;
 nothing else does, so a stopped comparison or an interrupted use leaves the folder to be compared
 again. A folder that is renamed away and replaced while no copy of Register looks is not noticed:
 it is the project's folder with local changes, as when files are changed or removed while

@@ -371,22 +371,33 @@ describe("App", () => {
     await user.click(pane.getByRole("button", { name: /^Compare with version \d+$/ }));
     const dialog = await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ });
     expect(dialog).toHaveTextContent("Missing from your folder1 fileYou choose");
-    const next = within(dialog).getByRole("button", { name: "Next: choose what to keep" });
-    expect(next).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Keep mine for it" }));
+    const use = within(dialog).getByRole("button", { name: "Use this folder" });
+    expect(use).toBeDisabled();
     await user.click(within(dialog).getByRole("radio", { name: /I removed it on purpose/ }));
-    await user.click(next);
-    expect(within(dialog).getByRole("radio", { name: /^Use version \d+’s/ })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+    await user.click(use);
 
-    expect(useFolder).toHaveBeenCalledWith(
-      "reg-harbour-lane",
-      expect.any(String),
-      expect.any(Number),
-      {},
-      "keep-removed",
-      expect.any(Function),
-    );
+    const [, , , choices, absent] = useFolder.mock.calls[0] ?? [];
+    expect(Object.values(choices ?? {})).toEqual(["keep-mine"]);
+    expect(absent).toBe("keep-removed");
     expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
+  });
+
+  it("says so instead of asking when a folder that came back is just as it was", async () => {
+    const engine = new MockEngine({ delayScale: 0, returnedFolder: true });
+    const { user } = renderApp(studio, engine);
+    const original = engine.compareFolder.bind(engine);
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (...args) => ({
+      ...(await original(...args)),
+      reconnected: true,
+    }));
+    const list = await screen.findByRole("main", { name: "Projects" });
+    await user.click(await within(list).findByRole("link", { name: /Northern Lights/ }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: /^Compare with version \d+$/ }));
+
+    expect(await screen.findByText(/just as you had it/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows which files stop a folder from being compared", async () => {

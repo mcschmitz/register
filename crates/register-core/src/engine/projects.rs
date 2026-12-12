@@ -128,6 +128,7 @@ impl Register {
             let name = folder.as_deref().and_then(Path::file_name);
             taken.extend(name.and_then(|name| name.to_str()).map(str::to_owned));
         }
+        let missing = self.versions.missing_folders().await?;
         let root = self.root().to_path_buf();
         let found = tokio::task::spawn_blocking(move || -> io::Result<Vec<NewFolder>> {
             let built_in = IgnoreRules::default();
@@ -145,10 +146,14 @@ impl Register {
                 }
                 let path = entry.path();
                 let (size_bytes, file_count) = size_of(&path, &rules_for(&path));
+                let missing_project = (missing.iter())
+                    .find(|version| holds_files_of(&path, version))
+                    .map(|version| version.name.nfc().collect());
                 folders.push(NewFolder {
                     name,
                     file_count,
                     size_bytes,
+                    missing_project,
                 });
             }
             folders.sort_by_cached_key(|folder| folder.name.to_lowercase());
@@ -476,11 +481,19 @@ impl Register {
     }
 
     async fn summary(&self, copy: &mut WorkingCopy) -> Result<(ProjectSummary, Status)> {
-        let folder = copy.folder();
+        let mut folder = copy.folder();
         let rules = folder.as_deref().map(rules_for).unwrap_or_default();
-        let (status, link) = match copy.status(&rules).await {
-            Ok(status) => (status, None),
-            Err(VersionsError::Link(link)) => (self.status_without_folder(copy).await?, Some(link)),
+        let (mut missing, mut link) = (false, None);
+        let status = match copy.status(&rules).await {
+            Ok(status) => status,
+            Err(VersionsError::Link(found)) => {
+                link = Some(found);
+                self.status_without_folder(copy).await?
+            }
+            Err(VersionsError::FolderNotFound(_)) if copy.folder_missing().await? => {
+                missing = true;
+                self.status_without_folder(copy).await?
+            }
             Err(e) => return Err(e.into()),
         };
         let latest = (self.versions)
@@ -493,12 +506,16 @@ impl Register {
         let state = match status.state {
             _ if latest.deleted => ProjectStatus::InTrash,
             _ if link.is_some() => ProjectStatus::FolderUnavailable,
+            _ if missing => ProjectStatus::FolderMissing,
             ProjectState::NotDownloaded => ProjectStatus::NotDownloaded,
             ProjectState::UpToDate => ProjectStatus::UpToDate,
             ProjectState::LocalChanges => ProjectStatus::LocalChanges,
             ProjectState::NewerVersion => ProjectStatus::UpdateAvailable,
             ProjectState::LocalChangesAndNewerVersion => ProjectStatus::LocalChangesAndUpdate,
         };
+        if missing && latest.deleted {
+            folder = None;
+        }
         let summary = ProjectSummary {
             id: copy.project(),
             name: latest.name.clone(),
@@ -696,6 +713,16 @@ fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
         }
     }
     (bytes, files)
+}
+
+/// Whether every file of `version` is in `folder` under its name, whatever its content now,
+/// and not reached through a link.
+fn holds_files_of(folder: &Path, version: &Version) -> bool {
+    !version.files.is_empty()
+        && (version.files.iter()).all(|file| {
+            scan::refuse_links(folder, &file.path).is_ok()
+                && fs::symlink_metadata(file.path.to_native(folder)).is_ok_and(|m| m.is_file())
+        })
 }
 
 fn modified_at(path: &Path) -> Option<DateTime<Utc>> {

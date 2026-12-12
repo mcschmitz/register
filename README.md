@@ -104,6 +104,9 @@ folder on one computer instead of at Google. Both need the source code; see
 - **Nobody's sharing silently replaces yours.** When two people share at the same time, the
   second is told and gets the other version first. Where both changed the same file, they choose
   what to keep.
+- **A missing folder is never taken as deleted files.** When a project's folder is renamed,
+  moved or deleted, Register shares and changes nothing for it, and says how to get it back
+  (see *Renaming and moving* in the [user guide](docs/user-guide.md#everyday-use)).
 - **Every file it downloads is checked** against what was shared before it goes into your folder.
 - **Keys stay in your computer's password storage**, never in files, logs or shared versions.
 

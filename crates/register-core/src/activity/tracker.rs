@@ -63,10 +63,12 @@ impl Tracker {
         };
         self.folders.set(project, inspection.as_ref());
         let had = self.has_changes(project);
+        let was_missing = self.missing(project);
         let has = inspection.as_ref().is_some_and(|i| i.has_changes);
+        let missing = inspection.as_ref().is_some_and(|i| i.missing);
         self.local.insert(project, inspection);
         let mut updates = Vec::new();
-        if had != Some(has) {
+        if had != Some(has) || was_missing.is_some_and(|was| was != missing) {
             let me = self.register.author().id;
             let others = (self.poller.activity().projects.get(&project))
                 .map(|working| {
@@ -151,6 +153,12 @@ impl Tracker {
             .filter(|project| !self.local.contains_key(project))
             .copied()
             .collect()
+    }
+
+    /// `None` until the project has been checked.
+    fn missing(&self, project: ProjectId) -> Option<bool> {
+        let inspection = self.local.get(&project)?;
+        Some(inspection.as_ref().is_some_and(|i| i.missing))
     }
 
     /// `None` until the project has been checked.

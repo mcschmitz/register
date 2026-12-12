@@ -84,7 +84,24 @@ process on the same register folder (the command line next to the app) waits for
 file system cannot lock files, processes are not kept apart.
 
 A project is in one of these local states: not downloaded, up to date, local changes, newer
-version available, or both of the last two. Scan problems count as local changes.
+version available, or both of the last two. Scan problems count as local changes. Two more say
+that the folder cannot be looked into: *folder unavailable* (a link, see below) and *folder
+missing*.
+
+A project's folder is missing when its local record names a folder of which nothing is left in
+the register folder under that name (renamed, moved or deleted), while the register's own
+`.register` folder is there; without `.register` (a drive not connected) the register itself is
+gone and nothing is decided. A missing folder is never read as an empty one: the project list
+shows the project as *folder missing*, with no local changes, and lists the others as usual;
+sharing, updating and restoring are refused with the folder's name before anything is uploaded
+or changed; the activity monitor counts the project as having no unpublished changes, so it
+starts no activity and closes one it had open, and keeps watching the old name so the folder is
+noticed when it comes back; nothing is deleted. Giving the folder its old name back brings the
+project back as it was. Downloading the project again (see Download) starts it afresh. Pointing
+the record at the folder under its new name is not offered. Names are compared as the file
+system does: on macOS and Windows a folder renamed only in letter case (`Song` to `song`) is still
+there; on Linux it is missing, and since project names are compared ignoring case it is not
+offered as a new folder either.
 
 A version being published is recorded locally before it is created. The next operation on the
 project reads that key back: if the identical record is there it becomes the checked-out
@@ -156,6 +173,13 @@ folder swapped for a link in the microseconds between them is still followed
   recorded, so it answers only once the add has stopped or finished; an add already creating
   its version finishes, and the cancel reports the project as shared.
 
+  Folders offered for adding are those directly in the register folder that are not projects,
+  being added, or named like a project, ignoring case. One that holds every file a project whose
+  folder is missing last had, by path (content is not read, and a path through a link does not
+  count), is marked with that project's name: it is most likely that folder renamed or moved,
+  and adding it would share the same files as a second project. An add whose folder went missing fails with the folder's name and keeps its
+  record, so it can be continued once the folder is back or cancelled.
+
   Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
   add unfinished, it offers the folder as new, and adding it there makes a project under another
   id; the newer copy then refuses to finish its own add because the name is taken, and the
@@ -166,7 +190,13 @@ folder swapped for a link in the microseconds between them is still followed
   computers never see `adding/`.
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
-  download leaves it).
+  download leaves it). A project whose folder is missing downloads again the same way: once the
+  latest version is read and the folder claimed, its local record is forgotten (so a download
+  that stops part way leaves an interrupted download, not the old version with files removed),
+  and the new folder is filled. Nothing else changes; a renamed copy stays as it is. A version
+  without files moves nothing in, so download, update and restore make its folder; for any other
+  version a folder that is gone once the files are in place was renamed or moved meanwhile, and
+  stays missing.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
@@ -209,6 +239,9 @@ folder swapped for a link in the microseconds between them is still followed
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes. The folder is moved into a backup and the files whose content is
   confirmed as stored are deleted from it; unpublished changes and ignored files stay there.
+  When the folder is missing there is nothing to move: the project's staged content and local
+  record are removed, and it is not downloaded on this computer any more. The app does not offer
+  it for a missing folder; the command line does.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
   everyone's list and sits in the trash, from where any member can bring it back: that
   publishes the last version before the trash again, with `restored_from` set, once its blobs
@@ -251,7 +284,9 @@ folder swapped for a link in the microseconds between them is still followed
   than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
   storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. Checking a project after a change reads file metadata only; files whose metadata
+  member. A project whose folder is missing counts as having no unpublished changes; the folder
+  going missing and coming back are both reported to the app, so its window shows them. Checking
+  a project after a change reads file metadata only; files whose metadata
   changed are hashed once nobody has modified them for 30 seconds, so files being recorded are
   never read, and until then the project counts as changed. Apps poll the bucket every minute,
   less often when the app asks: one poll lists all version keys (one request per 1,000 versions

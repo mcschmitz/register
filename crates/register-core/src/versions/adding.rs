@@ -96,7 +96,7 @@ impl Register {
         if let Some(adding) = earlier.into_iter().find(|a| same_name(&a.folder, folder)) {
             return Ok(adding.project);
         }
-        if state::folders(&self.root)
+        if state::folders(&self.root, None)
             .await?
             .iter()
             .any(|existing| same_name(existing, folder))

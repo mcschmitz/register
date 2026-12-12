@@ -77,8 +77,8 @@ pub enum ActivityUpdate {
     /// Whether changes in the register folder are noticed as they happen; when not, project
     /// folders are checked every few minutes.
     Watching { watching: bool },
-    /// A project on this computer gained or lost unshared changes, or was checked for the
-    /// first time. When `others` is not empty and `has_changes` just became true, two people
+    /// A project on this computer gained or lost unshared changes, its folder went missing or
+    /// came back, or it was checked for the first time. When `others` is not empty and `has_changes` just became true, two people
     /// are changing the project.
     LocalChanges {
         project: ProjectId,

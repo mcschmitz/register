@@ -71,7 +71,8 @@ export type ProjectStatus =
   | "update-available"
   | "local-changes-and-update"
   | "in-trash"
-  | "folder-unavailable";
+  | "folder-unavailable"
+  | "folder-missing";
 
 export interface ChangeCounts {
   added: number;
@@ -115,7 +116,8 @@ export interface ProjectSummary {
   /** When a project in the trash will be erased for good; null when it is kept until the
    * owner erases it. */
   erasedOn: string | null;
-  /** The project folder, when the project is on this computer. */
+  /** The project folder, when the project is on this computer; for "folder-missing", where it
+   * was. */
   folder: string | null;
   /** For "folder-unavailable": the shortcut in the way, relative to the register folder. */
   link: string | null;
@@ -245,6 +247,9 @@ export interface NewFolder {
   name: string;
   fileCount: number;
   sizeBytes: number;
+  /** A project whose folder is missing and whose files are all in this folder by name: most
+   * likely that folder, renamed or moved. */
+  missingProject: string | null;
 }
 
 /** Files the app moved aside because nobody else had their content. */

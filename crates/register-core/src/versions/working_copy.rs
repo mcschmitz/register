@@ -1,8 +1,9 @@
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::state::{self, StateFile};
 use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
+use crate::access::LOCAL_DIR;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, diff};
 use crate::store::{Progress, StoreError, keys};
@@ -70,6 +71,18 @@ impl WorkingCopy {
         let state = self.state.as_ref()?;
         state.checked_out.as_ref()?;
         Some(self.register.root.join(&state.folder))
+    }
+
+    /// Whether the project is on this computer but nothing is at its folder's name any more,
+    /// as after the folder was renamed, moved or deleted. Never while the register folder
+    /// itself is gone, as when its drive is not connected.
+    pub async fn folder_missing(&self) -> Result<bool> {
+        match &self.state {
+            Some(state) if state.checked_out.is_some() => {
+                Ok(is_missing(&self.register.root, &state.folder).await?)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Records that `folder` now holds `version`, as after a download or update. A publish
@@ -332,6 +345,37 @@ impl WorkingCopy {
 
     fn state_mut(&mut self) -> Result<&mut StateFile> {
         self.state.as_mut().ok_or(VersionsError::NotDownloaded)
+    }
+}
+
+/// See [`WorkingCopy::folder_missing`].
+async fn is_missing(root: &Path, folder: &str) -> io::Result<bool> {
+    if tokio::fs::symlink_metadata(root.join(LOCAL_DIR))
+        .await
+        .is_err()
+    {
+        return Ok(false);
+    }
+    match tokio::fs::symlink_metadata(root.join(folder)).await {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
+}
+
+impl Register {
+    /// The version each project whose folder is missing last had on this computer. Reads the
+    /// local records without waiting for operations that use the projects.
+    pub async fn missing_folders(&self) -> Result<Vec<Version>> {
+        let mut missing = Vec::new();
+        for state in state::readable_states(&self.root).await? {
+            if let Some(version) = state.checked_out
+                && is_missing(&self.root, &state.folder).await?
+            {
+                missing.push(version);
+            }
+        }
+        Ok(missing)
     }
 }
 

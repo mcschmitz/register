@@ -27,6 +27,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   project's page says so and offers to try again.
 - Register is free software now, published under the GNU General Public License, version 3.
 
+### Fixed
+
+- Renaming, moving or deleting a downloaded project's folder no longer stops the whole project
+  list from loading. That project now shows *Folder missing*, explains what happened and offers
+  to download it again; giving the folder its old name back picks it up again. *Add projects*
+  says when a folder holds the files of such a project. Nothing is shared, changed or announced
+  to others because a folder went missing.
+
 ## [0.1.0] - 2026-12-10
 
 First version, for trying out with people you trust and projects you have another copy of.

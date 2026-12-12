@@ -61,6 +61,11 @@ clock/<ulid>.json                     written and deleted again to read the stor
   erasing one cannot affect another. A new version uploads only files whose hash is not in the
   project's `blobs/<project id>/` yet. Content lives outside `projects/`, so that listing every
   version record stays one request per 1,000 versions.
+- A version lists each file with its path, size and content hash, and nothing else. Empty
+  folders, the executable flag and other permission or attribute flags, extended attributes
+  (Finder tags, resource forks) and creation and modification dates are not recorded, and
+  Register does not read them. This is a decision, not a gap in the record: it needs no
+  format change and the app shows no notice.
 - Wire types are in `crates/register-core/src/model.rs`.
 
 ## Local layout
@@ -215,6 +220,15 @@ they write to ten seconds before it was written, just before moving it into the 
 and keep its hash: the folder is known to match the version without reading the files again, the
 app's own writes do not count as changes, and any later change still gives the file a new time.
 Deleting a file from a backup never relies on these hashes (invariant 2).
+
+Download, update and restore write every file as a new one with the system's default
+permissions, so after them there are no empty folders from the version, no executable flag and
+no extended attributes, and the modification time is the one above. A file an update replaces is
+a new file too: the person's copy loses its own flags and extended attributes in the project
+folder (the old copy goes to a backup as it was). A folder left empty because an update removed
+its last file is removed; a person's other empty folders stay, and the folder of the person who
+shares is never changed. A change to only a file's flags or dates is not a change: the project
+stays up to date and there is nothing to share.
 
 Every read, move, write and deletion below a project folder first checks that neither the
 project folder nor a folder between it and the path is a link, and is refused otherwise, naming

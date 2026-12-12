@@ -16,10 +16,10 @@ say() { printf '\n%s\n' "$*"; }
 fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 now() { date +%s; }
 
-for tool in gcloud python3 curl; do
+for tool in gcloud python3 curl openssl; do
   command -v "$tool" >/dev/null || fail "This needs $tool. Run it in Google Cloud Shell."
 done
-# Used only inside the deny policy below; never printed.
+# Only to blank your address out of Google's messages before they are shown; never printed.
 owner=$(gcloud config get-value account 2>/dev/null || true)
 [[ -n "$owner" ]] || fail "Cloud Shell is not signed in. Reload the page and allow Cloud Shell to use your account."
 case "$owner" in
@@ -100,6 +100,15 @@ trap 'exit 129' HUP
 # trap above has deleted the project.
 trap '' PIPE
 
+# One certificate for each key upload a test may try, made before anything is created at Google.
+for n in 1 2 3 4 5 6 7 8; do
+  openssl req -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=register-experiment \
+    -keyout "$work/upload.key" -out "$work/cert-$n.pem" >/dev/null 2>"$work/err" ||
+    fail "Could not make a certificate with openssl. Nothing was created."
+done
+rm -f "$work/upload.key"
+cert_next=0
+
 record() { # VERDICT ID SENTENCE [DETAIL]
   local line
   line=$(printf '%-7s %-3s %s' "$1" "$2" "$3")
@@ -163,6 +172,22 @@ refused() {
 # An UNCLEAR line, with Google's message for it shown below it on the terminal only.
 unclear() { # ID SENTENCE DETAIL
   record UNCLEAR "$@"
+  show_error
+}
+
+# Whether the last error is Google refusing PERMISSION by name. In the K and X tests only this
+# counts as the condition refusing a call; any other error, a 403 included, says nothing about it.
+denied() { # PERMISSION
+  grep -q PERMISSION_DENIED "$work/err" 2>/dev/null && grep -q -F "$1" "$work/err" 2>/dev/null
+}
+
+# Keeps the last error under a heading, to show several below one line.
+keep_message() { # HEADING
+  { printf '%s:\n' "$1"; cat "$work/err"; echo; } >>"$work/messages"
+}
+show_messages() {
+  [[ -s "$work/messages" ]] || return 0
+  mv "$work/messages" "$work/err"
   show_error
 }
 
@@ -352,8 +377,9 @@ discard_key() { # ACCOUNT
   fi
 }
 
-# As ACTOR, makes a key for ACCOUNT in one WAY: "create:N" has Google make it, "upload:N" uploads a
-# certificate made here; N is the way of naming the account. The key is discarded at once.
+# As ACTOR, makes a key for ACCOUNT in one WAY: "create:N" has Google make it, "upload:N" uploads
+# the next of the certificates made at the start; N is the way of naming the account. The key is
+# discarded at once.
 key_ways="create:1 create:2 create:3 create:4 upload:1 upload:4"
 make_key() { # ACTOR ACCOUNT WAY
   local name certificate
@@ -361,10 +387,8 @@ make_key() { # ACTOR ACCOUNT WAY
   if [[ ${3%%:*} == create ]]; then
     iam_call "$1" POST "$name/keys" '{}' || return 1
   else
-    openssl req -x509 -nodes -newkey rsa:2048 -days 2 -subj /CN=register-experiment \
-      -keyout "$work/upload.key" -out "$work/upload.pem" >/dev/null 2>&1 || return 1
-    certificate=$(python3 -c 'import base64, sys; print(base64.b64encode(open(sys.argv[1], "rb").read()).decode())' "$work/upload.pem")
-    rm -f "$work/upload.key"
+    cert_next=$((cert_next + 1))
+    certificate=$(python3 -c 'import base64, sys; print(base64.b64encode(open(sys.argv[1], "rb").read()).decode())' "$work/cert-$cert_next.pem")
     iam_call "$1" POST "$name/keys:upload" "{\"publicKeyData\": \"$certificate\"}" || return 1
   fi
   discard_key "$2"
@@ -532,9 +556,11 @@ else
 fi
 
 sentence="Today's owner key cannot give itself another role on the bucket"
+e2_granted=
 if until_ok "$deadline" as register-admin storage buckets add-iam-policy-binding "gs://$bucket" \
   --member="$(sa register-admin)" --role=roles/storage.admin --condition=None; then
   record FAIL E2 "$sentence" "it could"
+  e2_granted=yes
 else
   unclear E2 "$sentence" "$(error_class) for ${waited}s"
 fi
@@ -586,11 +612,13 @@ if [[ -n "$(neg_refused ctl)" ]]; then
 elif until_ok "$deadline" key_for probe-neg-ctl m-member-one; then
   neg_applied=true
   not_accepted=
+  rm -f "$work/messages"
   for way in $key_ways; do
     if try make_key probe-neg-ctl probe-neg-ctl "$way"; then
       valid_keys="$valid_keys $way"
     else
       not_accepted="$not_accepted $way:$(error_class | tr ' ' '_')"
+      keep_message "not accepted: key $way"
     fi
   done
   for n in 1 2 3 4; do
@@ -598,9 +626,11 @@ elif until_ok "$deadline" key_for probe-neg-ctl m-member-one; then
       valid_deletes="$valid_deletes $n"
     else
       not_accepted="$not_accepted delete:$n:$(error_class | tr ' ' '_')"
+      keep_message "not accepted: deletion $n"
     fi
   done
   record PASS N0 "$sentence" "ways Google accepts: keys${valid_keys:- none}; deletion${valid_deletes:- none}${not_accepted:+; not accepted:$not_accepted}"
+  show_messages
 else
   unclear N0 "$sentence" "$(error_class) for ${waited}s"
 fi
@@ -639,11 +669,16 @@ for form in 1 2; do
     [[ $new_key == yes ]] || cp "$work/err" "$work/err-new"
     through=
     unclear_ways=
+    refusal=
+    rm -f "$work/messages"
     for way in $valid_keys; do
       if try make_key "$probe" "$probe" "$way"; then
         through="$through $way"
-      elif ! refused; then
+      elif denied iam.serviceAccountKeys.create; then
+        refusal="$(error_class)"
+      else
         unclear_ways="$unclear_ways $way:$(error_class | tr ' ' '_')"
+        keep_message "key $way"
       fi
     done
     refused_count=$(echo "$valid_keys" | wc -w)
@@ -654,11 +689,12 @@ for form in 1 2; do
       cp "$work/err-new" "$work/err"
       show_error
     elif [[ -n "$unclear_ways" ]]; then
-      record UNCLEAR "K$form" "$sentence" "own account, neither made nor refused:$unclear_ways"
+      record UNCLEAR "K$form" "$sentence" "own account, neither made nor refused for this permission:$unclear_ways"
+      show_messages
     elif [[ $refused_count -eq 0 ]]; then
       record UNCLEAR "K$form" "$sentence" "the control found no way Google accepts"
     else
-      record PASS "K$form" "$sentence" "refused for its own account in all $refused_count ways Google accepts"
+      record PASS "K$form" "$sentence" "refused for its own account in all $refused_count ways Google accepts: $refusal"
     fi
 
     # shellcheck disable=SC2086 # one argument per permission
@@ -685,23 +721,29 @@ for form in 1 2; do
   else
     through=
     unclear_ways=
+    refusal=
+    rm -f "$work/messages"
     for n in $valid_deletes; do
       if try remove_account "$probe" "$probe" "$n"; then
         through="$(way_name "$n")"
         break
-      elif ! refused; then
+      elif denied iam.serviceAccounts.delete; then
+        refusal="$(error_class)"
+      else
         unclear_ways="$unclear_ways $n:$(error_class | tr ' ' '_')"
+        keep_message "deletion $n"
       fi
     done
     deletes_count=$(echo "$valid_deletes" | wc -w)
     if [[ -n "$through" ]]; then
       record FAIL "X$form" "$sentence" "it deleted its own account, named by $through"
     elif [[ -n "$unclear_ways" ]]; then
-      record UNCLEAR "X$form" "$sentence" "own account, neither deleted nor refused:$unclear_ways"
+      record UNCLEAR "X$form" "$sentence" "own account, neither deleted nor refused for this permission:$unclear_ways"
+      show_messages
     elif [[ $deletes_count -eq 0 ]]; then
       record UNCLEAR "X$form" "$sentence" "the control found no way Google accepts"
     else
-      record PASS "X$form" "$sentence" "refused for its own account in all $deletes_count ways Google accepts"
+      record PASS "X$form" "$sentence" "refused for its own account in all $deletes_count ways Google accepts: $refusal"
     fi
   fi
 done
@@ -751,6 +793,14 @@ elif until_ok "$(at_least "$deadline")" grant_as probe-grants "$(sa m-member-one
     grant_as probe-grants "$(sa outsider-one)" roles/storage.objectViewer
   expect_refused C6 "...cannot widen its own right to change the bucket's access" \
     grant_as probe-grants "$(sa probe-grants)" "$(role expBucketPolicyWrite)"
+  # The broad role today's owner key gave itself in E2.
+  if [[ -n "$e2_granted" ]]; then
+    expect_refused C7 "...cannot take another role away from someone else" \
+      as probe-grants storage buckets remove-iam-policy-binding "gs://$bucket" \
+      --member="$(sa register-admin)" --role=roles/storage.admin --condition=None
+  else
+    record UNCLEAR C7 "...cannot take another role away from someone else" "E2 made no grant to take away"
+  fi
   if until_ok "$(later 120)" as probe-grants storage buckets remove-iam-policy-binding "gs://$bucket" \
     --member="$(sa m-member-one)" --role="$member_role" --condition=None; then
     record PASS C3 "...and can take the member role away again"

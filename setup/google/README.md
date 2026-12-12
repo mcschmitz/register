@@ -121,8 +121,9 @@ keys for every account in the project, its own included (see "A lost or leaked o
   owner account itself, named by its number and its address. Its own account is tried in every
   way a request can name it, key upload included, after a control account has shown which of
   those ways Google accepts. The script also asks Google's rights check what it reports;
-- changing the bucket's access with a condition that allows granting only the member role,
-  to member accounts and to others, and nothing else, not even more of its own right;
+- changing the bucket's access with a condition that allows granting and taking away only the
+  member role, to member accounts and to others, and nothing else: no other role, no more of its
+  own right, and no taking away of someone else's other role;
 - whether the right to change an account's access lets the owner account give itself key
   creation, on an account it created and on its own;
 - that an owner key with only file access cannot change who has access to the bucket.

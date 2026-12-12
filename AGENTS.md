@@ -46,6 +46,8 @@ moon toolchain plugins.
   Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
   that already contains this manual trigger.
   Code touching paths, file metadata or the keychain must work on all three.
+- `Dependency audit` runs `cargo audit --file Cargo.lock --deny yanked` and `pnpm audit` on
+  Mondays, on pull requests changing either lockfile or the workflow, and on manual runs.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag
   must match the version in `Cargo.toml` and also publishes a release, and with update
   publishing set up uploads the update files. `docs/releasing.md`

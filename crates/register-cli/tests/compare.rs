@@ -62,3 +62,77 @@ fn an_answer_about_missing_files_is_refused_once_they_are_back() {
         "another take"
     );
 }
+
+#[test]
+fn a_stale_answer_for_a_renamed_folder_neither_connects_nor_changes_it() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Band");
+    let band = folder.to_str().unwrap();
+    let run = |args: &[&str]| register(home.path(), &[&["-C", band], args].concat());
+    let made = register(
+        home.path(),
+        &["create", band, "--name", "Band", "--me", "Mia"],
+    );
+    assert!(made.status.success());
+    write(&folder.join("Song/Song.als"), "set 1");
+    write(&folder.join("Song/take.wav"), "take 1");
+    assert!(run(&["add", "Song", "--message", "first"]).status.success());
+    let renamed = folder.join("Renamed");
+    std::fs::rename(folder.join("Song"), &renamed).unwrap();
+    std::fs::rename(renamed.join("take.wav"), home.path().join("take.wav")).unwrap();
+
+    let compared = run(&["--json", "compare", "Song", "--folder", "Renamed"]);
+    let compared: serde_json::Value = serde_json::from_slice(&compared.stdout).unwrap();
+    let code = compared["missingCode"].as_str().unwrap().to_owned();
+    std::fs::rename(home.path().join("take.wav"), renamed.join("take.wav")).unwrap();
+    let used = run(&[
+        "compare",
+        "Song",
+        "--folder",
+        "Renamed",
+        "--use",
+        "--absent",
+        "keep-removed",
+        "--missing",
+        &code,
+    ]);
+    let listed = String::from_utf8(run(&["list"]).stdout).unwrap();
+
+    assert!(!used.status.success());
+    assert!(listed.contains("folder-missing"), "{listed}");
+    assert!(!listed.contains("Renamed"), "{listed}");
+}
+
+#[test]
+fn a_folder_is_used_at_the_version_asked_for() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Band");
+    let band = folder.to_str().unwrap();
+    let run = |args: &[&str]| register(home.path(), &[&["-C", band], args].concat());
+    let made = register(
+        home.path(),
+        &["create", band, "--name", "Band", "--me", "Mia"],
+    );
+    assert!(made.status.success());
+    let beat = folder.join("Beat");
+    write(&beat.join("Beat.als"), "beat 1");
+    assert!(run(&["add", "Beat", "--message", "first"]).status.success());
+    write(&beat.join("Beat.als"), "beat 2");
+    assert!(
+        run(&["share", "Beat", "--message", "second"])
+            .status
+            .success()
+    );
+    assert!(run(&["free", "Beat"]).status.success());
+    write(&beat.join("Beat.als"), "beat 1");
+
+    let used = run(&["compare", "Beat", "--use", "--to", "1"]);
+
+    assert!(
+        used.status.success(),
+        "{}",
+        String::from_utf8_lossy(&used.stderr)
+    );
+    let status = String::from_utf8(run(&["status", "Beat"]).stdout).unwrap();
+    assert!(status.contains("here: v1"), "{status}");
+}

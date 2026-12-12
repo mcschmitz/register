@@ -133,6 +133,10 @@ export class TauriEngine implements Engine {
     return call<NewFolder[]>("list_new_folders", { register });
   }
 
+  listFoldersFor(register: RegisterId, project: string) {
+    return call<NewFolder[]>("list_folders_for", { register, project });
+  }
+
   previewAddProject(register: RegisterId, folder: string) {
     return call<SharePreview>("preview_add", { register, folder });
   }
@@ -162,10 +166,16 @@ export class TauriEngine implements Engine {
   }
 
   /** Changes nothing, except that a folder that came back as it was is the project's again. */
-  compareFolder(register: RegisterId, project: string, onProgress: OnProgress) {
+  compareFolder(
+    register: RegisterId,
+    project: string,
+    folder: string | null,
+    onProgress: OnProgress,
+  ) {
     return this.change<FolderComparison>(register, "compare_folder", {
       register,
       project,
+      folder,
       onProgress: progress(onProgress),
     });
   }
@@ -178,16 +188,16 @@ export class TauriEngine implements Engine {
     register: RegisterId,
     project: string,
     to: number,
+    shown: string,
     choices: Record<string, ConflictChoice>,
     absent: AbsentAnswer | null,
+    folder: string | null,
     onProgress: OnProgress,
   ) {
     return this.change<Applied>(register, "use_folder", {
       register,
       project,
-      to,
-      choices,
-      absent,
+      settled: { to, shown, choices, absent, folder },
       onProgress: progress(onProgress),
     });
   }

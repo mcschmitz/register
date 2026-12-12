@@ -139,10 +139,14 @@ pub enum Error {
          with that version first"
     )]
     FolderReturned(String),
+    #[error("the project's folder is there, so it cannot be given another one")]
+    FolderNotMissing,
     #[error("choose whether the files the folder lacks come back or stay removed")]
     AbsentFilesNotChosen,
     #[error("the files the folder lacks changed since it was compared; compare it again")]
     AbsentFilesChanged,
+    #[error("the folder {0:?} changed after it was compared; compare it again")]
+    ChangedSinceCompared(String),
     #[error("the folder was compared with another version; compare it again")]
     ComparedWithOtherVersion,
     #[error("the project has changes that are not shared")]
@@ -274,7 +278,9 @@ impl From<VersionsError> for Error {
             E::NotCompared(path) => Self::ChoiceNotCompared(path),
             E::FolderReturned(folder) => Self::FolderReturned(folder),
             E::AbsentNotChosen => Self::AbsentFilesNotChosen,
+            E::FolderNotMissing => Self::FolderNotMissing,
             E::AbsentChanged => Self::AbsentFilesChanged,
+            E::ChangedSinceCompared(folder) => Self::ChangedSinceCompared(folder),
             E::ComparedWithOtherVersion => Self::ComparedWithOtherVersion,
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },

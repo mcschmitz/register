@@ -18,6 +18,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   the register, compare it with the shared version and keep what differs. The shared files you
   lack are added, files that are only yours stay as your changes, and for files that differ you
   choose what to keep. Nothing changes until you confirm. On the command line: `register compare`.
+- Keep a renamed project folder under its new name: a project whose folder is missing offers
+  *Use another folder*, and *Add projects* offers a folder holding such a project's files to
+  that project. The folder is checked against the version you had first, and nothing in it is
+  sent; only this computer's folder is called differently, everyone else still sees the
+  project's name. On the command line: `register compare PROJECT --folder NAME`.
 
 ### Changed
 

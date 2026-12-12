@@ -107,8 +107,10 @@ progress bar (**Stop comparing** leaves the folder as it was), and shows:
 - files that are **different**, where you choose what to keep for each, as when two people
   changed the same file (see below).
 
-Nothing changes until you choose **Use this folder**. Files you already have are not downloaded
-again, even under another name. Afterwards the project is on this computer at that version, and
+Nothing changes until you choose **Use this folder**. If anything in the folder changed after
+the comparison, nothing is used and Register asks you to compare it again, so your choices only
+ever apply to what you saw. Files you already have are not downloaded again, even under another
+name. Afterwards the project is on this computer at that version, and
 what is only yours shows under **Your changes**; share it when you want the others to have it.
 Live Sets change every time they're saved, so a set is usually different even when the music is
 the same: keeping both leaves two sets side by side, and you remove the one you don't need. When
@@ -176,13 +178,19 @@ or changed for it until you choose what to do:
   `register compare "Project A" --use --absent bring-back --missing CODE` brings them back, or
   `--absent keep-removed` keeps them removed. If the folder lacks other files by then, nothing
   changes and you compare again.
+- If you renamed it and want to keep the new name, choose **Use another folder…** on the
+  project's page and pick it (the one with the project's files comes first). Register checks it
+  against the version you had, exactly as above, and then the project uses that folder on this
+  computer. Only your folder is called differently: everyone else still sees the project under
+  its name, and the list and the page show your folder's name next to it. On the command
+  line, add `--folder NAME` to the `register compare` commands above.
 - If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
   latest version goes into a new folder with the project's name; nothing else is touched, so a
   renamed copy stays as it is.
 
 Until then, *Add projects* offers the renamed folder like any new folder, and says when it holds
-the files of a project whose folder is missing. Adding it would share the same files a second
-time, as another project. Renaming the register's folder itself is fine; see
+the files of a project whose folder is missing, with **Use it for …** to give it to that project.
+Adding it instead would share the same files a second time, as another project. Renaming the register's folder itself is fine; see
 [When access stops working](#when-access-stops-working).
 
 **Freeing up space.** **Free up space** removes a project's files from this computer. They stay

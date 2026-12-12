@@ -37,7 +37,7 @@ use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
-use crate::scan::{LinkOnTheWay, Problem, ScanCache};
+use crate::scan::{LinkOnTheWay, Problem};
 use crate::store::{RemoteStore, StoreError};
 
 pub use adding::{AddTurn, Adding};
@@ -62,9 +62,12 @@ pub struct Register {
     /// Projects seen erased, which stays so for good; listing projects skips them unread.
     erased: Arc<Mutex<HashSet<ProjectId>>>,
     adds: Arc<adding::AddQueue>,
-    /// Hashes from comparing a folder with a project that is not on this computer, so that
-    /// using the folder afterwards does not read every file again.
-    compared: Arc<Mutex<HashMap<ProjectId, ScanCache>>>,
+    /// Held while a folder name is claimed for a project, by an add or by a project taking a
+    /// folder under a new name, so that two never claim the same folder.
+    claims: Arc<tokio::sync::Mutex<()>>,
+    /// Hashes from the last comparison of a folder with a project that is not on this computer,
+    /// so that using the folder afterwards does not read every file again.
+    compared: Arc<Mutex<Option<existing::Compared>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -118,9 +121,15 @@ pub enum VersionsError {
     /// held. It is compared with the checked-out version before anything uses it.
     #[error("the folder {0:?} is back but differs from the version on this computer")]
     FolderReturned(String),
+    /// Only a project whose folder is missing can be given another folder.
+    #[error("the project's folder is there")]
+    FolderNotMissing,
     /// Using a folder that came back needs to know whether the files it lacks come back.
     #[error("it is not chosen whether the files the folder lacks come back")]
     AbsentNotChosen,
+    /// The folder no longer holds what its comparison read, as when it was replaced meanwhile.
+    #[error("the folder {0:?} changed after it was compared")]
+    ChangedSinceCompared(String),
     /// The files the folder lacks are not the ones the answer about them was given for.
     #[error("the files the folder lacks changed since it was compared")]
     AbsentChanged,
@@ -193,6 +202,7 @@ impl Register {
             locks: Arc::default(),
             erased: Arc::default(),
             adds: Arc::default(),
+            claims: Arc::default(),
             compared: Arc::default(),
         }
     }
@@ -299,6 +309,22 @@ impl Register {
     pub(super) async fn lock_project(&self, project: ProjectId) -> ProjectLock {
         let here = self.project_lock(project).lock_owned().await;
         let path = lock_path(&self.root, project);
+        let elsewhere = tokio::task::spawn_blocking(move || {
+            let file = open_lock_file(&path)?;
+            file.lock().ok()?;
+            Some(file)
+        });
+        ProjectLock {
+            _here: here,
+            _elsewhere: elsewhere.await.ok().flatten(),
+        }
+    }
+
+    /// Waits until no folder name is being claimed for a project, in this app or in another
+    /// process on this register folder.
+    pub(super) async fn lock_claims(&self) -> ProjectLock {
+        let here = self.claims.clone().lock_owned().await;
+        let path = self.root.join(LOCAL_DIR).join("locks").join("claims");
         let elsewhere = tokio::task::spawn_blocking(move || {
             let file = open_lock_file(&path)?;
             file.lock().ok()?;

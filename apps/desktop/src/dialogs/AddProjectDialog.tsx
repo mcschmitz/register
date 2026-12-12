@@ -18,9 +18,12 @@ export function AddProjectDialog({
   register,
   onClose,
   onStarted,
+  onUseFor,
 }: {
   register: RegisterInfo;
   onClose: () => void;
+  /** The folder holds the files of a project whose folder is missing, and becomes its folder. */
+  onUseFor: (project: string, folder: string) => void;
   /** The folders that are now being added, in the order they were listed. */
   onStarted: (started: AddingProject[]) => void;
 }) {
@@ -159,6 +162,7 @@ export function AddProjectDialog({
                 onChange={(on) => {
                   choose([folder.name], on);
                 }}
+                onUseFor={onUseFor}
               />
             ))}
           </fieldset>
@@ -233,11 +237,13 @@ function FolderChoice({
   chosen,
   check,
   onChange,
+  onUseFor,
 }: {
   folder: NewFolder;
   chosen: boolean;
   check?: Live<SharePreview>;
   onChange: (on: boolean) => void;
+  onUseFor: (project: string, folder: string) => void;
 }) {
   const ready = check?.state === "ready" ? check.data : null;
   const blocked = Boolean(ready && ready.problems.length > 0);
@@ -274,10 +280,25 @@ function FolderChoice({
       </label>
       {folder.missingProject && (
         <Notice tone="warn" icon={FolderSearch}>
-          This looks like the folder of “{folder.missingProject}”, which is missing from the
-          register folder: it has all of that project’s files. To keep it as that project, rename it
-          back to “{folder.missingProject}” instead of adding it. Adding it shares the files a
-          second time, as a new project.
+          <p>
+            This looks like the folder of “{folder.missingProject}”, which is missing from the
+            register folder: it has all of that project’s files. To keep it as that project, use it
+            for “{folder.missingProject}” instead of adding it. Adding it shares the files a second
+            time, as a new project.
+          </p>
+          {folder.missingProjectId && (
+            <div className="button-row">
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => {
+                  if (folder.missingProjectId) onUseFor(folder.missingProjectId, folder.name);
+                }}
+              >
+                Use it for “{folder.missingProject}”
+              </button>
+            </div>
+          )}
         </Notice>
       )}
       {ready && blocked && <ProblemList problems={ready.problems} />}

@@ -11,7 +11,7 @@ import type {
   UnreadableProject,
 } from "../engine/types";
 import { formatClock, formatDay, formatWhen } from "../format";
-import { ProgressBar, StatusSymbol, addingText, statusText } from "../ui/ui";
+import { ProgressBar, StatusSymbol, addingText, otherFolderName, statusText } from "../ui/ui";
 import { addingStatus } from "./AddingDetail";
 import { changingToo } from "./primaryAction";
 
@@ -251,6 +251,9 @@ function ProjectRow({
             ? `Moved to the trash ${formatWhen(project.trashedAt)} by ${latestByOther ? project.latest.author.name : "you"}`
             : statusText[project.status]}
         </p>
+        {otherFolderName(project) && (
+          <p className="project-meta">In the folder “{otherFolderName(project)}”</p>
+        )}
         {project.status === "in-trash" && (
           <p className="project-meta erase-date">
             {project.erasedOn

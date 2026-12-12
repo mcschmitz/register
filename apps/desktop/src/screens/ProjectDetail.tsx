@@ -3,6 +3,7 @@ import {
   Eraser,
   FileWarning,
   FolderOpen,
+  FolderSearch,
   HardDriveDownload,
   History,
   RotateCw,
@@ -39,6 +40,8 @@ import {
   Skeleton,
   StatusSymbol,
   errorMessage,
+  folderNameOf,
+  otherFolderName,
   statusText,
 } from "../ui/ui";
 import { changingToo, primaryAction } from "./primaryAction";
@@ -106,6 +109,12 @@ function Loaded({
     <>
       <header className="detail-header">
         <h2 className="detail-title">{project.name}</h2>
+        {otherFolderName(project) && (
+          <p className="muted small">
+            On this computer it’s in the folder “{otherFolderName(project)}”. Everyone else still
+            sees it as “{project.name}”.
+          </p>
+        )}
       </header>
 
       <Facts register={register} project={project} />
@@ -157,6 +166,18 @@ function Loaded({
             </button>
             {project.status === "local-changes-and-update" && (
               <span className="muted small">Then you can share your changes.</span>
+            )}
+            {missing && (
+              <button
+                type="button"
+                className="button button-quiet button-small"
+                onClick={() => {
+                  actions.open({ kind: "use-folder", project });
+                }}
+              >
+                <FolderSearch aria-hidden size={16} />
+                Use another folder…
+              </button>
             )}
           </div>
         )}
@@ -424,7 +445,7 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
         </p>
       );
     case "folder-missing": {
-      const folder = folderName(project);
+      const folder = folderNameOf(project);
       return (
         <>
           <p>
@@ -433,7 +454,8 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
           </p>
           <p>
             If you renamed or moved it, give it back its old name, “{folder}”, inside the register
-            folder. Register then picks the project up again, with any changes you made.
+            folder. Register then picks the project up again, with any changes you made. Or keep the
+            new name: choose <strong>Use another folder</strong> and pick it.
           </p>
           <p>
             If you deleted it, download the project again: version {latest.number} goes into a new
@@ -443,7 +465,7 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
       );
     }
     case "folder-returned": {
-      const folder = folderName(project);
+      const folder = folderNameOf(project);
       return (
         <>
           <p>
@@ -490,11 +512,6 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
         </p>
       );
   }
-}
-
-/** The project folder's name as on this computer. */
-function folderName(project: Detail): string {
-  return project.folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
 }
 
 function UnreadableItem({ version }: { version: UnreadableVersion }) {

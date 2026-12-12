@@ -13,6 +13,7 @@ import {
 } from "../engine/types";
 import { AddProjectDialog } from "../dialogs/AddProjectDialog";
 import { CompareDialog } from "../dialogs/CompareDialog";
+import { UseFolderDialog } from "../dialogs/UseFolderDialog";
 import {
   ConfirmCancelAdd,
   ConfirmFreeUpSpace,
@@ -42,13 +43,15 @@ export type DialogRequest =
       project: ProjectSummary;
     }
   | { kind: "restore"; project: ProjectSummary; version: number }
+  | { kind: "use-folder"; project: ProjectSummary }
   | { kind: "compare"; project: ProjectSummary; comparison: FolderComparison };
 
 export interface Actions {
   open(request: DialogRequest): void;
   download(project: ProjectSummary): void;
-  /** Reads the folder of a project's name and shows how it compares with the shared version. */
-  compare(project: ProjectSummary): void;
+  /** Reads the folder of a project's name and shows how it compares with the shared version;
+   * for a project whose folder is missing, `folder` under another name. */
+  compare(project: ProjectSummary, folder?: string): void;
   cancelCompare(project: ProjectSummary): void;
   /** Shares a folder an add claimed, after the adds before it. */
   continueAdd(adding: AddingProject): void;
@@ -105,16 +108,18 @@ export function RegisterScreen({
         },
       );
     },
-    compare(project) {
+    compare(project, folder) {
       tasks.start(
         project.id,
         "compare",
-        (onProgress) => engine.compareFolder(register.id, project.id, onProgress),
+        (onProgress) => engine.compareFolder(register.id, project.id, folder ?? null, onProgress),
         {
           done: (comparison) =>
-            comparison.reconnected
-              ? `${project.name}’s folder is just as you had it, so it’s the project’s folder again.`
-              : "",
+            !comparison.reconnected
+              ? ""
+              : folder
+                ? `${project.name} uses the folder “${folder}” on this computer now. Everyone else still sees it as “${project.name}”.`
+                : `${project.name}’s folder is just as you had it, so it’s the project’s folder again.`,
           failed: (error) => `Couldn’t compare ${project.name}. ${errorMessage(error)}`,
           ignore: (error) => error instanceof EngineError && error.kind === "cancelled",
           then: (comparison) => {
@@ -287,10 +292,28 @@ export function RegisterScreen({
           <Skeleton lines={5} />
         </main>
       )}
+      {dialog?.kind === "use-folder" && (
+        <UseFolderDialog
+          register={register}
+          project={dialog.project}
+          onClose={close}
+          onUse={(folder) => {
+            close();
+            actions.compare(dialog.project, folder);
+          }}
+        />
+      )}
       {dialog?.kind === "add" && (
         <AddProjectDialog
           register={register}
           onClose={close}
+          onUseFor={(projectId, folder) => {
+            const project = list?.projects.find((p) => p.id === projectId);
+            close();
+            if (!project) return;
+            navigate({ screen: "register", registerId: register.id, projectId });
+            actions.compare(project, folder);
+          }}
           onStarted={(started) => {
             for (const adding of started) actions.continueAdd(adding);
             const first = started[0];

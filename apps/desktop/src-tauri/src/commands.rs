@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, AbsentAnswer, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice,
-    ErasePreview, FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress,
-    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
-    RelPath, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
-    StorageUsage, TrashRetention, VersionInfo,
+    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
+    FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail,
+    ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored,
+    Settled, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
+    TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -238,6 +238,15 @@ pub async fn list_new_folders(
 }
 
 #[tauri::command]
+pub async fn list_folders_for(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<Vec<NewFolder>> {
+    Ok(registers.get(register)?.folders_for(project).await?)
+}
+
+#[tauri::command]
 pub async fn preview_add(
     registers: State<'_, Registers>,
     register: RegisterId,
@@ -305,11 +314,13 @@ pub async fn compare_folder(
     registers: State<'_, Registers>,
     register: RegisterId,
     project: ProjectId,
+    folder: Option<String>,
     on_progress: Channel<Progress>,
 ) -> Answer<FolderComparison> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
-    let compared = (open.compare_folder(project, &|p| progress.report(p))).await;
+    let report = |p| progress.report(p);
+    let compared = (open.compare_folder(project, folder.as_deref(), &report)).await;
     if compared.as_ref().is_ok_and(|compared| compared.reconnected) {
         registers.check(register, project);
     }
@@ -331,15 +342,13 @@ pub async fn use_folder(
     registers: State<'_, Registers>,
     register: RegisterId,
     project: ProjectId,
-    to: u64,
-    choices: BTreeMap<RelPath, ConflictChoice>,
-    absent: Option<AbsentAnswer>,
+    settled: Settled,
     on_progress: Channel<Progress>,
 ) -> Answer<Applied> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
     let report = |p| progress.report(p);
-    let applied = (open.use_folder(project, to, &choices, absent, &report)).await;
+    let applied = open.use_folder(project, settled, &report).await;
     registers.check(register, project);
     Ok(applied?)
 }

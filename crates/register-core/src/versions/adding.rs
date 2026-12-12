@@ -24,8 +24,6 @@ const ADDS_AT_ONCE: usize = 1;
 pub(super) struct AddQueue {
     turns: std::sync::Arc<Semaphore>,
     cancels: Mutex<HashMap<ProjectId, watch::Sender<bool>>>,
-    /// Keeps two adds from claiming the same folder.
-    claiming: tokio::sync::Mutex<()>,
 }
 
 impl Default for AddQueue {
@@ -33,7 +31,6 @@ impl Default for AddQueue {
         Self {
             turns: std::sync::Arc::new(Semaphore::new(ADDS_AT_ONCE)),
             cancels: Mutex::default(),
-            claiming: tokio::sync::Mutex::default(),
         }
     }
 }
@@ -91,7 +88,7 @@ impl Register {
         if !is_folder {
             return Err(VersionsError::FolderNotFound(folder.to_owned()));
         }
-        let _claiming = self.adds.claiming.lock().await;
+        let _claims = self.lock_claims().await;
         let earlier = self.adding().await?.into_iter();
         if let Some(adding) = earlier.into_iter().find(|a| same_name(&a.folder, folder)) {
             return Ok(adding.project);
@@ -216,7 +213,7 @@ impl Register {
         self.finish_add(&mut turn, rules, progress).await
     }
 
-    async fn refuse_taken_name(&self, name: &str, own: Option<ProjectId>) -> Result<()> {
+    pub(super) async fn refuse_taken_name(&self, name: &str, own: Option<ProjectId>) -> Result<()> {
         let taken = (self.projects().await?.projects.iter()).any(|project| {
             Some(project.id) != own && !project.trashed && same_name(&project.name, name)
         });

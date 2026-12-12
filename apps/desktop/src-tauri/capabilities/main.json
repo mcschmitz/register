@@ -30,6 +30,7 @@
     "allow-continue-add",
     "allow-cancel-add",
     "allow-download",
+    "allow-list-folders-for",
     "allow-compare-folder",
     "allow-cancel-compare",
     "allow-use-folder",

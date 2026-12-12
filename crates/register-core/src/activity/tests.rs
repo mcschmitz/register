@@ -1,6 +1,6 @@
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -22,7 +22,7 @@ use crate::model::{ActivityState, Author, MemberId, Version};
 use crate::profile::{Ableton, Profile};
 use crate::scan::IgnoreRules;
 use crate::store::{RemoteStore, Transferred, keys};
-use crate::versions::Register;
+use crate::versions::{Choices, Register};
 
 fn no_progress(_: Transferred) {}
 
@@ -331,6 +331,29 @@ async fn a_folder_back_with_other_files_counts_as_unchanged_until_compared() {
     );
     assert_eq!(working_on(&store, project).await, Vec::<String>::new());
     let changed = alex.root().join("Song/Song.als");
+    assert_eq!(tracker.folders.project_of(&changed), Some(project));
+}
+
+#[tokio::test]
+async fn a_project_given_its_folder_under_a_new_name_is_watched_there() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    check(&mut tracker, project, Utc::now()).await;
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    check(&mut tracker, project, Utc::now()).await;
+
+    let mut copy = alex.working_copy(project).await.unwrap();
+    let (rules, stop) = (IgnoreRules::default(), Arc::new(AtomicBool::new(false)));
+    let choices = Choices::new();
+    (copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop))
+        .await
+        .unwrap();
+    drop(copy);
+    check(&mut tracker, project, Utc::now()).await;
+
+    let changed = alex.root().join("Song 2/Song.als");
     assert_eq!(tracker.folders.project_of(&changed), Some(project));
 }
 

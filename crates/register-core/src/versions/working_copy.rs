@@ -17,6 +17,8 @@ pub struct WorkingCopy {
     pub(super) register: Register,
     pub(super) project: ProjectId,
     pub(super) state: Option<StateFile>,
+    /// False when comparing never makes a folder the project's by itself.
+    pub(super) connects: bool,
     _lock: ProjectLock,
 }
 
@@ -49,6 +51,7 @@ impl Register {
             register: self.clone(),
             project,
             state: state::load(&self.root, project).await?,
+            connects: true,
             _lock: lock,
         };
         copy.resolve().await?;
@@ -58,6 +61,14 @@ impl Register {
 }
 
 impl WorkingCopy {
+    /// Makes comparisons on this working copy never take a folder found as it was as the
+    /// project's ([`FolderComparison::reconnected`](super::FolderComparison::reconnected) stays
+    /// false): for a preview, and for applying a comparison the person settled, which
+    /// [`use_folder`](Self::use_folder) applies with their answers.
+    pub fn connect_only_by_use(&mut self) {
+        self.connects = false;
+    }
+
     pub fn project(&self) -> ProjectId {
         self.project
     }
@@ -237,28 +248,40 @@ impl WorkingCopy {
     }
 
     async fn check_returned(&mut self, path: PathBuf, rules: &IgnoreRules) -> Result<()> {
-        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
-        let folder = state.folder.clone();
-        let (rules, cache) = (rules.clone(), state.cache.clone());
+        let folder = (self.state.as_ref().map(|state| state.folder.clone()))
+            .ok_or(VersionsError::NotDownloaded)?;
+        match self.known_as_it_was(path, &folder, rules).await? {
+            Some(_) => {
+                self.reconnect().await;
+                Ok(())
+            }
+            None => Err(VersionsError::FolderReturned(folder)),
+        }
+    }
+
+    /// The files of the folder at `path`, called `folder`, when file metadata alone shows them
+    /// as it was (see [`as_it_was`](Self::as_it_was)); no file is read.
+    pub(super) async fn known_as_it_was(
+        &self,
+        path: PathBuf,
+        folder: &str,
+        rules: &IgnoreRules,
+    ) -> Result<Option<Vec<FileEntry>>> {
+        let (rules, cache) = (rules.clone(), self.cache());
         let glanced = tokio::task::spawn_blocking(move || {
             scan::refuse_link(&path)?;
             scan::glance(&path, &rules, &cache)
         })
         .await
         .map_err(io::Error::other)?;
-        let known = match glanced {
-            Ok(Glance::Known(files)) => files,
-            Ok(Glance::Unknown { .. }) => return Err(VersionsError::FolderReturned(folder)),
+        match glanced {
+            Ok(Glance::Known(files)) => Ok(self.as_it_was(&files).then_some(files)),
+            Ok(Glance::Unknown { .. }) => Ok(None),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Err(VersionsError::FolderNotFound(folder));
+                Err(VersionsError::FolderNotFound(folder.to_owned()))
             }
-            Err(e) => return Err(e.into()),
-        };
-        if !self.as_it_was(&known) {
-            return Err(VersionsError::FolderReturned(folder));
+            Err(e) => Err(e.into()),
         }
-        self.reconnect().await;
-        Ok(())
     }
 
     /// Whether a folder that came back holds the checked-out version's files, or exactly the
@@ -273,14 +296,14 @@ impl WorkingCopy {
         })
     }
 
-    /// Takes the folder at the record's name as the project's again. Where the record cannot be
+    /// Takes the folder the record names as the project's again. Where the record cannot be
     /// written, as on a read-only drive, the next check decides again.
     pub(super) async fn reconnect(&mut self) {
         if let Some(state) = self.state.as_mut() {
             state.gone = false;
         }
         let _ = self.save().await;
-        self.register.keep_compared_cache(self.project, None);
+        self.register.forget_compared(self.project);
     }
 
     pub async fn status(&mut self, rules: &IgnoreRules) -> Result<Status> {
@@ -509,6 +532,12 @@ async fn is_missing(root: &Path, folder: &str) -> io::Result<bool> {
 }
 
 impl Register {
+    /// The folders that projects on this computer, apart from `except`, and folders being added
+    /// claim, as named on this computer.
+    pub async fn claimed_folders(&self, except: Option<ProjectId>) -> Result<Vec<String>> {
+        state::folders(&self.root, except).await
+    }
+
     /// The version each project whose folder is missing last had on this computer, noting for
     /// each, under its lock, that its folder was found missing.
     pub async fn missing_folders(&self) -> Result<Vec<Version>> {

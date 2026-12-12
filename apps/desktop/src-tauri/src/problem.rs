@@ -328,6 +328,14 @@ impl From<Error> for Problem {
                      it on the project’s page first."
                 ),
             ),
+            E::FolderNotMissing => (
+                "folder-not-missing",
+                "This project’s folder is there, so it keeps that one.".to_owned(),
+            ),
+            E::ChangedSinceCompared(folder) => (
+                "changed-since-compared",
+                format!("The folder “{folder}” changed after it was compared. Compare it again."),
+            ),
             E::AbsentFilesChanged => (
                 "absent-files-changed",
                 "The files missing from the folder changed since it was compared. Compare it \

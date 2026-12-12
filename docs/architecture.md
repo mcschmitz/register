@@ -98,10 +98,51 @@ sharing, updating and restoring are refused with the folder's name before anythi
 or changed; the activity monitor counts the project as having no unpublished changes, so it
 starts no activity and closes one it had open, and keeps watching the old name so the folder is
 noticed when it comes back; nothing is deleted. Downloading the project again (see Download)
-starts it afresh. Pointing the record at the folder under its new name is not offered. Names are
-compared as the file system does: on macOS and Windows a folder renamed only in letter case
-(`Song` to `song`) is still there; on Linux it is missing, and since project names are compared
-ignoring case it is not offered as a new folder either.
+starts it afresh, in a folder named after the project. Names are compared as the file system
+does: on macOS and Windows a folder renamed only in letter case (`Song` to `song`) is still
+there; on Linux it is missing, and since project names are compared ignoring case it is not
+offered as a new folder either.
+
+A project whose folder is missing can take another folder directly in the register folder as its
+folder on this computer: the folder under its new name. Offered are folders that no other
+project's record and no add claims and that are not named like another project, ignoring case
+(the project's own name in another case is offered, as it can only be a different folder where
+names are compared exactly); one holding the project's files comes first, tested against that
+project before any other whose folder is missing. Under the project's lock the chosen folder is
+compared with the checked-out version like a folder that came back (see Use an existing
+folder), reading every file: the saved hashes are for the record's folder and cannot vouch
+for another one, even one with the same files, sizes and times. When that shows it as it was,
+the record points at it at once, unless an answer given would change it (files to bring back,
+conflicts to settle), which using it applies; otherwise the person settles the comparison.
+Using a settled comparison applies it, conflicts without a choice keeping both files, and only
+to the files it showed (see Use an existing folder). Hashes are kept from the last comparison
+only (one for the whole register), for that folder only, and only while it is the same folder:
+the comparison holds the folder open and compares its identity, so a folder put in its place
+under that name is read afresh. They are kept only by a comparison that returns a result still
+to be decided; one that ends in an error, a stop or by taking the folder keeps nothing open.
+Every answer is checked and a stop is honoured before the record changes. The record then points at the new name only while
+the register's claim lock is held (`.register/locks/claims`, which adds take as well, in this
+app and other processes on the register folder). Under it the claim checks again that no
+other project's record or add claims the folder, that it is still the folder the comparison
+held open, and that it still holds what the comparison read (read again with the comparison's
+hashes, so a folder put in its place meanwhile is refused, even with files of the same sizes and
+times), and that it was not stopped before or while that read ran. After that read it checks
+again that the name still holds the folder held open and that the project's folder is still
+missing (one back meanwhile keeps the project at it). The record changes only once that is
+saved, and a record
+that cannot be written leaves the project missing. Using a compared folder claims it that way
+before anything in it changes, marked as come back, so an interruption leaves it to be compared
+again, also when the same folder is named again. The command line checks an answer against a
+preview that never takes a folder, so a stale answer changes nothing. Nothing in it
+is uploaded or deleted. Only the
+record's folder changes: versions keep the project's name, so the name others see stays, and the
+project list and page show the folder's name where it differs. Everything that works on the
+project afterwards uses the record's folder: scans, operations, backups (named after it) and the
+activity monitor, which watches it once the record changes. Downloading again, should it go
+missing too, makes a folder named after the project. Its old name is free; a folder there is
+not the project's, and since it is named like the project it is not offered for adding. A folder
+that a record claims is never offered as a new folder, never offered for comparison as another
+project's folder of that name, and a download into it is refused.
 
 The first time any operation, the project list, the activity monitor or the listing of folders
 to add finds the folder missing (every one of them takes the project's working copy, which
@@ -127,7 +168,8 @@ activity monitor counts it as having none and reports the change. Nothing it hol
 to the record, so checking it again cannot make it "as it was". The person compares it with the
 checked-out version (see Use an existing folder), which reads every file; when that finds it as
 it was (as for a file modified too recently before the folder left to have a saved hash), the
-note is cleared and nothing is asked. Using it otherwise clears the note in the same save that
+note is cleared and nothing is asked, unless the comparison already carries an answer that would
+change the folder, such as bringing back files it lacks: using it then applies the answer. Using it otherwise clears the note in the same save that
 records the result. Downloading again and freeing up space also clear it, with the record;
 nothing else does, so a stopped comparison or an interrupted use leaves the folder to be compared
 again. A folder that is renamed away and replaced while no copy of Register looks is not noticed:
@@ -218,11 +260,12 @@ folder swapped for a link in the microseconds between them is still followed
   recorded, so it answers only once the add has stopped or finished; an add already creating
   its version finishes, and the cancel reports the project as shared.
 
-  Folders offered for adding are those directly in the register folder that are not projects,
-  being added, or named like a project, ignoring case. One that holds every file a project whose
-  folder is missing last had, by path (content is not read, and a path through a link does not
-  count), is marked with that project's name: it is most likely that folder renamed or moved,
-  and adding it would share the same files as a second project. An add whose folder went missing fails with the folder's name and keeps its
+  Folders offered for adding are those directly in the register folder that are not a project's
+  folder on this computer, being added, or named like a project, ignoring case. One that holds
+  every file a project whose folder is missing last had, by path (content is not read, and a path
+  through a link does not count), is marked with that project's name: it is most likely that
+  folder renamed or moved, and adding it would share the same files as a second project, so the
+  project is offered to use it instead. An add whose folder went missing fails with the folder's name and keeps its
   record, so it can be continued once the folder is back or cancelled.
 
   Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
@@ -246,7 +289,7 @@ folder swapped for a link in the microseconds between them is still followed
   it that holds other files (someone joining with the copy they already had) is read as the
   shared version plus that person's own changes. Nothing happens to it by itself: the project
   stays *not downloaded*, and its summary says that such a folder is there (`existing_folder`,
-  from folder listings only, stopping at the first entry a scan would list or report, links and
+  never for a folder another project's record claims; from folder listings only, stopping at the first entry a scan would list or report, links and
   names that cannot be shared included; an empty folder still downloads as before). Comparing it is an Update from a version with no files: `B` is
   empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
   By the table above, a path only in `R` is taken (added, never read as removed by the person),
@@ -262,8 +305,14 @@ folder swapped for a link in the microseconds between them is still followed
   one of the differing ones is refused, so choices made for another comparison cannot apply.
   Any scan problem blocks it, as it blocks publishing, and its
   problems are shown; so do names that differ only by case from the version's (the plan's
-  clash check), on every system. Using the folder runs the comparison again (reusing the
-  hashes it read, kept in memory) and carries out its plan like an update: content is staged
+  clash check), on every system. The comparison returns `shown`, a digest of every path, size
+  and hash it read. Using the folder runs the comparison again (reusing the hashes it read,
+  kept in memory for that same folder) and is refused (`ChangedSinceCompared`), changing
+  nothing, unless it finds exactly what `shown` names, whatever ran in between, so the person's
+  answers only ever apply to what they saw; the window then asks to compare again. The command
+  line's `--use` compares (with the version `--to` names, if any) and uses in one go, binding
+  the use to that comparison. Then it
+  carries out its plan like an update: content is staged
   first, copied from any local file with the same hash, so nothing the folder holds under any
   name is downloaded; files that make way go to a backup unless their content is stored; and
   the version is recorded as checked out only after every file is in place, with the scan's

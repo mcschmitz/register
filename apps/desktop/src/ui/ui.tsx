@@ -16,7 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import type { FileChange, Member, ProjectStatus, Progress } from "../engine/types";
+import type { FileChange, Member, ProjectStatus, ProjectSummary, Progress } from "../engine/types";
 import { describeTimeLeft } from "../app/timeLeft";
 import { formatSize, plural, splitPath } from "../format";
 
@@ -293,6 +293,18 @@ export function Skeleton({ lines }: { lines: number }) {
       ))}
     </div>
   );
+}
+
+/** The project's folder name on this computer, or its name when it has no folder here. */
+export function folderNameOf(project: { name: string; folder: string | null }): string {
+  return project.folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
+}
+
+/** Where the project's folder on this computer is named differently from the project. */
+export function otherFolderName(project: ProjectSummary): string | null {
+  if (!project.folder || project.status === "folder-missing") return null;
+  const folder = folderNameOf(project);
+  return folder === project.name ? null : folder;
 }
 
 export function errorMessage(error: unknown): string {

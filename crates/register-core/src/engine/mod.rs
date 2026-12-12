@@ -24,7 +24,7 @@ pub use view::{
     AbsentAnswer, AbsentFiles, AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview,
     ComparedFile, Conflict, ConflictChoice, ErasePreview, FileChange, FileChangeKind, FileProblem,
     FolderComparison, InviteDetails, LiveSetInfo, Member, NewFolder, ProblemReason, ProjectDetail,
-    ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo, Restored,
+    ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo, Restored, Settled,
     SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
     UnreadableProject, UnreadableVersion, VersionInfo,
 };

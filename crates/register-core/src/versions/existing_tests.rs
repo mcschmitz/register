@@ -457,3 +457,33 @@ async fn a_copy_kept_under_a_name_a_rule_ignores_stays_listed_after_an_interrupt
     }
     assert!(crash_after >= 3, "only {crash_after} steps");
 }
+
+#[tokio::test]
+async fn an_interrupted_use_claims_no_folder_name() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let first = ProjectId(Ulid::new());
+    publish_files(&alex, first, 1, &[("Song.als", "Alex's set")]).await;
+    put(&bo, &[("Song.als", "Bo's set")]);
+    let mut copy = bo.working_copy(first).await.unwrap();
+    let folder = compare(&mut copy, &Choices::new()).await.unwrap();
+    CRASH_AFTER.set(Some(0));
+    let used = AssertUnwindSafe(copy.use_folder(folder, &no_progress))
+        .catch_unwind()
+        .await;
+    CRASH_AFTER.set(None);
+    assert!(used.is_err());
+    drop(copy);
+    let root = bo.root();
+    std::fs::rename(root.join("Song"), root.join("Old Song")).unwrap();
+    let second = ProjectId(Ulid::new());
+    publish_files(&alex, second, 1, &[("Song.als", "a new song")]).await;
+
+    let mut copy = bo.working_copy(second).await.unwrap();
+    copy.download(&IgnoreRules::default(), &no_progress)
+        .await
+        .unwrap();
+
+    assert_eq!(project_files(&bo), expect(&[("Song.als", "a new song")]));
+}

@@ -120,7 +120,8 @@ file that is already shared never reads as removed when the folder's profile cha
 example once a Live Set is added to a project that had none; only the built-in patterns always
 apply. Tracked are the checked-out version's paths, the local files the app kept next to a
 version's file under a conflict name or in place of a file that version removed (recorded with
-the project's local state before anything moves, so an interruption cannot lose them), and,
+the project's local state before anything moves, so an interruption cannot lose them, and
+dropped once a version recorded on this computer lists that path), and,
 while an operation plans, the paths of the version it brings: an update or restore, a download
 claiming a folder, and comparing, sizing or offering an existing folder. A folder for a project
 not on this computer is judged with the profile it gets once it holds that version, the same
@@ -234,8 +235,10 @@ folder swapped for a link in the microseconds between them is still followed
   first, copied from any local file with the same hash, so nothing the folder holds under any
   name is downloaded; files that make way go to a backup unless their content is stored; and
   the version is recorded as checked out only after every file is in place, with the scan's
-  hashes. An interruption before that leaves no record: comparing again finds the files placed
-  so far as the same and finishes. Afterwards the person's own files are local changes, shared
+  hashes. An interruption before that records no checked-out version: the project stays *not
+  downloaded*, with at most the names of the files it was keeping saved in its local record,
+  which claims no folder name; comparing again finds the files placed so far as the same,
+  keeps those saved names listed, and finishes. Afterwards the person's own files are local changes, shared
   with the normal publish on top of that version.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many

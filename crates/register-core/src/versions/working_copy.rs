@@ -110,7 +110,7 @@ impl WorkingCopy {
                     state.cache = ScanCache::default();
                 }
                 state.cache.extend(placed);
-                state.checked_out = Some(version);
+                state.check_out(version);
                 state.publishing = None;
             }
             None => {
@@ -279,7 +279,7 @@ impl WorkingCopy {
         let state = self.state_mut()?;
         state.publishing = None;
         if created {
-            state.checked_out = Some(version.clone());
+            state.check_out(version.clone());
         }
         self.save().await?;
         Ok(if created {
@@ -350,7 +350,7 @@ impl WorkingCopy {
         let state = self.state_mut()?;
         state.publishing = None;
         if stored {
-            state.checked_out = Some(publishing);
+            state.check_out(publishing);
         }
         self.save().await
     }

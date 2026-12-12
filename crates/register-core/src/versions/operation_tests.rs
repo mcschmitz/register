@@ -1035,3 +1035,36 @@ async fn a_changed_file_kept_where_the_newer_version_removed_it_stays_listed_and
     };
     assert!(v3.files.contains(&entry("take.wav.asd", "Bo's")));
 }
+
+#[tokio::test]
+async fn a_kept_file_is_tracked_by_its_versions_once_shared_and_not_after_it_is_removed() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(
+        &alex,
+        project,
+        1,
+        &[("Song.als", "set"), ("take.wav.asd", "a")],
+    )
+    .await;
+    publish_files(&alex, project, 2, &[("Song.als", "set")]).await;
+    let mut copy = check_out(&bo, &v1, &[("Song.als", "set"), ("take.wav.asd", "Bo's")]).await;
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+    copy.update(2, &Choices::new(), &live, &no_progress)
+        .await
+        .unwrap();
+    copy.publish("mine", None, &live, &no_progress)
+        .await
+        .unwrap();
+    std::fs::remove_file(bo.root().join("Song/take.wav.asd")).unwrap();
+    copy.publish("gone", None, &live, &no_progress)
+        .await
+        .unwrap();
+
+    write(&bo, "Song/take.wav.asd", "made again by Live");
+    let status = copy.status(&live).await.unwrap();
+
+    assert_eq!(status.state, ProjectState::UpToDate);
+}

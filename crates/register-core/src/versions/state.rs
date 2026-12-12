@@ -36,6 +36,20 @@ impl StateFile {
     pub fn is_empty(&self) -> bool {
         self.checked_out.is_none() && self.publishing.is_none() && self.kept.is_empty()
     }
+
+    /// Whether the record holds a version, so that its folder is the project's. A record with
+    /// only kept paths, left by an interrupted operation, claims no folder.
+    pub fn holds_a_version(&self) -> bool {
+        self.checked_out.is_some() || self.publishing.is_some()
+    }
+
+    /// Records `version` as on this computer. Kept paths it lists are its files now, so they
+    /// need no exemption of their own any more.
+    pub fn check_out(&mut self, version: Version) {
+        let listed = |path: &RelPath| version.files.iter().any(|file| file.path == *path);
+        self.kept.retain(|path| !listed(path));
+        self.checked_out = Some(version);
+    }
 }
 
 /// Every operation joins the folder onto the register's root, so a record that names anything
@@ -154,7 +168,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// being added.
 pub(super) async fn folders(root: &Path, except: Option<ProjectId>) -> Result<Vec<String>> {
     let mut folders: Vec<String> = (all::<StateFile>(root).await?.into_iter())
-        .filter(|(project, _)| Some(*project) != except)
+        .filter(|(project, state)| Some(*project) != except && state.holds_a_version())
         .map(|(_, state)| state.folder)
         .collect();
     folders.extend(

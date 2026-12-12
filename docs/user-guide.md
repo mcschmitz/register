@@ -229,7 +229,7 @@ attaches to a file, and dates do not travel. So after a download:
 
 - An empty folder you want the others to get needs a file in it.
 - A script you run from a terminal needs to be made runnable again.
-- Dates show when the file arrived on your computer, not when it was made.
+- A file's original dates are not kept; it shows roughly when it arrived on your computer.
 
 Changing only one of these on a file does not count as a change, so there is nothing to share.
 

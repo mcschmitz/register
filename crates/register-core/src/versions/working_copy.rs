@@ -218,11 +218,19 @@ impl WorkingCopy {
             // compared. A digest the record already holds must be replaced or the scan fails,
             // or it would vouch for files the folder no longer has.
             let first_digest_only = state.cache == scan.cache && state.seen.is_none();
-            state.cache = scan.cache.clone();
-            state.seen = seen;
+            let before = (
+                std::mem::replace(&mut state.cache, scan.cache.clone()),
+                std::mem::replace(&mut state.seen, seen),
+            );
             match self.save().await {
                 Err(_) if first_digest_only => {}
-                saved => saved?,
+                Err(e) => {
+                    // Kept as recorded, so that trying again tries to record it again.
+                    let state = self.state_mut()?;
+                    (state.cache, state.seen) = before;
+                    return Err(e);
+                }
+                Ok(()) => {}
             }
         }
         Ok(scan)

@@ -525,8 +525,12 @@ async fn a_digest_the_record_holds_is_replaced_or_the_read_fails() {
         return;
     }
 
-    let read = status(&alex, v1.project).await;
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let rules = IgnoreRules::default();
+    let read = copy.status(&rules).await;
+    let again = copy.status(&rules).await;
     set_mode(0o755);
 
     assert!(read.is_err(), "{read:?}");
+    assert!(again.is_err(), "{again:?}");
 }

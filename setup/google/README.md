@@ -110,6 +110,44 @@ Paste each file's content into its secret, then delete both files. The test writ
 random prefix each run and leaves its objects behind, apart from the ones it checks a member can
 delete; it also creates and deletes one member service account.
 
+## Narrowing the owner key: experiment
+
+`owner-key-experiment.sh` is not part of the setup and the app does not use it. It finds out
+which narrower owner key Google allows. Today's key can grant any role on the bucket and create
+keys for every account in the project, its own included (see "A lost or leaked owner key" in
+`docs/threat-model.md`). The script tries, each with a pass/fail line:
+
+- key creation on the project with a condition that matches only `m-…` accounts;
+- key creation granted on single accounts, and whether the right to set that up for new accounts
+  can be turned on the owner account itself;
+- changing the bucket's access with a condition that allows granting only the member role;
+- a deny policy that leaves bucket settings and deletion to the owner's own Google user;
+- member accounts the setup prepares in advance, each already holding the member role, with the
+  owner account allowed only to create, list and delete their keys, rename them, and turn them off
+  and on, plus the app's file work with such a key and how soon a deleted key stops working.
+
+It also confirms that today's key really can do what the threat model says.
+
+To run it, open Cloud Shell signed in as yourself, upload the file (the terminal's ⋮ menu →
+Upload) or fetch the version you reviewed, read it, and start it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/mcschmitz/register/COMMIT/setup/google/owner-key-experiment.sh
+bash owner-key-experiment.sh
+```
+
+It asks before it creates anything. It works only in a new project named
+`register-experiment-<random>`, links the billing account the way `setup.sh` does (asking when
+there are several), and deletes the project when it ends, also after an error or Ctrl-C. Google
+keeps a deleted project for 30 days. If Cloud Shell disconnects first, delete the project with the
+command the script printed at the start. A run takes about 30 to 45 minutes, at most about 90,
+most of it waiting for access changes to apply, and costs well under a cent. Key files and tokens
+stay in a temporary folder and are never printed. At the end it prints a block to send back, with
+the test results and the throwaway project's name.
+
+The script has only run against a stand-in for `gcloud`, which checks its own logic and nothing
+about Google.
+
 ## Manual checklist
 
 Run once with a fresh personal Google account, then with an account that has no billing:

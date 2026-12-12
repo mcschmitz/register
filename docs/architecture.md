@@ -223,10 +223,11 @@ Deleting a file from a backup never relies on these hashes (invariant 2).
 
 Each file that download, update and restore write is a new file with the system's default
 permissions, so it has no executable flag and no extended attributes, and the modification time
-is the one above; no empty folders come from the version. Files they do not write are left as
-they are. A file an update replaces loses its own flags and extended attributes in the project
-folder: the old copy is moved aside, and removed again once the update finishes only if its
-content is confirmed stored in the register, otherwise it stays in Backups. A folder left empty
+is the one above; no empty folders come from the version. Files they do not write keep their properties; one an update removes is moved aside like a
+replaced one, and a local copy kept under a conflict name is only renamed. A file an update
+replaces loses its own flags and extended attributes in the project folder: the old copy is
+moved aside, and removed again once the update finishes only if its content is confirmed stored
+in the register, otherwise it stays in Backups. A folder left empty
 because an update removed its last file is removed; a person's other empty folders stay, and the
 folder of the person who shares is never changed. A change to only a file's flags or dates is not a change: the project
 stays up to date and there is nothing to share.

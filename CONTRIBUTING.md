@@ -69,6 +69,23 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
   [setup/google/README.md](setup/google/README.md#testing-against-a-real-bucket)). A plain
   `cargo test` skips both.
 
+## Optional maintenance checks
+
+Run these from the repository root to compare two revisions with the same tools.
+Installing cargo-shear needs a newer compiler than the workspace uses. Use the stable
+toolchain for that install only.
+
+```sh
+(cd apps/desktop && FALLOW_TELEMETRY=0 pnpm dlx fallow@3.57.0 --no-cache -f json --pretty)
+cargo +stable install --locked cargo-shear@1.14.1
+cargo shear --locked --check-test-targets --format json
+cargo clippy --locked --workspace --all-targets -- -W clippy::cognitive_complexity -W clippy::too_many_lines
+```
+
+Check consumers before removing a symbol. Fallow's production scan excludes tests, and
+the screenshot script uses `pngquant` from the system. Fallow estimates coverage here.
+Inspect the behaviour each test protects before combining cases with similar code.
+
 ## Conventions
 
 - Comments and doc comments only where a name cannot say it.

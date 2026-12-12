@@ -587,11 +587,11 @@ async fn on_register(
                         _ if lacking.is_empty() => {}
                         Some(given) if given == code => {}
                         Some(_) => {
-                            return Err(Failure(
+                            return Err(Failure(format!(
                                 "the files the folder lacks changed since it was compared; \
-                                 compare it again"
-                                    .to_owned(),
-                            ));
+                                 compare it again. It lacks now: {} (code {code})",
+                                list(&lacking)
+                            )));
                         }
                         None => {
                             return Err(Failure(

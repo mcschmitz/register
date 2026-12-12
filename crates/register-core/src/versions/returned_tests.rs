@@ -453,7 +453,7 @@ async fn a_file_kept_removed_keeps_its_name_from_conflict_copies() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_folder_is_still_read_where_only_its_digest_cannot_be_recorded() {
+async fn a_record_that_cannot_be_written_still_lets_the_folder_be_read() {
     use std::os::unix::fs::PermissionsExt;
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
@@ -466,15 +466,35 @@ async fn a_folder_is_still_read_where_only_its_digest_cannot_be_recorded() {
     copy.state.as_mut().unwrap().seen = None;
     copy.save().await.unwrap();
     drop(copy);
+    let (song, away) = (alex.root().join("Song"), alex.root().join("Song 2"));
     let records = alex.root().join(".register/projects");
-    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let set_mode = |mode| {
+        std::fs::set_permissions(&records, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o555);
     if tempfile::tempfile_in(&records).is_ok() {
         // Permissions do not bind this user (root), so there is nothing to show.
+        set_mode(0o755);
         return;
     }
 
-    let checked = status(&alex, v1.project).await;
-    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The digest cannot be recorded.
+    let unchanged = status(&alex, v1.project).await;
+    // Nor the note that the folder went missing.
+    std::fs::rename(&song, &away).unwrap();
+    let gone = status(&alex, v1.project).await;
+    set_mode(0o755);
+    drop(alex.working_copy(v1.project).await.unwrap());
+    std::fs::rename(&away, &song).unwrap();
+    set_mode(0o555);
+    // Nor can reconnecting clear that note.
+    let back = status(&alex, v1.project).await;
+    set_mode(0o755);
 
-    assert_eq!(checked.unwrap().state, ProjectState::UpToDate);
+    assert_eq!(unchanged.unwrap().state, ProjectState::UpToDate);
+    assert!(
+        matches!(gone, Err(VersionsError::FolderNotFound(_))),
+        "{gone:?}"
+    );
+    assert_eq!(back.unwrap().state, ProjectState::UpToDate);
 }

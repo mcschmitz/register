@@ -309,14 +309,9 @@ impl From<Error> for Problem {
                      To go back to version {to}, restore it."
                 ),
             ),
-            E::SharedFilesLeftOut(paths) => (
-                "shared-files-left-out",
-                format!(
-                    "The shared version has files Register leaves out of a project like your \
-                     folder, such as “{}”, so they would look removed. Rename your folder, then \
-                     download the shared version.",
-                    paths.first().map(|path| path.as_str()).unwrap_or_default()
-                ),
+            E::ChoiceNotCompared(_) => (
+                "choice-not-compared",
+                "Your choices don’t match this folder any more. Compare it again.".to_owned(),
             ),
             E::FolderNotEmpty(folder) => (
                 "folder-not-empty",

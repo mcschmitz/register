@@ -21,6 +21,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Changed
 
+- A file that is already part of a shared version stays part of the project when the project
+  becomes a kind whose extra files Register normally leaves out, for example once a Live Set is
+  added to a folder that holds Live's analysis files. Before, such files showed as removed and
+  the next version left them out.
+
 - The macOS installer now says it needs macOS 12 or later, the oldest version whose web view
   Register's window is built for. Before, it offered to install on macOS 10.13.
 - Adding projects, sharing changes, getting the latest version and restoring no longer keep a

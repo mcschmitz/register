@@ -183,6 +183,25 @@ async fn interrupted_publish_is_settled_when_the_project_is_next_opened() {
 }
 
 #[tokio::test]
+async fn files_of_the_checked_out_version_stay_listed_when_a_rule_would_ignore_them() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    write(&alex, "Song/take.wav", "take");
+    write(&alex, "Song/take.wav.asd", "analysis");
+    let v1 = (alex.add_project("Song", "first", &IgnoreRules::default(), &no_progress))
+        .await
+        .unwrap();
+    write(&alex, "Song/kick.wav.asd", "new analysis");
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let status = copy.status(&live).await.unwrap();
+
+    assert_eq!(status.state, ProjectState::UpToDate);
+    assert_eq!(status.changes, crate::scan::Diff::default());
+}
+
+#[tokio::test]
 async fn status_reports_each_local_state() {
     let store = RemoteStore::in_memory();
     let (_alex_dir, alex) = member("Alex", &store);

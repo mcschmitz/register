@@ -158,6 +158,29 @@ async fn differing_files_are_settled_as_chosen_and_a_replaced_one_is_backed_up()
 }
 
 #[tokio::test]
+async fn a_choice_for_a_file_that_does_not_differ_is_refused() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    publish_files(&alex, project, 1, &SHARED).await;
+    put(
+        &bo,
+        &[("Song.als", "set by Bo"), ("Samples/kick.wav", "kick")],
+    );
+    let before = project_files(&bo);
+    let choices = Choices::from([(rel("Samples/kick.wav"), Choice::TakeTheirs)]);
+
+    let mut copy = bo.working_copy(project).await.unwrap();
+    let compared = compare(&mut copy, &choices).await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::NotCompared(path)) if path == rel("Samples/kick.wav"))
+    );
+    assert_eq!(project_files(&bo), before);
+}
+
+#[tokio::test]
 async fn interrupted_use_of_a_folder_loses_nothing_and_finishes_when_compared_again() {
     let mine = [
         ("Song.als", "set by Bo"),

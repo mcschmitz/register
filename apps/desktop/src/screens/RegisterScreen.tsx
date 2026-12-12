@@ -312,7 +312,7 @@ export function RegisterScreen({
       )}
       {dialog?.kind === "compare" && (
         <CompareDialog
-          key={dialog.project.id}
+          key={`${dialog.project.id}:${String(dialog.comparison.targetVersion)}`}
           register={register}
           project={dialog.project}
           comparison={dialog.comparison}

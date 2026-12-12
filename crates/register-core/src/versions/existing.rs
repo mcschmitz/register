@@ -50,9 +50,9 @@ impl WorkingCopy {
     /// Reads every file of the folder named after version `to` (the latest when `None`) and
     /// compares it with that version, changing nothing. `on_file` gets the size of each file
     /// read; once `stop` is set the comparison ends with [`VersionsError::Cancelled`]. Files a
-    /// scan cannot take block it, as they would block sharing. `rules` are those of the folder
-    /// once it holds the version; it is refused with [`VersionsError::LeftOut`] when they would
-    /// leave out files of the version.
+    /// scan cannot take block it, as they would block sharing. A choice for a path that does not
+    /// differ is refused with [`VersionsError::NotCompared`]. `rules` are those of the folder
+    /// once it holds the version; they never hide the version's own paths.
     pub async fn compare_folder(
         &mut self,
         to: Option<u64>,
@@ -75,24 +75,22 @@ impl WorkingCopy {
         if target.deleted {
             return Err(VersionsError::InTrash);
         }
-        let left_out: Vec<RelPath> = (target.files.iter())
-            .filter(|file| rules.leaves_out(&file.path))
-            .map(|file| file.path.clone())
-            .collect();
-        if !left_out.is_empty() {
-            return Err(VersionsError::LeftOut(left_out));
-        }
         let name = target.name.clone();
         let path = (self.unclaimed_folder(&name).await?)
             .ok_or_else(|| VersionsError::FolderNotFound(name.clone()))?;
         let cache = self.register.compared_cache(self.project);
-        let scan = scan_folder_watched(path, &name, rules, cache, on_file, stop).await?;
+        let rules = rules.keeping(&target.files);
+        let scan = scan_folder_watched(path, &name, &rules, cache, on_file, stop).await?;
         self.register
             .keep_compared_cache(self.project, Some(scan.cache.clone()));
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
         }
         let plan = self.plan(&name, &[], &scan.files, Vec::new(), &target.files, choices)?;
+        let conflicts: Vec<&RelPath> = plan.conflicts.iter().map(|c| &c.path).collect();
+        if let Some(stray) = choices.keys().find(|path| !conflicts.contains(path)) {
+            return Err(VersionsError::NotCompared(stray.clone()));
+        }
         let prepared = Prepared {
             from: None,
             known: hashes(&target.files).collect(),

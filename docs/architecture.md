@@ -97,7 +97,11 @@ version.
 
 Scanning a project folder skips operating-system junk, temporary files, `.register/`, partial
 downloads and the profile's ignore patterns (globs, case-insensitive; no `/` matches a name at
-any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links
+any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). A path of
+the checked-out version (or, when comparing an existing folder, of the version compared with)
+is listed whatever the profile's patterns say, and so are the folders on its way, so a file that
+is already shared never reads as removed when the folder's profile changes, for example once a
+Live Set is added to a project that had none; only the built-in patterns always apply. Links
 (symbolic links, and junctions on Windows) are not followed and are reported even where an
 ignore rule matches their name. Invalid names, links, unreadable files and files that change
 while being read are reported and left out of `L`; names that clash by case are reported and
@@ -183,8 +187,9 @@ folder swapped for a link in the microseconds between them is still followed
   folder holds content of that version at all. The folder must not be a link, checked before
   anything in it is listed or counted. It is scanned with the ignore rules of the profile the
   folder gets once it holds the version (detected from the folder and from the version's
-  paths), and refused, naming them, when those rules would leave out files of the version, which
-  would then read as removed. Any scan problem blocks it, as it blocks publishing, and its
+  paths); the version's own paths stay listed, as for any scan. A choice for a path that is not
+  one of the differing ones is refused, so choices made for another comparison cannot apply.
+  Any scan problem blocks it, as it blocks publishing, and its
   problems are shown; so do names that differ only by case from the version's (the plan's
   clash check), on every system. Using the folder runs the comparison again (reusing the
   hashes it read, kept in memory) and carries out its plan like an update: content is staged

@@ -125,15 +125,17 @@ impl WorkingCopy {
             .unwrap_or_default()
     }
 
-    /// Scans the project folder away from the async runtime and keeps the new scan cache.
+    /// Scans the project folder away from the async runtime and keeps the new scan cache. Files
+    /// of the checked-out version are listed even where `rules` would ignore them.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
-        let state = self
-            .state
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
+        let base = state
+            .checked_out
             .as_ref()
-            .filter(|state| state.checked_out.is_some())
             .ok_or(VersionsError::NotDownloaded)?;
+        let rules = rules.keeping(&base.files);
         let path = self.register.root.join(&state.folder);
-        let scan = scan_folder(path, &state.folder, rules, state.cache.clone()).await?;
+        let scan = scan_folder(path, &state.folder, &rules, state.cache.clone()).await?;
         if let Some(state) = self.state.as_mut()
             && state.cache != scan.cache
         {

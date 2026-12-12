@@ -108,10 +108,10 @@ pub enum VersionsError {
     OlderThanCheckedOut { to: u64, checked_out: u64 },
     #[error("there is already a folder {0:?} with other files in it")]
     FolderInUse(String),
-    /// A compared folder would leave these files of the version out of its scans, as its kind
-    /// of project ignores them, so they would read as removed.
-    #[error("the folder's kind of project leaves out files of the shared version")]
-    LeftOut(Vec<RelPath>),
+    /// A choice names a path that is not different in the compared folder, as when it was
+    /// made for another comparison.
+    #[error("{0:?} is not one of the files that differ")]
+    NotCompared(RelPath),
     #[error("the project has changes that are not published")]
     UnpublishedChanges,
     /// `path` is relative to the register folder.

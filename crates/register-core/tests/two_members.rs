@@ -478,18 +478,29 @@ async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
 }
 
 #[tokio::test]
-async fn a_folder_whose_kind_would_leave_shared_files_out_is_refused() {
+async fn shared_files_a_folders_kind_would_ignore_are_added_and_stay_shared() {
     let shared = [("take.wav", "take"), ("take.wav.asd", "analysis")];
     let (_dirs, alex, song) = joined_after_sharing(&shared).await;
     write(alex.root(), "Song/Song.als", "alex 1");
 
-    let compared = alex.compare_folder(song, &no_progress).await;
+    let compared = alex.compare_folder(song, &no_progress).await.unwrap();
+    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
 
-    let Err(Error::SharedFilesLeftOut(paths)) = compared else {
-        panic!("{compared:?}");
-    };
-    assert_eq!(paths, [RelPath::new("take.wav.asd").unwrap()]);
-    assert!(!alex.root().join("Song/take.wav").exists());
+    let only_shared: Vec<&str> = compared
+        .only_shared
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(only_shared, ["take.wav", "take.wav.asd"]);
+    let detail = alex.project(song).await.unwrap();
+    let changes: Vec<_> = (detail.local_file_changes.iter())
+        .map(|c| (c.path.as_str(), c.kind))
+        .collect();
+    assert_eq!(changes, [("Song.als", FileChangeKind::Added)]);
+    let shared = alex.share(song, "my set", &no_progress).await.unwrap();
+    assert_eq!(shared.changes.removed, 0);
 }
 
 #[cfg(unix)]

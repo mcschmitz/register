@@ -20,6 +20,7 @@ async function chooseEngine(): Promise<Engine> {
     trial: params.has("trial"),
     newerVersion: params.get("newer") ?? undefined,
     simulateOthers: params.has("others"),
+    missingFolder: params.has("missing"),
   });
 }
 

@@ -317,6 +317,85 @@ async fn a_project_folder_that_is_a_link_is_listed_as_unavailable_next_to_the_ot
     );
 }
 
+/// Kim's register with the projects "Song" and "Beat", and Beat's folder renamed "Beat 2".
+async fn beat_renamed(bucket: &Path, folder: &Path) -> (Register, ProjectId) {
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.to_owned(),
+    });
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = Engine::new(Arc::new(MemoryKeychain::default()), provider)
+        .create_register(&setup, "Band", "Kim", folder)
+        .await
+        .unwrap();
+    write(folder, "Song/Song.als", "song");
+    write(folder, "Beat/Beat.als", "beat");
+    kim.add("Song", "first", &no_progress).await.unwrap();
+    let beat = kim.add("Beat", "first", &no_progress).await.unwrap().id;
+    std::fs::rename(folder.join("Beat"), folder.join("Beat 2")).unwrap();
+    (kim, beat)
+}
+
+#[tokio::test]
+async fn a_project_whose_folder_is_missing_is_listed_next_to_the_others() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
+
+    let list = kim.projects().await.unwrap();
+
+    let listed: Vec<_> = (list.projects.iter())
+        .map(|p| (p.name.as_str(), p.status, p.local_changes))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Beat", ProjectStatus::FolderMissing, None),
+            ("Song", ProjectStatus::UpToDate, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_project_whose_folder_is_missing_is_not_shared_as_having_no_files() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+
+    let shared = kim.share(beat, "emptied", &no_progress).await;
+
+    assert!(
+        matches!(&shared, Err(Error::FolderNotFound(name)) if name == "Beat"),
+        "{shared:?}"
+    );
+    assert_eq!(kim.project(beat).await.unwrap().versions.len(), 1);
+}
+
+#[tokio::test]
+async fn downloading_a_project_whose_folder_is_missing_makes_a_new_folder_next_to_the_old_one() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    write(folder.path(), "Beat 2/Beat.als", "beat, changed");
+
+    let applied = kim.download(beat, &no_progress).await.unwrap();
+
+    assert_eq!(applied.version, 1);
+    assert_eq!(read(folder.path(), "Beat/Beat.als"), "beat");
+    assert_eq!(read(folder.path(), "Beat 2/Beat.als"), "beat, changed");
+    assert_eq!(status(&kim, beat).await, ProjectStatus::UpToDate);
+}
+
+#[tokio::test]
+async fn a_new_folder_holding_the_files_of_a_project_whose_folder_is_missing_names_it() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
+    write(folder.path(), "Other/Beat.txt", "notes");
+
+    let folders = kim.new_folders().await.unwrap();
+
+    let offered: Vec<_> = (folders.iter())
+        .map(|f| (f.name.as_str(), f.missing_project.as_deref()))
+        .collect();
+    assert_eq!(offered, [("Beat 2", Some("Beat")), ("Other", None)]);
+}
+
 #[tokio::test]
 async fn a_folder_being_added_is_listed_apart_until_its_first_version_exists() {
     let bucket = tempfile::tempdir().unwrap();

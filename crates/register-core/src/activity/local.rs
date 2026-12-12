@@ -57,19 +57,21 @@ pub(super) async fn inspect(
     })
     .await
     .map_err(io::Error::other)??;
-    let glance = match glance {
-        Ok(glance) => glance,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(VersionsError::FolderNotFound(folder));
-        }
-        Err(e) => return Err(e.into()),
-    };
     let inspection = |has_changes, settled| Inspection {
         folder: folder.clone(),
         checked_out: base.number,
         has_changes,
         settled,
         rules: rules.clone(),
+    };
+    let glance = match glance {
+        Ok(glance) => glance,
+        // Nobody is working on a folder that is gone; its old name stays watched for its return.
+        Err(_) if copy.folder_missing().await? => return Ok(Some(inspection(false, true))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(VersionsError::FolderNotFound(folder));
+        }
+        Err(e) => return Err(e.into()),
     };
     match glance {
         Glance::Known(files) => return Ok(Some(inspection(files != base.files, true))),

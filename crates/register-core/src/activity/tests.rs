@@ -250,6 +250,35 @@ async fn local_changes_open_activity_and_publishing_closes_it() {
 }
 
 #[tokio::test]
+async fn a_folder_that_went_missing_closes_activity_and_stays_watched_under_its_name() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    tracker.poll(Utc::now()).await;
+    write(&alex, "Song/Song.als", "set 2");
+    check(&mut tracker, project, Utc::now()).await;
+    assert_eq!(working_on(&store, project).await, ["Alex"]);
+
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    let updates = check(&mut tracker, project, Utc::now()).await;
+
+    assert!(
+        matches!(
+            &updates[..],
+            [Update::LocalChanges {
+                has_changes: false,
+                ..
+            }]
+        ),
+        "{updates:?}"
+    );
+    assert_eq!(working_on(&store, project).await, Vec::<String>::new());
+    let returned = alex.root().join("Song/Song.als");
+    assert_eq!(tracker.folders.project_of(&returned), Some(project));
+}
+
+#[tokio::test]
 async fn a_file_being_written_counts_as_changed_without_being_read() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);

@@ -18,8 +18,9 @@ export function changingToo(project: ProjectSummary): boolean {
 export function primaryAction(project: ProjectSummary, actions: Actions): PrimaryAction | null {
   switch (project.status) {
     case "not-downloaded":
+    case "folder-missing":
       return {
-        label: "Download",
+        label: project.status === "folder-missing" ? "Download again" : "Download",
         icon: ArrowDownToLine,
         run: () => {
           actions.download(project);

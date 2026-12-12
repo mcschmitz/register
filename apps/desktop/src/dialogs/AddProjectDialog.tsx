@@ -1,4 +1,4 @@
-import { CircleAlert, Folder, FolderOpen, Send } from "lucide-react";
+import { CircleAlert, Folder, FolderOpen, FolderSearch, Send } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useEngine, useLive, type Live } from "../engine/context";
@@ -272,6 +272,14 @@ function FolderChoice({
           </span>
         </span>
       </label>
+      {folder.missingProject && (
+        <Notice tone="warn" icon={FolderSearch}>
+          This looks like the folder of “{folder.missingProject}”, which is missing from the
+          register folder: it has all of that project’s files. To keep it as that project, rename it
+          back to “{folder.missingProject}” instead of adding it. Adding it shares the files a
+          second time, as a new project.
+        </Notice>
+      )}
       {ready && blocked && <ProblemList problems={ready.problems} />}
       {ready && !blocked && <ProfileNotes warnings={ready.warnings} liveSets={[]} />}
     </>

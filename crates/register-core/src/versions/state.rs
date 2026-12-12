@@ -145,9 +145,11 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// The folders of every project with local state and of every folder being added.
-pub(super) async fn folders(root: &Path) -> Result<Vec<String>> {
+/// The folders of every project with local state, apart from `except`, and of every folder
+/// being added.
+pub(super) async fn folders(root: &Path, except: Option<ProjectId>) -> Result<Vec<String>> {
     let mut folders: Vec<String> = (all::<StateFile>(root).await?.into_iter())
+        .filter(|(project, _)| Some(*project) != except)
         .map(|(_, state)| state.folder)
         .collect();
     folders.extend(
@@ -157,6 +159,17 @@ pub(super) async fn folders(root: &Path) -> Result<Vec<String>> {
             .map(|(_, adding)| adding.folder),
     );
     Ok(folders)
+}
+
+/// Every project with local state that can be read.
+pub(super) async fn readable_states(root: &Path) -> Result<Vec<StateFile>> {
+    let mut found = Vec::new();
+    for project in ids::<StateFile>(root).await? {
+        if let Ok(Some(state)) = read(root, project).await {
+            found.push(state);
+        }
+    }
+    Ok(found)
 }
 
 /// Every folder being added. A record that cannot be read claims nothing: it holds no content,

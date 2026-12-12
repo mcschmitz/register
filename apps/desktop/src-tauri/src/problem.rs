@@ -227,8 +227,8 @@ impl From<Error> for Problem {
             E::FolderNotFound(folder) => (
                 "folder-not-found",
                 format!(
-                    "There’s no folder “{folder}” in the register anymore. If you renamed or \
-                     moved it, choose it again."
+                    "There’s no folder “{folder}” in the register folder anymore. If it was \
+                     renamed or moved, give it its old name back inside the register folder."
                 ),
             ),
             E::InvalidFolderName { name, reason } => (

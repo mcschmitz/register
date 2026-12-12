@@ -126,14 +126,16 @@ impl WorkingCopy {
     }
 
     /// Fetches the latest version into a folder named after it, which must be missing, empty
-    /// or hold only files of that version, as an interrupted download leaves it.
+    /// or hold only files of that version, as an interrupted download leaves it. A project
+    /// whose folder is missing is downloaded again; nothing else on this computer changes.
     pub async fn download(
         &mut self,
         rules: &IgnoreRules,
         progress: Progress<'_>,
     ) -> Result<Applied> {
         self.resolve().await?;
-        if self.checked_out().is_some() {
+        let again = self.folder_missing().await?;
+        if self.checked_out().is_some() && !again {
             return Err(VersionsError::AlreadyDownloaded);
         }
         let latest =
@@ -143,6 +145,11 @@ impl WorkingCopy {
             return Err(VersionsError::InTrash);
         }
         let local = self.claim_folder(&target, rules).await?;
+        if again {
+            // Should the download stop part way, the new folder is one an interrupted download
+            // left, not the old version with files removed.
+            self.forget().await?;
+        }
         let plan = self.plan(
             &target.name,
             &[],
@@ -468,7 +475,7 @@ impl WorkingCopy {
     /// files of that version already in it.
     async fn claim_folder(&self, version: &Version, rules: &IgnoreRules) -> Result<Vec<FileEntry>> {
         let name = &version.name;
-        let folders = state::folders(&self.register.root).await?;
+        let folders = state::folders(&self.register.root, Some(self.project)).await?;
         if folders.iter().any(|folder| same_name(folder, name)) {
             return Err(VersionsError::AlreadyAProject(name.clone()));
         }

@@ -321,3 +321,37 @@ async fn files_read_by_the_comparison_are_not_read_again() {
 fn paths_of(conflicts: &[Conflict]) -> Vec<&str> {
     conflicts.iter().map(|c| c.path.as_str()).collect()
 }
+
+#[tokio::test]
+async fn identical_folder_ends_as_a_download_leaves_it() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let (_carol_dir, carol) = member("Carol", &store);
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(&alex, project, 1, &SHARED).await;
+    put(&bo, &SHARED);
+    put(&carol, &SHARED);
+    let rules = IgnoreRules::default();
+
+    let mut bos = bo.working_copy(project).await.unwrap();
+    let folder = compare(&mut bos, &Choices::new()).await.unwrap();
+    let used = bos.use_folder(folder, &no_progress).await.unwrap();
+    let mut carols = carol.working_copy(project).await.unwrap();
+    let downloaded = carols.download(&rules, &no_progress).await.unwrap();
+
+    assert_eq!(used.version, v1);
+    assert_eq!(used.plan, downloaded.plan);
+    assert!(used.backup.is_none() && downloaded.backup.is_none());
+    assert_eq!(project_files(&bo), project_files(&carol));
+    assert_eq!(bos.checked_out(), carols.checked_out());
+    assert_eq!(
+        bos.folder().unwrap().file_name(),
+        carols.folder().unwrap().file_name()
+    );
+    assert_eq!(
+        bos.status(&rules).await.unwrap().state,
+        ProjectState::UpToDate
+    );
+    assert_eq!(backed_up(&bo), backed_up(&carol));
+}

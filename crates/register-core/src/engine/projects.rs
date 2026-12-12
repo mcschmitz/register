@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -790,7 +791,8 @@ async fn holds_files(folder: &Path) -> Result<bool> {
     let folder = folder.to_path_buf();
     let holds = tokio::task::spawn_blocking(move || {
         let is_folder = fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir());
-        is_folder && size_of(&folder, &rules_for(&folder)).1 > 0
+        let rules = rules_for(&folder);
+        is_folder && each_file(&folder, &rules, |_| ControlFlow::Break(())).is_break()
     });
     Ok(holds.await.map_err(io::Error::other)?)
 }
@@ -798,6 +800,21 @@ async fn holds_files(folder: &Path) -> Result<bool> {
 /// Bytes and files in `folder` that a scan with `rules` would list, without reading them.
 fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
     let (mut bytes, mut files) = (0, 0);
+    let _ = each_file(folder, rules, |entry| {
+        files += 1;
+        bytes += entry.metadata().map_or(0, |metadata| metadata.len());
+        ControlFlow::Continue(())
+    });
+    (bytes, files)
+}
+
+/// Calls `on_file` for each file in `folder` that a scan with `rules` would list, until it
+/// breaks.
+fn each_file(
+    folder: &Path,
+    rules: &IgnoreRules,
+    mut on_file: impl FnMut(&fs::DirEntry) -> ControlFlow<()>,
+) -> ControlFlow<()> {
     let mut pending = vec![(folder.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = pending.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -818,12 +835,11 @@ fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
             if kind.is_dir() {
                 pending.push((entry.path(), path));
             } else if kind.is_file() {
-                files += 1;
-                bytes += entry.metadata().map_or(0, |metadata| metadata.len());
+                on_file(&entry)?;
             }
         }
     }
-    (bytes, files)
+    ControlFlow::Continue(())
 }
 
 fn modified_at(path: &Path) -> Option<DateTime<Utc>> {

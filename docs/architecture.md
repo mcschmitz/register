@@ -113,7 +113,9 @@ checked-out version's files, or exactly the files, with the same content, that t
 without problems found before the folder went missing. That scan's files are recorded as a
 digest of every path, size and hash (`seen`); the scan cache alone cannot say, since it leaves
 out files modified in the seconds before a scan. Operations that change the folder clear the
-digest until the next scan. Whenever the folder is about to be scanned this is decided from file
+digest until the next scan. Where the record cannot be written, a scan still succeeds when all it
+had to record was a first digest; one that would replace a digest the record holds fails the
+scan, since the old digest would vouch for files the folder no longer has. Whenever the folder is about to be scanned this is decided from file
 metadata against the saved hashes alone, without reading any file, since the project list and the activity monitor do it and a project can be gigabytes: when
 every file's size and time match a saved hash and the files are as it was, the note is cleared
 and the project is back, unshared changes included. Otherwise the folder is *folder returned*:

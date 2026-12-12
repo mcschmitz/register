@@ -584,13 +584,16 @@ async fn on_register(
                     }
                     let code = missing_code(&lacking);
                     match missing.as_deref() {
-                        _ if lacking.is_empty() => {}
                         Some(given) if given == code => {}
+                        None if lacking.is_empty() => {}
                         Some(_) => {
                             return Err(Failure(format!(
                                 "the files the folder lacks changed since it was compared; \
-                                 compare it again. It lacks now: {} (code {code})",
-                                list(&lacking)
+                                 compare it again. It lacks now: {}",
+                                match lacking.is_empty() {
+                                    true => "nothing".to_owned(),
+                                    false => format!("{} (code {code})", list(&lacking)),
+                                }
                             )));
                         }
                         None => {

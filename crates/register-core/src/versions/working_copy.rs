@@ -214,13 +214,14 @@ impl WorkingCopy {
         if let Some(state) = self.state.as_mut()
             && (state.cache != scan.cache || state.seen != seen)
         {
-            let cache_changed = state.cache != scan.cache;
+            // Only a first digest may go unrecorded: without one a folder that comes back is
+            // compared. A digest the record already holds must be replaced or the scan fails,
+            // or it would vouch for files the folder no longer has.
+            let first_digest_only = state.cache == scan.cache && state.seen.is_none();
             state.cache = scan.cache.clone();
             state.seen = seen;
             match self.save().await {
-                // Without the digest a folder that comes back is compared, which is safe, so
-                // a record that cannot be written (a read-only drive) only stops a new cache.
-                Err(_) if !cache_changed => {}
+                Err(_) if first_digest_only => {}
                 saved => saved?,
             }
         }

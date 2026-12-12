@@ -498,3 +498,35 @@ async fn a_record_that_cannot_be_written_still_lets_the_folder_be_read() {
     );
     assert_eq!(back.unwrap().state, ProjectState::UpToDate);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_digest_the_record_holds_is_replaced_or_the_read_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    for path in ["Song/Song.als", "Song/Samples/kick.wav"] {
+        age(&alex, path);
+    }
+    let kick = alex.root().join("Song/Samples/kick.wav");
+    std::fs::remove_file(&kick).unwrap();
+    status(&alex, v1.project).await.unwrap();
+    // Back, but too recent to be cached: only the digest changes.
+    std::fs::write(&kick, "kick 1").unwrap();
+    let records = alex.root().join(".register/projects");
+    let set_mode = |mode| {
+        std::fs::set_permissions(&records, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o555);
+    if tempfile::tempfile_in(&records).is_ok() {
+        // Permissions do not bind this user (root), so there is nothing to show.
+        set_mode(0o755);
+        return;
+    }
+
+    let read = status(&alex, v1.project).await;
+    set_mode(0o755);
+
+    assert!(read.is_err(), "{read:?}");
+}

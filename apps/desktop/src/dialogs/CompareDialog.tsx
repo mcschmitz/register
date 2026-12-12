@@ -36,6 +36,7 @@ export function CompareDialog({
   const version = comparison.targetVersion;
   const returned = comparison.folderReturned;
   const allMine =
+    returned &&
     comparison.conflicts.length > 0 &&
     comparison.conflicts.every((conflict) => choices[conflict.path] === "keep-mine");
   const needsDecision = comparison.conflicts.length > 0 && step === "summary" && !allMine;
@@ -46,7 +47,17 @@ export function CompareDialog({
       project.id,
       "use-folder",
       (onProgress) =>
-        engine.useFolder(register.id, project.id, version, choices, absent, onProgress),
+        engine.useFolder(
+          register.id,
+          project.id,
+          version,
+          choices,
+          absent && {
+            choice: absent,
+            files: comparison.onlyShared.map((file) => file.path),
+          },
+          onProgress,
+        ),
       {
         done: (applied) =>
           (returned

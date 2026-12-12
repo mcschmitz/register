@@ -13,7 +13,7 @@ use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, 
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
 use crate::store::{Bucket, RemoteLocation};
-use crate::versions::{Absent, Backup, Choice};
+use crate::versions::{self, Absent, Backup, Choice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -414,6 +414,25 @@ impl From<AbsentFiles> for Absent {
         match absent {
             AbsentFiles::BringBack => Self::BringBack,
             AbsentFiles::KeepRemoved => Self::KeepRemoved,
+        }
+    }
+}
+
+/// The answer for the files a folder that came back lacks, and the files the person was shown:
+/// the comparison's `only_shared`. When the folder lacks others by the time it is used, nothing
+/// changes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbsentAnswer {
+    pub choice: AbsentFiles,
+    pub files: Vec<RelPath>,
+}
+
+impl From<AbsentAnswer> for versions::AbsentAnswer {
+    fn from(answer: AbsentAnswer) -> Self {
+        Self {
+            choice: answer.choice.into(),
+            shown: answer.files.into_iter().collect(),
         }
     }
 }

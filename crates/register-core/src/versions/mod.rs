@@ -42,7 +42,7 @@ use crate::store::{RemoteStore, StoreError};
 
 pub use adding::{AddTurn, Adding};
 pub use backups::{Backup, Staged};
-pub use existing::{Absent, FolderComparison, FolderPlan};
+pub use existing::{Absent, AbsentAnswer, FolderComparison, FolderPlan};
 pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
@@ -121,6 +121,9 @@ pub enum VersionsError {
     /// Using a folder that came back needs to know whether the files it lacks come back.
     #[error("it is not chosen whether the files the folder lacks come back")]
     AbsentNotChosen,
+    /// The files the folder lacks are not the ones the answer about them was given for.
+    #[error("the files the folder lacks changed since it was compared")]
+    AbsentChanged,
     /// The folder was compared with another version than the one now on this computer.
     #[error("the folder was compared with another version")]
     ComparedWithOtherVersion,

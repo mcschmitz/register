@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
-    self, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange,
-    FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus, ProjectSummary,
-    Register, RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning, local,
+    self, AbsentAnswer, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error,
+    FileChange, FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus,
+    ProjectSummary, Register, RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning,
+    local,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -541,24 +542,44 @@ async fn on_register(
         } => {
             let id = find(register, project).await?;
             if *use_folder {
-                let to = match to {
-                    Some(to) => *to,
-                    None => {
-                        let compared = register.compare_folder(id, progress).await?;
-                        if compared.reconnected {
-                            out.print(&compared, comparison_text);
-                            return Ok(());
-                        }
-                        compared.target_version
-                    }
+                // An answer about missing files applies to the files this comparison finds.
+                let compared = match (to, absent) {
+                    (Some(_), None) => None,
+                    _ => Some(register.compare_folder(id, progress).await?),
                 };
+                if let Some(compared) = compared.as_ref().filter(|c| c.reconnected) {
+                    out.print(compared, comparison_text);
+                    return Ok(());
+                }
+                let to = match (to, &compared) {
+                    (Some(to), Some(compared)) if *to != compared.target_version => {
+                        return Err(Failure(format!(
+                            "the folder is compared with v{}, not v{to}",
+                            compared.target_version
+                        )));
+                    }
+                    (Some(to), _) => *to,
+                    (None, compared) => compared.as_ref().map_or(0, |c| c.target_version),
+                };
+                let lacking: Vec<RelPath> = (compared.iter())
+                    .flat_map(|c| c.only_shared.iter().map(|f| f.path.clone()))
+                    .collect();
                 let choices = conflict_choices(keep_mine, take_theirs)?;
-                let absent = absent.map(Into::into);
-                let applied = (register.use_folder(id, to, &choices, absent, progress)).await?;
+                let answer = absent.map(|choice| AbsentAnswer {
+                    choice: choice.into(),
+                    files: lacking.clone(),
+                });
+                let applied = (register.use_folder(id, to, &choices, answer, progress)).await?;
+                let settled = match absent {
+                    Some(_) if lacking.is_empty() => String::new(),
+                    Some(Absent::BringBack) => format!("; brought back: {}", list(&lacking)),
+                    Some(Absent::KeepRemoved) => format!("; kept removed: {}", list(&lacking)),
+                    None => String::new(),
+                };
                 out.print(&applied, |a| {
                     format!(
                         "The folder is now the project's folder at v{}; your own files are \
-                         unshared changes{}",
+                         unshared changes{settled}{}",
                         a.version,
                         backup_text(a.backup.as_ref())
                     )
@@ -1046,6 +1067,11 @@ fn conflict_choices(
         }
     }
     Ok(choices)
+}
+
+fn list(paths: &[RelPath]) -> String {
+    let paths: Vec<&str> = paths.iter().map(RelPath::as_str).collect();
+    paths.join(", ")
 }
 
 fn comparison_text(c: &FolderComparison) -> String {

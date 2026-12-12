@@ -21,8 +21,8 @@ pub use activity::{
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
-    AbsentFiles, AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview, ComparedFile,
-    Conflict, ConflictChoice, ErasePreview, FileChange, FileChangeKind, FileProblem,
+    AbsentAnswer, AbsentFiles, AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview,
+    ComparedFile, Conflict, ConflictChoice, ErasePreview, FileChange, FileChangeKind, FileProblem,
     FolderComparison, InviteDetails, LiveSetInfo, Member, NewFolder, ProblemReason, ProjectDetail,
     ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo, Restored,
     SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,

@@ -41,10 +41,27 @@ async fn status(register: &Register, project: ProjectId) -> Result<Status> {
     copy.status(&IgnoreRules::default()).await
 }
 
+/// Compares the folder that came back, answering `absent` for the files a first comparison
+/// shows it lacks.
 async fn compare_back(
     copy: &mut WorkingCopy,
     choices: &Choices,
     absent: Option<Absent>,
+) -> Result<FolderPlan> {
+    let Some(choice) = absent else {
+        return compare_answered(copy, choices, None).await;
+    };
+    let shown = compare_answered(copy, &Choices::new(), None).await?;
+    let shown = (shown.comparison().only_shared.iter())
+        .map(|file| file.path.clone())
+        .collect();
+    compare_answered(copy, choices, Some(AbsentAnswer { choice, shown })).await
+}
+
+async fn compare_answered(
+    copy: &mut WorkingCopy,
+    choices: &Choices,
+    absent: Option<AbsentAnswer>,
 ) -> Result<FolderPlan> {
     let stop = Arc::new(AtomicBool::new(false));
     let rules = IgnoreRules::default();
@@ -289,4 +306,114 @@ async fn an_interrupted_use_of_a_returned_folder_leaves_it_to_be_compared_again(
         crash_after += 1;
     }
     assert!(crash_after >= 3, "only {crash_after} steps");
+}
+
+#[tokio::test]
+async fn a_folder_back_with_less_than_the_last_scan_found_is_compared() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    age(&alex, "Song/Song.als");
+    status(&alex, v1.project).await.unwrap();
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    drop(alex.working_copy(v1.project).await.unwrap());
+
+    // Only the file whose hash was saved comes back; the other was too recent to be saved.
+    std::fs::create_dir_all(alex.root().join("Song")).unwrap();
+    std::fs::rename(
+        alex.root().join("Song 2/Song.als"),
+        alex.root().join("Song/Song.als"),
+    )
+    .unwrap();
+    let partial = status(&alex, v1.project).await;
+    std::fs::remove_file(alex.root().join("Song/Song.als")).unwrap();
+    let empty = status(&alex, v1.project).await;
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let rules = IgnoreRules::default();
+    let shared = copy.publish("emptied", None, &rules, &no_progress).await;
+
+    for result in [partial, empty] {
+        assert!(
+            matches!(result, Err(VersionsError::FolderReturned(_))),
+            "{result:?}"
+        );
+    }
+    assert!(
+        matches!(shared, Err(VersionsError::FolderReturned(_))),
+        "{shared:?}"
+    );
+}
+
+#[tokio::test]
+async fn listing_missing_folders_notes_that_the_folder_was_gone() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+
+    let missing = alex.missing_folders().await.unwrap();
+    another_song(&alex, &[("Song.als", "set 1")]);
+
+    assert_eq!(missing, std::slice::from_ref(&v1));
+    let status = status(&alex, v1.project).await;
+    assert!(
+        matches!(status, Err(VersionsError::FolderReturned(_))),
+        "{status:?}"
+    );
+}
+
+#[tokio::test]
+async fn files_kept_removed_must_be_the_ones_shown() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    another_song(&alex, &[("Song.als", "set 2")]);
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let shown = compare_back(&mut copy, &Choices::new(), None)
+        .await
+        .unwrap();
+    let shown = shown
+        .comparison()
+        .only_shared
+        .iter()
+        .map(|f| f.path.clone())
+        .collect();
+    std::fs::remove_file(alex.root().join("Song/Song.als")).unwrap();
+    let before = project_files(&alex);
+
+    let answer = Some(AbsentAnswer {
+        choice: Absent::KeepRemoved,
+        shown,
+    });
+    let compared = compare_answered(&mut copy, &Choices::new(), answer).await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::AbsentChanged)),
+        "{:?}",
+        compared.err()
+    );
+    assert_eq!(project_files(&alex), before);
+    assert!(copy.folder_returned().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_name_differing_only_by_case_from_a_file_kept_removed_still_blocks() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    another_song(&alex, &[("song.als", "set 1")]);
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let shown = [rel("Samples/kick.wav"), rel("Song.als")].into();
+
+    let answer = Some(AbsentAnswer {
+        choice: Absent::KeepRemoved,
+        shown,
+    });
+    let compared = compare_answered(&mut copy, &Choices::new(), answer).await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::Blocked(_))),
+        "{:?}",
+        compared.err()
+    );
 }

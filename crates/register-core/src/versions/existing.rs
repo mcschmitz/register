@@ -8,13 +8,13 @@
 //! way with the version on this computer, except that for the files it lacks the person says
 //! whether they come back or stay removed.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, PoisonError};
 
 use super::operations::{Applied, Prepared, hashes};
 use super::plan::{Choices, UpdatePlan};
-use super::working_copy::scan_folder_watched;
+use super::working_copy::{listing, scan_folder_watched};
 use super::{Register, Result, VersionsError, WorkingCopy};
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{Diff, IgnoreRules, ScanCache};
@@ -27,6 +27,14 @@ pub enum Absent {
     BringBack,
     /// They were removed on purpose and stay removed, as an unshared change.
     KeepRemoved,
+}
+
+/// The person's answer for the files a folder that came back lacks, with the files they were
+/// shown, so that it never applies to files they were not asked about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbsentAnswer {
+    pub choice: Absent,
+    pub shown: BTreeSet<RelPath>,
 }
 
 /// The folder compared with a version of the project.
@@ -61,7 +69,7 @@ pub struct FolderComparison {
 pub struct FolderPlan {
     prepared: Prepared,
     comparison: FolderComparison,
-    absent: Option<Absent>,
+    absent: Option<AbsentAnswer>,
 }
 
 impl FolderPlan {
@@ -75,7 +83,8 @@ impl WorkingCopy {
     /// compares it with that version, changing nothing. For a project whose folder came back
     /// (see [`folder_returned`](Self::folder_returned)) it reads that folder and compares it
     /// with the checked-out version instead; `to`, when given, must be that version, and
-    /// `absent` settles the files the folder lacks. `on_file` gets the size of each file
+    /// `absent` settles the files the folder lacks, refused with
+    /// [`VersionsError::AbsentChanged`] unless they are the ones it names. `on_file` gets the size of each file
     /// read; once `stop` is set the comparison ends with [`VersionsError::Cancelled`]. Files a
     /// scan cannot take block it, as they would block sharing. A choice for a path that does not
     /// differ is refused with [`VersionsError::NotCompared`]. `rules` are those of the folder
@@ -84,7 +93,7 @@ impl WorkingCopy {
         &mut self,
         to: Option<u64>,
         choices: &Choices,
-        absent: Option<Absent>,
+        absent: Option<AbsentAnswer>,
         rules: &IgnoreRules,
         on_file: &(dyn Fn(u64) + Sync),
         stop: Arc<AtomicBool>,
@@ -129,14 +138,37 @@ impl WorkingCopy {
         if reconnected {
             if let Some(state) = self.state.as_mut() {
                 state.cache = scan.cache.clone();
+                state.seen = Some(listing(&scan.files));
             }
             self.reconnect().await;
         }
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
+        let lacking: BTreeSet<RelPath> = (target.files.iter())
+            .filter(|file| !here.contains(&file.path))
+            .map(|file| file.path.clone())
+            .collect();
+        if returned
+            && absent
+                .as_ref()
+                .is_some_and(|absent| absent.shown != lacking)
+        {
+            return Err(VersionsError::AbsentChanged);
+        }
+        let keep_removed = returned
+            && (absent.as_ref()).is_some_and(|absent| absent.choice == Absent::KeepRemoved);
+        if keep_removed {
+            // Names that clash with a file kept removed block as they would if it came back.
+            self.plan(
+                &folder,
+                &[],
+                &scan.files,
+                Vec::new(),
+                &target.files,
+                choices,
+            )?;
+        }
         let written: Vec<FileEntry> = (target.files.iter())
-            .filter(|file| {
-                !returned || absent != Some(Absent::KeepRemoved) || here.contains(&file.path)
-            })
+            .filter(|file| !keep_removed || here.contains(&file.path))
             .cloned()
             .collect();
         let plan = self.plan(&folder, &[], &scan.files, Vec::new(), &written, choices)?;

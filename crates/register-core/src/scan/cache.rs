@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{ContentHash, FileEntry, RelPath};
+use crate::model::{ContentHash, RelPath};
 
 /// Hashes from earlier scans, so files whose size and modification time have not changed are
 /// not read again.
@@ -85,15 +85,6 @@ impl ScanCache {
 
     pub(crate) fn extend(&mut self, other: ScanCache) {
         self.0.extend(other.0);
-    }
-
-    /// Whether the scan that left this cache found exactly `files`, with the same content.
-    pub(crate) fn lists_exactly(&self, files: &[FileEntry]) -> bool {
-        self.0.len() == files.len()
-            && (files.iter()).all(|file| {
-                (self.0.get(&file.path))
-                    .is_some_and(|cached| cached.size == file.size && cached.hash == file.hash)
-            })
     }
 
     #[cfg(test)]

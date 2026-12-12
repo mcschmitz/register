@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, AbsentFiles, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice,
+    self, AbsentAnswer, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice,
     ErasePreview, FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress,
     ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
     RelPath, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
@@ -333,7 +333,7 @@ pub async fn use_folder(
     project: ProjectId,
     to: u64,
     choices: BTreeMap<RelPath, ConflictChoice>,
-    absent: Option<AbsentFiles>,
+    absent: Option<AbsentAnswer>,
     on_progress: Channel<Progress>,
 ) -> Answer<Applied> {
     let open = registers.get(register)?;

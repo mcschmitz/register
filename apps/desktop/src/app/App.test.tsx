@@ -379,7 +379,7 @@ describe("App", () => {
 
     const [, , , choices, absent] = useFolder.mock.calls[0] ?? [];
     expect(Object.values(choices ?? {})).toEqual(["keep-mine"]);
-    expect(absent).toBe("keep-removed");
+    expect(absent).toEqual({ choice: "keep-removed", files: [expect.any(String)] });
     expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
   });
 
@@ -398,6 +398,21 @@ describe("App", () => {
 
     expect(await screen.findByText(/just as you had it/)).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("goes back to per-file choices after choosing for a folder someone joins with", async () => {
+    const { user } = renderApp("#/join");
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+    const dialog = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    expect(within(dialog).getByRole("radio", { name: /Keep mine/ })).toBeChecked();
   });
 
   it("shows which files stop a folder from being compared", async () => {

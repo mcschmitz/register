@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::activity::{Activity, ProjectActivity};
 use super::progress::{OnProgress, Phase, Progress, Reporter};
 use super::view::{
-    AbsentFiles, AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict,
+    AbsentAnswer, AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict,
     ConflictChoice, FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder,
     ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored, SharePreview,
     StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
@@ -431,7 +431,7 @@ impl Register {
         project: ProjectId,
         to: u64,
         choices: &BTreeMap<RelPath, ConflictChoice>,
-        absent: Option<AbsentFiles>,
+        absent: Option<AbsentAnswer>,
         on_progress: OnProgress<'_>,
     ) -> Result<Applied> {
         let reporter = Reporter::new(on_progress);

@@ -8,6 +8,7 @@ import {
   type BackupInfo,
   type ChangeCounts,
   type ChangePreview,
+  type Conflict,
   type ConflictChoice,
   type CreateRegisterInput,
   type Engine,
@@ -1511,6 +1512,30 @@ function liveSets(files: Files): LiveSetInfo[] {
     .map((path) => ({ path, savedWith: { major: 12, minor: 1, patch: 5 } }));
 }
 
+function resolveConflict(
+  path: string,
+  mineModifiedAt: string | null,
+  target: VersionRecord,
+  me: Member,
+  choice: ConflictChoice = "keep-both",
+) {
+  const mine = mineModifiedAt !== null;
+  const theirs = target.files.get(path);
+  const conflict: Conflict = {
+    path,
+    theirs: target.author,
+    mineModifiedAt,
+    theirsSizeBytes: theirs?.size ?? null,
+    choice,
+    copy: choice === "keep-both" && mine && theirs ? conflictName(path, me.name) : null,
+  };
+  return {
+    conflict,
+    take: choice === "take-theirs" || (choice === "keep-both" && theirs !== undefined),
+    backup: choice === "take-theirs" && mine,
+  };
+}
+
 /** The per-path rules for Update in docs/architecture.md. */
 function updatePlan(
   p: MockProject,
@@ -1543,26 +1568,49 @@ function updatePlan(
     } else if (same(r, b)) {
       preview.keptLocal.push(path);
     } else {
-      const choice = choices[path] ?? "keep-both";
-      const copy = choice === "keep-both" && l && r ? conflictName(path, me.name) : null;
-      preview.conflicts.push({
+      const { conflict, take, backup } = resolveConflict(
         path,
-        theirs: targetVersion.author,
-        mineModifiedAt: l ? minutesAgo(35) : null,
-        theirsSizeBytes: r?.size ?? null,
-        choice,
-        copy,
-      });
-      if (choice === "take-theirs") {
-        if (l) preview.backedUp.push(path);
-        applyRemote(path, l, r, result, preview);
-      } else if (choice === "keep-both" && r) {
-        if (copy && l) result.set(copy, l);
-        applyRemote(path, l, r, result, preview);
-      }
+        l ? minutesAgo(35) : null,
+        targetVersion,
+        me,
+        choices[path],
+      );
+      preview.conflicts.push(conflict);
+      if (conflict.copy && l) result.set(conflict.copy, l);
+      if (backup) preview.backedUp.push(path);
+      if (take) applyRemote(path, l, r, result, preview);
     }
   }
   return { preview, result };
+}
+
+function startFolderComparison(p: MockProject, existing: Files, folder: string | null) {
+  const returned = Boolean((p.returned || folder !== null) && p.local);
+  const target =
+    (returned && p.versions.find((v) => v.number === p.local?.base)) || latestVersion(p);
+  const here = new Set([...existing.values()].map((f) => f.content));
+  const local = [...existing].sort();
+  const comparison: FolderComparison = {
+    targetVersion: target.number,
+    folder: folder ?? p.folderName ?? p.name,
+    folderReturned: returned,
+    reconnected: false,
+    same: [],
+    onlyShared: [],
+    onlyHere: local
+      .filter(([path]) => !target.files.has(path))
+      .map(([path, file]) => ({ path, sizeBytes: file.size })),
+    conflicts: [],
+    downloadBytes: 0,
+    inCommon: [...target.files].some(
+      ([path, file]) => here.has(file.content) || (returned && existing.has(path)),
+    ),
+    profile: [...target.files.keys()].some((path) => path.endsWith(".als"))
+      ? "ableton-live"
+      : "generic",
+    shown: JSON.stringify(local.map(([path, file]) => [path, file.content])),
+  };
+  return { comparison, target, here };
 }
 
 /** The folder `existing` read as the latest version plus the person's own changes; a folder
@@ -1575,60 +1623,37 @@ function folderPlan(
   folder: string | null,
   me: Member,
 ) {
-  const returned = Boolean((p.returned || folder !== null) && p.local);
-  const target =
-    (returned && p.versions.find((v) => v.number === p.local?.base)) || latestVersion(p);
-  const comparison: FolderComparison = {
-    targetVersion: target.number,
-    folder: folder ?? p.folderName ?? p.name,
-    folderReturned: returned,
-    reconnected: false,
-    same: [],
-    onlyShared: [],
-    onlyHere: [],
-    conflicts: [],
-    downloadBytes: 0,
-    inCommon: false,
-    profile: [...target.files.keys()].some((path) => path.endsWith(".als"))
-      ? "ableton-live"
-      : "generic",
-    shown: JSON.stringify([...existing].sort().map(([path, file]) => [path, file.content])),
-  };
+  const { comparison, target, here } = startFolderComparison(p, existing, folder);
+  const returned = comparison.folderReturned;
   const result: Files = new Map(existing);
   const written: FileChange[] = [];
   const backedUp: string[] = [];
-  const here = new Set([...existing.values()].map((f) => f.content));
-  for (const [path, mine] of [...existing].sort()) {
-    if (!target.files.has(path)) comparison.onlyHere.push({ path, sizeBytes: mine.size });
-  }
   for (const [path, theirs] of [...target.files].sort()) {
     const mine = existing.get(path);
-    if (here.has(theirs.content) || (returned && mine)) comparison.inCommon = true;
-    const take = () => {
-      result.set(path, theirs);
-      written.push({ path, kind: mine ? "changed" : "added", sizeBytes: theirs.size });
-      if (!here.has(theirs.content)) comparison.downloadBytes += theirs.size;
-    };
+    const file = { path, sizeBytes: theirs.size };
     if (same(mine, theirs)) {
-      comparison.same.push({ path, sizeBytes: theirs.size });
-    } else if (!mine) {
-      comparison.onlyShared.push({ path, sizeBytes: theirs.size });
-      if (!returned || absent !== "keep-removed") take();
-    } else {
-      const choice = choices[path] ?? "keep-both";
-      const copy = choice === "keep-both" ? conflictName(path, me.name) : null;
-      comparison.conflicts.push({
-        path,
-        theirs: target.author,
-        mineModifiedAt: daysAgo(4),
-        theirsSizeBytes: theirs.size,
-        choice,
-        copy,
-      });
-      if (copy) result.set(copy, mine);
-      if (choice === "take-theirs") backedUp.push(path);
-      if (choice !== "keep-mine") take();
+      comparison.same.push(file);
+      continue;
     }
+    if (!mine) {
+      comparison.onlyShared.push(file);
+      if (returned && absent === "keep-removed") continue;
+    } else {
+      const { conflict, take, backup } = resolveConflict(
+        path,
+        daysAgo(4),
+        target,
+        me,
+        choices[path],
+      );
+      comparison.conflicts.push(conflict);
+      if (conflict.copy) result.set(conflict.copy, mine);
+      if (backup) backedUp.push(path);
+      if (!take) continue;
+    }
+    result.set(path, theirs);
+    written.push({ ...file, kind: mine ? "changed" : "added" });
+    if (!here.has(theirs.content)) comparison.downloadBytes += theirs.size;
   }
   return { comparison, result, written, backedUp };
 }

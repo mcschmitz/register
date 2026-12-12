@@ -21,7 +21,7 @@ use super::{Error, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
-use crate::profile;
+use crate::profile::{self, Profile};
 use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
 use crate::store::{Transferred, keys};
 use crate::versions::{
@@ -353,8 +353,7 @@ impl Register {
         let latest = (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
         let target = self.versions.read_version(project, latest).await?;
         let folder = self.root().join(&target.name);
-        let profile = profile::detect_with(&folder, &target.files);
-        let rules = (profile.ignore_rules()).keeping(target.files.iter().map(|file| &file.path));
+        let (profile, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let plan =
@@ -410,8 +409,7 @@ impl Register {
         let mut copy = self.versions.working_copy(project).await?;
         let target = self.versions.read_version(project, to).await?;
         let folder = self.root().join(&target.name);
-        let rules = profile::detect_with(&folder, &target.files).ignore_rules();
-        let rules = rules.keeping(target.files.iter().map(|file| &file.path));
+        let (_, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let never = Arc::new(AtomicBool::new(false));
@@ -738,6 +736,14 @@ fn rules_for(folder: &Path) -> IgnoreRules {
     profile::detect(folder).ignore_rules()
 }
 
+/// The profile `folder` gets once it holds the version with `files`, and its rules, which never
+/// hide that version's paths.
+fn holding(folder: &Path, files: &[FileEntry]) -> (&'static dyn Profile, IgnoreRules) {
+    let profile = profile::detect_with(folder, files);
+    let rules = (profile.ignore_rules()).keeping(files.iter().map(|file| &file.path));
+    (profile, rules)
+}
+
 fn downloaded_rules(copy: &WorkingCopy) -> Result<IgnoreRules> {
     let folder = copy.folder().ok_or(Error::NotDownloaded)?;
     Ok(rules_for(&folder))
@@ -811,12 +817,12 @@ async fn sized(folder: &Path, rules: &IgnoreRules) -> Result<(u64, u64)> {
 /// rules say. Stops at the first one.
 async fn holds_anything(folder: &Path, files: &[FileEntry]) -> Result<bool> {
     let folder = folder.to_path_buf();
-    let tracked: Vec<RelPath> = files.iter().map(|file| file.path.clone()).collect();
+    let files = files.to_vec();
     let holds = tokio::task::spawn_blocking(move || {
         if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
             return false;
         }
-        let rules = rules_for(&folder).keeping(&tracked);
+        let (_, rules) = holding(&folder, &files);
         let mut pending = vec![(folder, String::new())];
         while let Some((dir, prefix)) = pending.pop() {
             let Ok(entries) = fs::read_dir(&dir) else {

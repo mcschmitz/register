@@ -96,36 +96,7 @@ enum Command {
     /// so is --folder for a project whose folder is missing. Changes nothing unless --use is
     /// given, except that a project's own folder found just as it was, also one named with
     /// --folder, becomes its folder at once.
-    Compare {
-        project: String,
-        /// For a project whose folder is missing: another folder directly in the register,
-        /// such as the project's folder under a new name, which becomes its folder on this
-        /// computer. The name others see does not change.
-        #[arg(long, value_name = "FOLDER")]
-        folder: Option<String>,
-        /// Then make the folder the project's folder: add the shared files it lacks and settle
-        /// the files that differ (both kept unless chosen otherwise). Its other files stay as
-        /// unshared changes.
-        #[arg(long = "use")]
-        use_folder: bool,
-        /// With --use: keep this computer's file for a path that differs.
-        #[arg(long, value_name = "PATH", requires = "use_folder")]
-        keep_mine: Vec<String>,
-        /// With --use: take the shared file for a path that differs; yours goes to a backup.
-        #[arg(long, value_name = "PATH", requires = "use_folder")]
-        take_theirs: Vec<String>,
-        /// With --use: the version a comparison showed; by default the latest.
-        #[arg(long, value_name = "VERSION", requires = "use_folder")]
-        to: Option<u64>,
-        /// With --use, for a folder that is back: whether the files it lacks come back from the
-        /// version or stay removed. Needed when it lacks any, with --missing.
-        #[arg(long, value_enum, requires = "use_folder")]
-        absent: Option<Absent>,
-        /// With --absent: the code `register compare` printed for the files the folder lacks,
-        /// so that the answer applies to those files only.
-        #[arg(long, value_name = "CODE", requires = "absent")]
-        missing: Option<String>,
-    },
+    Compare(Compare),
     /// Share the changes in a project's folder as a new version.
     Share {
         project: String,
@@ -203,6 +174,38 @@ enum Command {
         #[arg(long)]
         steps: bool,
     },
+}
+
+#[derive(clap::Args)]
+struct Compare {
+    project: String,
+    /// For a project whose folder is missing: another folder directly in the register,
+    /// such as the project's folder under a new name, which becomes its folder on this
+    /// computer. The name others see does not change.
+    #[arg(long, value_name = "FOLDER")]
+    folder: Option<String>,
+    /// Then make the folder the project's folder: add the shared files it lacks and settle
+    /// the files that differ (both kept unless chosen otherwise). Its other files stay as
+    /// unshared changes.
+    #[arg(long = "use")]
+    use_folder: bool,
+    /// With --use: keep this computer's file for a path that differs.
+    #[arg(long, value_name = "PATH", requires = "use_folder")]
+    keep_mine: Vec<String>,
+    /// With --use: take the shared file for a path that differs; yours goes to a backup.
+    #[arg(long, value_name = "PATH", requires = "use_folder")]
+    take_theirs: Vec<String>,
+    /// With --use: the version a comparison showed; by default the latest.
+    #[arg(long, value_name = "VERSION", requires = "use_folder")]
+    to: Option<u64>,
+    /// With --use, for a folder that is back: whether the files it lacks come back from the
+    /// version or stay removed. Needed when it lacks any, with --missing.
+    #[arg(long, value_enum, requires = "use_folder")]
+    absent: Option<Absent>,
+    /// With --absent: the code `register compare` printed for the files the folder lacks,
+    /// so that the answer applies to those files only.
+    #[arg(long, value_name = "CODE", requires = "absent")]
+    missing: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -344,37 +347,7 @@ async fn run(cli: &Cli) -> Outcome {
                 None => OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?,
             };
             let replaced = engine.replace_owner_access(&cli.register, &setup).await?;
-            let problems: Vec<String> = (replaced.storage_problems.iter())
-                .map(ToString::to_string)
-                .collect();
-            let members_confirmed = replaced.member_rights == engine::MemberRights::Confirmed;
-            let result = json!({
-                "register": replaced.register.info(),
-                "storageProblems": problems,
-                "membersConfirmed": members_confirmed,
-            });
-            out.print(&result, |_| {
-                let done = format!(
-                    "Replaced the owner access of {}",
-                    replaced.register.info().name
-                );
-                let done = match problems.is_empty() {
-                    true => done,
-                    false => format!(
-                        "{done}\nThe storage is not set up safely: {}. Restore these settings \
-                         at the provider.",
-                        problems.join(", ")
-                    ),
-                };
-                match members_confirmed {
-                    true => done,
-                    false => format!(
-                        "{done}\nThe provider could not say whether this access can invite and \
-                         remove members. If that fails, make a new setup code and replace the \
-                         owner access again."
-                    ),
-                }
-            });
+            out.owner_access_replaced(&replaced);
         }
         command => {
             let register = engine.open(&cli.register)?;
@@ -408,30 +381,7 @@ async fn on_register(
         }),
         Command::List => {
             let list = register.projects().await?;
-            out.print(&list, |list| {
-                let mut lines: Vec<String> = (list.projects.iter())
-                    .map(|p| {
-                        let local = p.local_version.map(|v| format!(", here v{v}"));
-                        let local =
-                            local.or_else(|| p.existing_folder.then(|| ", folder here".to_owned()));
-                        format!(
-                            "{}  v{}  {}{}{}{}",
-                            p.name,
-                            p.latest.number,
-                            to_text(&p.status),
-                            local.unwrap_or_default(),
-                            missing_text(p),
-                            activity_text(&p.activity)
-                        )
-                    })
-                    .collect();
-                lines.extend(
-                    list.unreadable
-                        .iter()
-                        .map(|p| format!("{}  {}", p.id, p.reason)),
-                );
-                lines.join("\n")
-            });
+            out.print(&list, list_text);
         }
         Command::Watch => {
             let (monitor, _control) = register.monitor(engine::Settings::default());
@@ -445,49 +395,7 @@ async fn on_register(
         }
         Command::Status { project } => {
             let detail = register.project(find(register, project).await?).await?;
-            out.print(&detail, |d| {
-                let mut lines = vec![
-                    format!("{}  {}", d.summary.name, to_text(&d.summary.status)),
-                    format!("latest: {}", version_text(&d.summary.latest)),
-                ];
-                lines[0] += &activity_text(&d.summary.activity);
-                if let Some(local) = d.summary.local_version {
-                    lines.push(format!("here: v{local}"));
-                }
-                if d.summary.existing_folder {
-                    lines.push(format!(
-                        "a folder {:?} is here; `compare` it with the shared version",
-                        d.summary.name
-                    ));
-                }
-                if d.summary.status == ProjectStatus::FolderReturned {
-                    lines.push(format!(
-                        "The folder {:?} is back but differs from v{}, the version on this \
-                         computer. Nothing uses it until you `compare` it with that version; \
-                         to keep it out, rename it.",
-                        folder_name(&d.summary),
-                        d.summary.local_version.unwrap_or_default(),
-                    ));
-                }
-                if d.summary.status == ProjectStatus::FolderMissing {
-                    lines.push(format!(
-                        "There is no folder {:?} in the register folder anymore. If it was renamed \
-                         or moved, give it its old name back inside the register folder. If it was \
-                         deleted, download the project again: a new folder {:?} gets the latest \
-                         version, and nothing else changes.",
-                        folder_name(&d.summary),
-                        d.summary.name,
-                    ));
-                    lines.push(format!(
-                        "If it is in the register folder under another name, use it there: \
-                         `register compare {:?} --folder NAME`; the name others see stays.",
-                        d.summary.name
-                    ));
-                }
-                lines.extend(d.local_file_changes.iter().map(change_text));
-                lines.extend(d.problems.iter().map(problem_text));
-                lines.join("\n")
-            });
+            out.print(&detail, status_text);
         }
         Command::History { project } => {
             let detail = register.project(find(register, project).await?).await?;
@@ -499,25 +407,7 @@ async fn on_register(
         Command::Folders => {
             let folders = register.new_folders().await?;
             out.print(&folders, |folders| {
-                let lines: Vec<String> = (folders.iter())
-                    .map(|f| {
-                        let hint = (f.missing_project.as_ref()).map(|project| {
-                            format!(
-                                "  (holds the files of {project:?}, whose folder is missing; to \
-                                 keep it as that project, give it its old name back or use it \
-                                 with `register compare {project:?} --folder {:?}`)",
-                                f.name
-                            )
-                        });
-                        format!(
-                            "{}  {} files, {}{}",
-                            f.name,
-                            f.file_count,
-                            size(f.size_bytes),
-                            hint.unwrap_or_default()
-                        )
-                    })
-                    .collect();
+                let lines: Vec<String> = (folders.iter()).map(new_folder_text).collect();
                 lines.join("\n")
             });
         }
@@ -551,110 +441,7 @@ async fn on_register(
             };
             out.print(&applied, |a| format!("Downloaded v{}", a.version));
         }
-        Command::Compare {
-            project,
-            folder,
-            use_folder,
-            keep_mine,
-            take_theirs,
-            to,
-            absent,
-            missing,
-        } => {
-            let id = find(register, project).await?;
-            let folder = folder.as_deref();
-            if *use_folder {
-                // Choices and an answer about missing files apply to what this comparison finds.
-                let compared = register.preview_folder(id, *to, folder, progress).await?;
-                let to = match to {
-                    Some(to) if *to != compared.target_version => {
-                        return Err(Failure(format!(
-                            "the folder is compared with v{}, not v{to}",
-                            compared.target_version
-                        )));
-                    }
-                    _ => compared.target_version,
-                };
-                let lacking: Vec<RelPath> = (compared.only_shared.iter())
-                    .map(|f| f.path.clone())
-                    .collect();
-                if absent.is_some() {
-                    if !compared.folder_returned {
-                        return Err(Failure(
-                            "--absent is only for a project's folder that came back after it \
-                             was missing"
-                                .to_owned(),
-                        ));
-                    }
-                    let code = missing_code(&lacking);
-                    match missing.as_deref() {
-                        Some(given) if given == code => {}
-                        None if lacking.is_empty() => {}
-                        Some(_) => {
-                            return Err(Failure(format!(
-                                "the files the folder lacks changed since it was compared; \
-                                 compare it again. It lacks now: {}",
-                                match lacking.is_empty() {
-                                    true => "nothing".to_owned(),
-                                    false => format!("{} (code {code})", list(&lacking)),
-                                }
-                            )));
-                        }
-                        None => {
-                            return Err(Failure(
-                                "add --missing with the code `register compare` printed, to \
-                                 confirm which files the answer is for"
-                                    .to_owned(),
-                            ));
-                        }
-                    }
-                }
-                let choices = conflict_choices(keep_mine, take_theirs)?;
-                let answer = absent.map(|choice| AbsentAnswer {
-                    choice: choice.into(),
-                    files: lacking.clone(),
-                });
-                let settled = Settled {
-                    to,
-                    shown: compared.shown,
-                    choices,
-                    absent: answer,
-                    folder: folder.map(str::to_owned),
-                };
-                let applied = register.use_folder(id, settled, progress);
-                let applied = applied.await?;
-                let settled = match absent {
-                    Some(_) if lacking.is_empty() => String::new(),
-                    Some(Absent::BringBack) => format!("; brought back: {}", list(&lacking)),
-                    Some(Absent::KeepRemoved) => format!("; kept removed: {}", list(&lacking)),
-                    None => String::new(),
-                };
-                out.print(&applied, |a| {
-                    format!(
-                        "The folder is now the project's folder at v{}; your own files are \
-                         unshared changes{settled}{}",
-                        a.version,
-                        backup_text(a.backup.as_ref())
-                    )
-                });
-            } else {
-                let compared = register.compare_folder(id, folder, progress).await?;
-                let missing_code = (compared.folder_returned && !compared.only_shared.is_empty())
-                    .then(|| {
-                        let lacking: Vec<RelPath> = compared
-                            .only_shared
-                            .iter()
-                            .map(|f| f.path.clone())
-                            .collect();
-                        missing_code(&lacking)
-                    });
-                let shown = Compared {
-                    comparison: compared,
-                    missing_code,
-                };
-                out.print(&shown, comparison_text);
-            }
-        }
+        Command::Compare(args) => args.run(register, out, progress).await?,
         Command::Share {
             project,
             message,
@@ -817,6 +604,110 @@ async fn on_register(
     Ok(())
 }
 
+impl Compare {
+    async fn run(
+        &self,
+        register: &Register,
+        out: &Out,
+        progress: engine::OnProgress<'_>,
+    ) -> Outcome {
+        let id = find(register, &self.project).await?;
+        let folder = self.folder.as_deref();
+        if !self.use_folder {
+            let comparison = register.compare_folder(id, folder, progress).await?;
+            let missing_code = (comparison.folder_returned && !comparison.only_shared.is_empty())
+                .then(|| missing_code(&missing_paths(&comparison)));
+            out.print(
+                &Compared {
+                    comparison,
+                    missing_code,
+                },
+                comparison_text,
+            );
+            return Ok(());
+        }
+
+        // Choices and an answer about missing files apply to what this comparison finds.
+        let compared = register
+            .preview_folder(id, self.to, folder, progress)
+            .await?;
+        if let Some(to) = self.to
+            && to != compared.target_version
+        {
+            return Err(Failure(format!(
+                "the folder is compared with v{}, not v{to}",
+                compared.target_version
+            )));
+        }
+        let lacking = missing_paths(&compared);
+        if self.absent.is_some() {
+            confirm_missing(compared.folder_returned, &lacking, self.missing.as_deref())?;
+        }
+        let settled = Settled {
+            to: compared.target_version,
+            shown: compared.shown,
+            choices: conflict_choices(&self.keep_mine, &self.take_theirs)?,
+            absent: self.absent.map(|choice| AbsentAnswer {
+                choice: choice.into(),
+                files: lacking.clone(),
+            }),
+            folder: self.folder.clone(),
+        };
+        let applied = register.use_folder(id, settled, progress).await?;
+        let missing_summary = match self.absent {
+            Some(_) if lacking.is_empty() => String::new(),
+            Some(Absent::BringBack) => format!("; brought back: {}", list(&lacking)),
+            Some(Absent::KeepRemoved) => format!("; kept removed: {}", list(&lacking)),
+            None => String::new(),
+        };
+        out.print(&applied, |a| {
+            format!(
+                "The folder is now the project's folder at v{}; your own files are \
+                 unshared changes{missing_summary}{}",
+                a.version,
+                backup_text(a.backup.as_ref())
+            )
+        });
+        Ok(())
+    }
+}
+
+fn missing_paths(comparison: &FolderComparison) -> Vec<RelPath> {
+    comparison
+        .only_shared
+        .iter()
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+fn confirm_missing(returned: bool, lacking: &[RelPath], given: Option<&str>) -> Outcome {
+    if !returned {
+        return Err(Failure(
+            "--absent is only for a project's folder that came back after it \
+             was missing"
+                .to_owned(),
+        ));
+    }
+    let code = missing_code(lacking);
+    match given {
+        Some(given) if given == code => Ok(()),
+        None if lacking.is_empty() => Ok(()),
+        Some(_) => Err(Failure(format!(
+            "the files the folder lacks changed since it was compared; \
+             compare it again. It lacks now: {}",
+            match lacking.is_empty() {
+                true => "nothing".to_owned(),
+                false => format!("{} (code {code})", list(lacking)),
+            }
+        ))),
+        None => Err(Failure(
+            "add --missing with the code `register compare` printed, to \
+             confirm which files the answer is for"
+                .to_owned(),
+        )),
+    }
+}
+
 /// A project id, or the name of a project that is not in the trash.
 async fn find(register: &Register, project: &str) -> Result<ProjectId, Failure> {
     if let Ok(id) = ulid::Ulid::from_string(project) {
@@ -872,6 +763,40 @@ struct Out {
 }
 
 impl Out {
+    fn owner_access_replaced(&self, replaced: &engine::OwnerAccessReplaced) {
+        let problems: Vec<String> = (replaced.storage_problems.iter())
+            .map(ToString::to_string)
+            .collect();
+        let members_confirmed = replaced.member_rights == engine::MemberRights::Confirmed;
+        let result = json!({
+            "register": replaced.register.info(),
+            "storageProblems": problems,
+            "membersConfirmed": members_confirmed,
+        });
+        self.print(&result, |_| {
+            let done = format!(
+                "Replaced the owner access of {}",
+                replaced.register.info().name
+            );
+            let done = match problems.is_empty() {
+                true => done,
+                false => format!(
+                    "{done}\nThe storage is not set up safely: {}. Restore these settings \
+                     at the provider.",
+                    problems.join(", ")
+                ),
+            };
+            match members_confirmed {
+                true => done,
+                false => format!(
+                    "{done}\nThe provider could not say whether this access can invite and \
+                     remove members. If that fails, make a new setup code and replace the \
+                     owner access again."
+                ),
+            }
+        });
+    }
+
     fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
         if self.json {
             match serde_json::to_string_pretty(value) {
@@ -930,6 +855,92 @@ impl<'a> Reported<'a> {
             (self.inner)(progress);
         }
     }
+}
+
+fn list_text(list: &engine::ProjectList) -> String {
+    let mut lines: Vec<String> = (list.projects.iter())
+        .map(|p| {
+            let local = p.local_version.map(|v| format!(", here v{v}"));
+            let local = local.or_else(|| p.existing_folder.then(|| ", folder here".to_owned()));
+            format!(
+                "{}  v{}  {}{}{}{}",
+                p.name,
+                p.latest.number,
+                to_text(&p.status),
+                local.unwrap_or_default(),
+                missing_text(p),
+                activity_text(&p.activity)
+            )
+        })
+        .collect();
+    lines.extend(
+        list.unreadable
+            .iter()
+            .map(|p| format!("{}  {}", p.id, p.reason)),
+    );
+    lines.join("\n")
+}
+
+fn status_text(d: &engine::ProjectDetail) -> String {
+    let mut lines = vec![
+        format!("{}  {}", d.summary.name, to_text(&d.summary.status)),
+        format!("latest: {}", version_text(&d.summary.latest)),
+    ];
+    lines[0] += &activity_text(&d.summary.activity);
+    if let Some(local) = d.summary.local_version {
+        lines.push(format!("here: v{local}"));
+    }
+    if d.summary.existing_folder {
+        lines.push(format!(
+            "a folder {:?} is here; `compare` it with the shared version",
+            d.summary.name
+        ));
+    }
+    if d.summary.status == ProjectStatus::FolderReturned {
+        lines.push(format!(
+            "The folder {:?} is back but differs from v{}, the version on this \
+             computer. Nothing uses it until you `compare` it with that version; \
+             to keep it out, rename it.",
+            folder_name(&d.summary),
+            d.summary.local_version.unwrap_or_default(),
+        ));
+    }
+    if d.summary.status == ProjectStatus::FolderMissing {
+        lines.push(format!(
+            "There is no folder {:?} in the register folder anymore. If it was renamed \
+             or moved, give it its old name back inside the register folder. If it was \
+             deleted, download the project again: a new folder {:?} gets the latest \
+             version, and nothing else changes.",
+            folder_name(&d.summary),
+            d.summary.name,
+        ));
+        lines.push(format!(
+            "If it is in the register folder under another name, use it there: \
+             `register compare {:?} --folder NAME`; the name others see stays.",
+            d.summary.name
+        ));
+    }
+    lines.extend(d.local_file_changes.iter().map(change_text));
+    lines.extend(d.problems.iter().map(problem_text));
+    lines.join("\n")
+}
+
+fn new_folder_text(f: &engine::NewFolder) -> String {
+    let hint = (f.missing_project.as_ref()).map(|project| {
+        format!(
+            "  (holds the files of {project:?}, whose folder is missing; to \
+             keep it as that project, give it its old name back or use it \
+             with `register compare {project:?} --folder {:?}`)",
+            f.name
+        )
+    });
+    format!(
+        "{}  {} files, {}{}",
+        f.name,
+        f.file_count,
+        size(f.size_bytes),
+        hint.unwrap_or_default()
+    )
 }
 
 fn folder_name(project: &ProjectSummary) -> String {

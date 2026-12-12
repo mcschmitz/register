@@ -361,11 +361,31 @@ impl Register {
         folder: Option<&str>,
         on_progress: OnProgress<'_>,
     ) -> Result<FolderComparison> {
+        self.comparing(project, folder, true, on_progress).await
+    }
+
+    /// Like [`compare_folder`](Self::compare_folder), but a project's own folder found as it
+    /// was is only reported, never taken as its folder: for checking answers against what the
+    /// folder holds before [`use_folder`](Self::use_folder).
+    pub async fn preview_folder(
+        &self,
+        project: ProjectId,
+        folder: Option<&str>,
+        on_progress: OnProgress<'_>,
+    ) -> Result<FolderComparison> {
+        self.comparing(project, folder, false, on_progress).await
+    }
+
+    async fn comparing(
+        &self,
+        project: ProjectId,
+        folder: Option<&str>,
+        connects: bool,
+        on_progress: OnProgress<'_>,
+    ) -> Result<FolderComparison> {
         let stop = Arc::new(AtomicBool::new(false));
         self.comparisons().insert(project, stop.clone());
-        let compared = self
-            .compared(project, folder, on_progress, stop.clone())
-            .await;
+        let compared = (self.compared(project, folder, connects, on_progress, stop.clone())).await;
         let mut comparing = self.comparisons();
         if comparing
             .get(&project)
@@ -380,11 +400,15 @@ impl Register {
         &self,
         project: ProjectId,
         renamed: Option<&str>,
+        connects: bool,
         on_progress: OnProgress<'_>,
         stop: Arc<AtomicBool>,
     ) -> Result<FolderComparison> {
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
+        if !connects {
+            copy.preview_only();
+        }
         let (target, folder) = self.compared_with(&copy, None, renamed).await?;
         let (profile, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);

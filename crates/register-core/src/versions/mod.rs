@@ -127,6 +127,9 @@ pub enum VersionsError {
     /// Using a folder that came back needs to know whether the files it lacks come back.
     #[error("it is not chosen whether the files the folder lacks come back")]
     AbsentNotChosen,
+    /// The folder no longer holds what its comparison read, as when it was replaced meanwhile.
+    #[error("the folder {0:?} changed after it was compared")]
+    ChangedSinceCompared(String),
     /// The files the folder lacks are not the ones the answer about them was given for.
     #[error("the files the folder lacks changed since it was compared")]
     AbsentChanged,

@@ -15,7 +15,7 @@ use std::sync::{Arc, PoisonError};
 use super::operations::{Applied, Prepared, hashes};
 use super::plan::{Choices, UpdatePlan};
 use super::state::StateFile;
-use super::working_copy::{listing, scan_folder_watched};
+use super::working_copy::{listing, scan_folder, scan_folder_watched};
 use super::{
     Register, Result, VersionsError, WorkingCopy, local_dir_name, project_name, same_name, state,
 };
@@ -74,6 +74,7 @@ pub struct FolderPlan {
     prepared: Prepared,
     comparison: FolderComparison,
     absent: Option<AbsentAnswer>,
+    rules: IgnoreRules,
 }
 
 impl FolderPlan {
@@ -179,6 +180,14 @@ impl WorkingCopy {
         stop: Arc<AtomicBool>,
     ) -> Result<FolderPlan> {
         self.resolve().await?;
+        let named = self
+            .state
+            .as_ref()
+            .is_some_and(|state| state.folder == folder);
+        if named && self.folder_returned().await? {
+            // Already claimed by an earlier use of it that did not finish.
+            return (self.compare_folder(None, choices, absent, rules, on_file, stop)).await;
+        }
         if !self.folder_missing().await? {
             return Err(VersionsError::FolderNotMissing);
         }
@@ -243,7 +252,7 @@ impl WorkingCopy {
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
         }
-        let reconnected = own && self.as_it_was(&scan.files);
+        let reconnected = own && self.connects && self.as_it_was(&scan.files);
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
         let lacking: BTreeSet<RelPath> = (target.files.iter())
             .filter(|file| !here.contains(&file.path))
@@ -278,7 +287,13 @@ impl WorkingCopy {
         if reconnected {
             let (cache, seen) = (scan.cache.clone(), Some(listing(&scan.files)));
             if self.renames_to(&folder) {
-                self.take_folder_name(&folder, |state| {
+                let read = Read {
+                    rules: &rules,
+                    files: &scan.files,
+                    cache: &scan.cache,
+                    stop: Some(&stopped),
+                };
+                self.take_folder_name(&folder, read, |state| {
                     state.gone = false;
                     (state.cache, state.seen) = (cache, seen);
                 })
@@ -306,6 +321,7 @@ impl WorkingCopy {
             prepared,
             comparison,
             absent: answers.absent,
+            rules,
         })
     }
 
@@ -337,7 +353,13 @@ impl WorkingCopy {
         let name = folder.prepared.folder.clone();
         if self.renames_to(&name) {
             // Claimed before anything in it changes; an interruption leaves it to be compared.
-            self.take_folder_name(&name, |state| {
+            let read = Read {
+                rules: &folder.rules,
+                files: &folder.prepared.local,
+                cache: &folder.prepared.cache,
+                stop: None,
+            };
+            self.take_folder_name(&name, read, |state| {
                 state.gone = true;
                 (state.cache, state.seen) = (ScanCache::default(), None);
             })
@@ -348,6 +370,14 @@ impl WorkingCopy {
         self.register.keep_compared_cache(self.project, None);
         Ok(applied)
     }
+}
+
+/// What a comparison read in a folder, to find it still the same before it is claimed.
+struct Read<'a> {
+    rules: &'a IgnoreRules,
+    files: &'a [FileEntry],
+    cache: &'a ScanCache,
+    stop: Option<&'a AtomicBool>,
 }
 
 impl WorkingCopy {
@@ -371,15 +401,24 @@ impl WorkingCopy {
     }
 
     /// Points the project's record at `folder`, changed by `update`, while no other project or
-    /// add can claim it, and only once nothing claims it by then. The record stays as it was
-    /// unless it is saved.
+    /// add can claim it: only once nothing claims it by then, it was not stopped, and it still
+    /// holds what the comparison `read`. The record stays as it was unless it is saved.
     async fn take_folder_name(
         &mut self,
         folder: &str,
+        read: Read<'_>,
         update: impl FnOnce(&mut StateFile),
     ) -> Result<()> {
         let _claims = self.register.lock_claims().await;
         self.refuse_claimed(folder).await?;
+        if read.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return Err(VersionsError::Cancelled);
+        }
+        let path = self.register.root.join(folder);
+        let now = scan_folder(path, folder, read.rules, read.cache.clone()).await?;
+        if !now.problems.is_empty() || now.files != read.files {
+            return Err(VersionsError::ChangedSinceCompared(folder.to_owned()));
+        }
         let before = self.state.clone();
         if let Some(state) = self.state.as_mut() {
             state.folder = folder.to_owned();

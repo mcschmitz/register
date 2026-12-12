@@ -115,10 +115,14 @@ at once; otherwise the person settles the comparison. Hashes a comparison read a
 that folder only, so another folder compared next is read afresh. Every answer is checked and a
 stop is honoured before the record changes. The record then points at the new name only while
 the register's claim lock is held (`.register/locks/claims`, which adds take as well, in this
-app and other processes on the register folder), after checking again that no other project's
-record or add claims the folder, and only once that is saved; a record that cannot be written
-leaves the project missing. Using a compared folder claims it that way before anything in it
-changes, marked as come back, so an interruption leaves it to be compared again. Nothing in it
+app and other processes on the register folder). Under it the claim checks again that no
+other project's record or add claims the folder, that it was not stopped, and that the folder
+still holds what the comparison read (read again with the comparison's hashes, so a folder put
+in its place meanwhile is refused); the record changes only once that is saved, and a record
+that cannot be written leaves the project missing. Using a compared folder claims it that way
+before anything in it changes, marked as come back, so an interruption leaves it to be compared
+again, also when the same folder is named again. The command line checks an answer against a
+preview that never takes a folder, so a stale answer changes nothing. Nothing in it
 is uploaded or deleted. Only the
 record's folder changes: versions keep the project's name, so the name others see stays, and the
 project list and page show the folder's name where it differs. Everything that works on the

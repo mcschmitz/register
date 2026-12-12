@@ -17,6 +17,8 @@ pub struct WorkingCopy {
     pub(super) register: Register,
     pub(super) project: ProjectId,
     pub(super) state: Option<StateFile>,
+    /// False for a preview: comparing never makes a folder the project's.
+    pub(super) connects: bool,
     _lock: ProjectLock,
 }
 
@@ -49,6 +51,7 @@ impl Register {
             register: self.clone(),
             project,
             state: state::load(&self.root, project).await?,
+            connects: true,
             _lock: lock,
         };
         copy.resolve().await?;
@@ -58,6 +61,13 @@ impl Register {
 }
 
 impl WorkingCopy {
+    /// Makes comparisons on this working copy a preview: a folder found as it was is reported
+    /// ([`FolderComparison::reconnected`](super::FolderComparison::reconnected) stays false)
+    /// but not taken as the project's.
+    pub fn preview_only(&mut self) {
+        self.connects = false;
+    }
+
     pub fn project(&self) -> ProjectId {
         self.project
     }

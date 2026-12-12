@@ -727,3 +727,113 @@ async fn a_new_folder_name_that_cannot_be_recorded_is_refused() {
         "{after:?}"
     );
 }
+
+/// Song gone, and its files back under "Song 2" with times old enough for their hashes to be
+/// kept, so that a comparison leaves them in its cache.
+async fn song_renamed_settled(register: &Register) -> Version {
+    let v1 = song_gone(register).await;
+    let an_hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    for path in ["Song 2/Song.als", "Song 2/Samples/kick.wav"] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(register.root().join(path))
+            .unwrap();
+        file.set_modified(an_hour_ago).unwrap();
+    }
+    v1
+}
+
+/// Compares "Song 2" for `project` while the claim lock is held, runs `meanwhile` once the
+/// comparison has read the folder and waits for the lock, then lets it go on.
+async fn compare_while_claims_wait(
+    register: &Register,
+    project: ProjectId,
+    stop: Arc<AtomicBool>,
+    meanwhile: impl FnOnce(),
+) -> Result<FolderComparison> {
+    let claims = register.lock_claims().await;
+    let compared = async {
+        let mut copy = register.working_copy(project).await?;
+        let (rules, choices) = (IgnoreRules::default(), Choices::new());
+        let plan = copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop);
+        Ok(plan.await?.comparison().clone())
+    };
+    let release = async {
+        while register.compared_cache(project, "Song 2") == ScanCache::default() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        meanwhile();
+        drop(claims);
+    };
+    tokio::join!(compared, release).0
+}
+
+#[tokio::test]
+async fn a_folder_replaced_while_its_claim_waits_is_not_taken() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_renamed_settled(&alex).await;
+    let root = alex.root().to_path_buf();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let compared = compare_while_claims_wait(&alex, v1.project, stop, || {
+        std::fs::rename(root.join("Song 2"), root.join("Song 3")).unwrap();
+        std::fs::create_dir_all(root.join("Song 2")).unwrap();
+        std::fs::write(root.join("Song 2/notes.txt"), "someone else's").unwrap();
+    })
+    .await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::ChangedSinceCompared(ref f)) if f == "Song 2"),
+        "{compared:?}"
+    );
+    let after = status(&alex, v1.project).await;
+    assert!(
+        matches!(after, Err(VersionsError::FolderNotFound(ref f)) if f == "Song"),
+        "{after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_while_the_claim_waits_takes_no_folder() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_renamed_settled(&alex).await;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopping = stop.clone();
+    let compared = compare_while_claims_wait(&alex, v1.project, stop, move || {
+        stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+    })
+    .await;
+
+    assert!(
+        matches!(compared, Err(VersionsError::Cancelled)),
+        "{compared:?}"
+    );
+    let after = status(&alex, v1.project).await;
+    assert!(
+        matches!(after, Err(VersionsError::FolderNotFound(ref f)) if f == "Song"),
+        "{after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_folder_already_claimed_by_an_unfinished_use_is_compared_again() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    std::fs::remove_file(alex.root().join("Song 2/Samples/kick.wav")).unwrap();
+    // As a use of "Song 2" leaves the record when it stops after claiming the folder.
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let state = copy.state.as_mut().unwrap();
+    (state.folder, state.gone) = ("Song 2".to_owned(), true);
+    copy.save().await.unwrap();
+    drop(copy);
+
+    let compared = compare_renamed(&alex, v1.project, "Song 2", None, false).await;
+
+    let compared = compared.unwrap();
+    assert!(compared.returned);
+    assert_eq!(compared.only_shared, [entry("Samples/kick.wav", "kick 1")]);
+}

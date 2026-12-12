@@ -567,7 +567,7 @@ async fn on_register(
                 // An answer about missing files applies to the files this comparison finds.
                 let compared = match (to, absent) {
                     (Some(_), None) => None,
-                    _ => Some(register.compare_folder(id, folder, progress).await?),
+                    _ => Some(register.preview_folder(id, folder, progress).await?),
                 };
                 if let Some(compared) = compared.clone().filter(|c| c.reconnected) {
                     let shown = Compared {

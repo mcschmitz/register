@@ -27,6 +27,10 @@ moon toolchain plugins.
 - Comments and doc comments only where a name cannot say it. No header comments restating the
   file or function name.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
+- Every pull request keeps the documentation true. When behaviour or the window changes, update
+  `README.md`, `docs/user-guide.md` and `docs/how-it-works.md` in the same change, and retake the
+  screenshots it affects with `pnpm --filter @register/desktop screenshots hero clash …` (the
+  script's names; no names retakes all). Look at each new image before committing it.
 - User-facing text avoids Git vocabulary and cloud jargon.
 - Documentation does not refer to issue or pull request numbers unless nothing else can say it:
   describe the thing instead.

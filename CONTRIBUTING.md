@@ -81,6 +81,9 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 
 - Open pull requests into `development`, the default branch. `main` holds what was released.
 - Describe in a few lines what changed and what you could not verify.
+- Keep the documentation true: a change to behaviour or to the window updates the README, the
+  user guide and "How Register works" in the same pull request, and retakes the screenshots it
+  affects (see [Screenshots](#screenshots)).
 - A change people will notice adds a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), in
   plain words, under the heading that fits (Added, Changed, Deprecated, Removed, Fixed, Security).
 - Every pull request runs the engine and window unit tests on Ubuntu. Pull requests into `main`

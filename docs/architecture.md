@@ -114,11 +114,12 @@ folder), reading every file: the saved hashes are for the record's folder and ca
 for another one, even one with the same files, sizes and times. When that shows it as it was,
 the record points at it at once, unless an answer given would change it (files to bring back,
 conflicts to settle), which using it applies; otherwise the person settles the comparison.
-Using a settled comparison always applies it, conflicts without a choice keeping both files,
-even when the folder has become as it was meanwhile. Hashes are kept from the last comparison
+Using a settled comparison applies it, conflicts without a choice keeping both files, and only
+to the files it showed (see Use an existing folder). Hashes are kept from the last comparison
 only (one for the whole register), for that folder only, and only while it is the same folder:
 the comparison holds the folder open and compares its identity, so a folder put in its place
-under that name is read afresh. A comparison that ends without a result keeps nothing open.
+under that name is read afresh. They are kept only by a comparison that returns a result still
+to be decided; one that ends in an error, a stop or by taking the folder keeps nothing open.
 Every answer is checked and a stop is honoured before the record changes. The record then points at the new name only while
 the register's claim lock is held (`.register/locks/claims`, which adds take as well, in this
 app and other processes on the register folder). Under it the claim checks again that no
@@ -304,8 +305,13 @@ folder swapped for a link in the microseconds between them is still followed
   one of the differing ones is refused, so choices made for another comparison cannot apply.
   Any scan problem blocks it, as it blocks publishing, and its
   problems are shown; so do names that differ only by case from the version's (the plan's
-  clash check), on every system. Using the folder runs the comparison again (reusing the
-  hashes it read, kept in memory) and carries out its plan like an update: content is staged
+  clash check), on every system. The comparison returns `shown`, a digest of every path, size
+  and hash it read. Using the folder runs the comparison again (reusing the hashes it read,
+  kept in memory for that same folder) and is refused (`ChangedSinceCompared`), changing
+  nothing, unless it finds exactly what `shown` names, whatever ran in between, so the person's
+  answers only ever apply to what they saw; the window then asks to compare again. The command
+  line's `--use` compares and uses in one go, binding the use to that comparison. Then it
+  carries out its plan like an update: content is staged
   first, copied from any local file with the same hash, so nothing the folder holds under any
   name is downloaded; files that make way go to a backup unless their content is stored; and
   the version is recorded as checked out only after every file is in place, with the scan's

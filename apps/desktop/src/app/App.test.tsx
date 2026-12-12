@@ -349,6 +349,7 @@ describe("App", () => {
       "reg-tour",
       expect.any(String),
       2,
+      expect.any(String),
       { "Tour Jingle.als": "keep-mine" },
       null,
       null,
@@ -378,7 +379,7 @@ describe("App", () => {
     await user.click(within(dialog).getByRole("radio", { name: /I removed it on purpose/ }));
     await user.click(use);
 
-    const [, , , choices, absent] = useFolder.mock.calls[0] ?? [];
+    const [, , , , choices, absent] = useFolder.mock.calls[0] ?? [];
     expect(Object.values(choices ?? {})).toEqual(["keep-mine"]);
     expect(absent).toEqual({ choice: "keep-removed", files: [expect.any(String)] });
     expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
@@ -427,6 +428,7 @@ describe("App", () => {
       "reg-harbour-lane",
       expect.any(String),
       expect.any(Number),
+      expect.any(String),
       expect.any(Object),
       null,
       "Ferry Documentary (my edit)",
@@ -534,6 +536,7 @@ describe("App", () => {
       "reg-tour",
       jingle,
       2,
+      expect.any(String),
       { "Tour Jingle.als": "take-theirs" },
       null,
       null,
@@ -546,6 +549,7 @@ describe("App", () => {
       "reg-tour",
       photos,
       1,
+      expect.any(String),
       {},
       null,
       null,

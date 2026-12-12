@@ -8,8 +8,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
     self, AbsentAnswer, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error,
     FileChange, FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus,
-    ProjectSummary, Register, RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning,
-    local,
+    ProjectSummary, Register, RelPath, Secret, Settled, SharePreview, StorageProvider, VersionInfo,
+    Warning, local,
 };
 use register_core::model::ContentHash;
 use serde::Serialize;
@@ -564,33 +564,21 @@ async fn on_register(
             let id = find(register, project).await?;
             let folder = folder.as_deref();
             if *use_folder {
-                // An answer about missing files applies to the files this comparison finds.
-                let compared = match (to, absent) {
-                    (Some(_), None) => None,
-                    _ => Some(register.preview_folder(id, folder, progress).await?),
-                };
-                if let Some(compared) = compared.clone().filter(|c| c.reconnected) {
-                    let shown = Compared {
-                        comparison: compared,
-                        missing_code: None,
-                    };
-                    out.print(&shown, comparison_text);
-                    return Ok(());
-                }
-                let to = match (to, &compared) {
-                    (Some(to), Some(compared)) if *to != compared.target_version => {
+                // Choices and an answer about missing files apply to what this comparison finds.
+                let compared = register.preview_folder(id, folder, progress).await?;
+                let to = match to {
+                    Some(to) if *to != compared.target_version => {
                         return Err(Failure(format!(
                             "the folder is compared with v{}, not v{to}",
                             compared.target_version
                         )));
                     }
-                    (Some(to), _) => *to,
-                    (None, compared) => compared.as_ref().map_or(0, |c| c.target_version),
+                    _ => compared.target_version,
                 };
-                let lacking: Vec<RelPath> = (compared.iter())
-                    .flat_map(|c| c.only_shared.iter().map(|f| f.path.clone()))
+                let lacking: Vec<RelPath> = (compared.only_shared.iter())
+                    .map(|f| f.path.clone())
                     .collect();
-                if let Some(compared) = compared.as_ref().filter(|_| absent.is_some()) {
+                if absent.is_some() {
                     if !compared.folder_returned {
                         return Err(Failure(
                             "--absent is only for a project's folder that came back after it \
@@ -626,7 +614,14 @@ async fn on_register(
                     choice: choice.into(),
                     files: lacking.clone(),
                 });
-                let applied = register.use_folder(id, to, &choices, answer, folder, progress);
+                let settled = Settled {
+                    to,
+                    shown: compared.shown,
+                    choices,
+                    absent: answer,
+                    folder: folder.map(str::to_owned),
+                };
+                let applied = register.use_folder(id, settled, progress);
                 let applied = applied.await?;
                 let settled = match absent {
                     Some(_) if lacking.is_empty() => String::new(),

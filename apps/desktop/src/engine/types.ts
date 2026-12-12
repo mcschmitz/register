@@ -274,6 +274,9 @@ export interface FolderComparison {
   inCommon: boolean;
   /** The kind of project, such as "ableton-live" or "generic". */
   profile: string;
+  /** Identifies the files the comparison read; using the folder passes it back, so a folder
+   * that changed since is compared again. */
+  shown: string;
 }
 
 export interface ChangePreview {
@@ -590,11 +593,13 @@ export interface Engine {
   cancelCompare(register: RegisterId, project: ProjectId): Promise<void>;
   /** Makes the compared folder the project's folder at `targetVersion`: adds what only the
    * shared version has and settles the files that differ by `choices` (keep both without an
-   * entry). Its other files stay as your changes. */
+   * entry). Its other files stay as your changes. `shown` is the comparison's: a folder that
+   * changed since rejects with "changed-since-compared". */
   useFolder(
     register: RegisterId,
     project: ProjectId,
     targetVersion: number,
+    shown: string,
     choices: Record<string, ConflictChoice>,
     absent: AbsentAnswer | null,
     folder: string | null,

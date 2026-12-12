@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::panic::AssertUnwindSafe;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
@@ -7,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use futures::FutureExt;
 
 use super::apply::CRASH_AFTER;
-use super::existing::CLAIM_READ;
+use super::existing::{CLAIM_READ, CLAIM_WAIT};
 use super::operation_tests::{backed_up, expect, project_files};
 use super::tests::{add_song, entry, member, no_progress, rel, write};
 use super::*;
@@ -744,29 +745,23 @@ async fn song_renamed_settled(register: &Register) -> Version {
     v1
 }
 
-/// Compares "Song 2" for `project` while the claim lock is held, runs `meanwhile` once the
-/// comparison has read the folder and waits for the lock, then lets it go on.
-async fn compare_while_claims_wait(
+type ClaimHook = &'static std::thread::LocalKey<std::cell::RefCell<Option<Box<dyn FnOnce()>>>>;
+
+/// Compares "Song 2" for `project`, running `meanwhile` at the point of its claim that `at`
+/// marks: [`CLAIM_WAIT`] or [`CLAIM_READ`].
+async fn compare_at_claim(
     register: &Register,
     project: ProjectId,
     stop: Arc<AtomicBool>,
-    meanwhile: impl FnOnce(),
+    at: ClaimHook,
+    meanwhile: impl FnOnce() + 'static,
 ) -> Result<FolderComparison> {
-    let claims = register.lock_claims().await;
-    let compared = async {
-        let mut copy = register.working_copy(project).await?;
-        let (rules, choices) = (IgnoreRules::default(), Choices::new());
-        let plan = copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop);
-        Ok(plan.await?.comparison().clone())
-    };
-    let release = async {
-        while !compared_read(register) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        meanwhile();
-        drop(claims);
-    };
-    tokio::join!(compared, release).0
+    at.set(Some(Box::new(meanwhile)));
+    let mut copy = register.working_copy(project).await?;
+    let (rules, choices) = (IgnoreRules::default(), Choices::new());
+    let compared = (copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop)).await;
+    at.set(None);
+    Ok(compared?.comparison().clone())
 }
 
 fn compared_read(register: &Register) -> bool {
@@ -776,13 +771,14 @@ fn compared_read(register: &Register) -> bool {
 
 /// Replaces "Song 2" with a folder holding `files`, each with the size and modification time
 /// of the file it replaces.
-fn put_in_place_of_song_2(register: &Register, files: &[(&str, &str)]) {
-    let root = register.root();
+fn put_in_place_of_song_2(root: &Path, files: &[(&str, &str)]) {
     std::fs::rename(root.join("Song 2"), root.join("Song 3")).unwrap();
     for (path, content) in files {
         let before = std::fs::metadata(root.join("Song 3").join(path)).unwrap();
         assert_eq!(before.len(), content.len() as u64);
-        write(register, &format!("Song 2/{path}"), content);
+        let native = root.join("Song 2").join(path);
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, content).unwrap();
         let file = std::fs::File::options()
             .write(true)
             .open(root.join("Song 2").join(path))
@@ -809,7 +805,7 @@ async fn a_folder_put_in_place_of_a_compared_one_is_read_again() {
     assert!(!first.unwrap().reconnected);
 
     put_in_place_of_song_2(
-        &alex,
+        alex.root(),
         &[("Song.als", "set 1"), ("Samples/kick.wav", "kick 1")],
     );
     let compared = compare_renamed(&alex, v1.project, "Song 2", None, false).await;
@@ -825,10 +821,11 @@ async fn a_folder_put_in_place_of_a_compared_one_while_its_claim_waits_is_not_ta
     let (_dir, alex) = member("Alex", &store);
     let v1 = song_renamed_settled(&alex).await;
 
+    let root = alex.root().to_path_buf();
     let stop = Arc::new(AtomicBool::new(false));
-    let compared = compare_while_claims_wait(&alex, v1.project, stop, || {
+    let compared = compare_at_claim(&alex, v1.project, stop, &CLAIM_WAIT, move || {
         put_in_place_of_song_2(
-            &alex,
+            &root,
             &[("Song.als", "set 2"), ("Samples/kick.wav", "kick 2")],
         );
     })
@@ -853,7 +850,7 @@ async fn a_stop_once_the_claim_has_read_the_folder_takes_no_folder() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
-    let compared = compare_with_claim_read(&alex, v1.project, stop, move || {
+    let compared = compare_at_claim(&alex, v1.project, stop, &CLAIM_READ, move || {
         stopping.store(true, std::sync::atomic::Ordering::Relaxed);
     })
     .await;
@@ -862,6 +859,7 @@ async fn a_stop_once_the_claim_has_read_the_folder_takes_no_folder() {
         matches!(compared, Err(VersionsError::Cancelled)),
         "{compared:?}"
     );
+    assert!(!compared_read(&alex));
     let after = status(&alex, v1.project).await;
     assert!(
         matches!(after, Err(VersionsError::FolderNotFound(ref f)) if f == "Song"),
@@ -886,7 +884,7 @@ async fn a_folder_put_in_place_of_one_read_before_is_never_vouched_for_by_saved_
         .unwrap();
 
     put_in_place_of_song_2(
-        &alex,
+        alex.root(),
         &[("Song.als", "set 2"), ("Samples/kick.wav", "kick 2")],
     );
     let compared = compare_renamed(&alex, v1.project, "Song 2", None, false).await;
@@ -894,22 +892,6 @@ async fn a_folder_put_in_place_of_one_read_before_is_never_vouched_for_by_saved_
     let compared = compared.unwrap();
     assert!(!compared.reconnected);
     assert_eq!(compared.plan.conflicts.len(), 2, "{compared:?}");
-}
-
-/// Compares "Song 2" for the project of `register`, running `meanwhile` once the claim has read
-/// the folder again.
-async fn compare_with_claim_read(
-    register: &Register,
-    project: ProjectId,
-    stop: Arc<AtomicBool>,
-    meanwhile: impl FnOnce() + 'static,
-) -> Result<FolderComparison> {
-    CLAIM_READ.set(Some(Box::new(meanwhile)));
-    let mut copy = register.working_copy(project).await?;
-    let (rules, choices) = (IgnoreRules::default(), Choices::new());
-    let compared = (copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop)).await;
-    CLAIM_READ.set(None);
-    Ok(compared?.comparison().clone())
 }
 
 #[tokio::test]
@@ -920,7 +902,7 @@ async fn a_folder_moved_away_while_the_claim_reads_it_is_not_taken() {
     let root = alex.root().to_path_buf();
 
     let stop = Arc::new(AtomicBool::new(false));
-    let compared = compare_with_claim_read(&alex, v1.project, stop, move || {
+    let compared = compare_at_claim(&alex, v1.project, stop, &CLAIM_READ, move || {
         std::fs::rename(root.join("Song 2"), root.join("Song 3")).unwrap();
         std::fs::create_dir_all(root.join("Song 2")).unwrap();
         std::fs::write(root.join("Song 2/notes.txt"), "someone else's").unwrap();
@@ -946,7 +928,7 @@ async fn a_project_whose_folder_is_back_before_the_claim_keeps_it() {
     let root = alex.root().to_path_buf();
 
     let stop = Arc::new(AtomicBool::new(false));
-    let compared = compare_with_claim_read(&alex, v1.project, stop, move || {
+    let compared = compare_at_claim(&alex, v1.project, stop, &CLAIM_READ, move || {
         std::fs::create_dir_all(root.join("Song")).unwrap();
         std::fs::write(root.join("Song/notes.txt"), "notes").unwrap();
     })
@@ -1016,7 +998,7 @@ async fn a_folder_replaced_while_its_claim_waits_is_not_taken() {
     let root = alex.root().to_path_buf();
 
     let stop = Arc::new(AtomicBool::new(false));
-    let compared = compare_while_claims_wait(&alex, v1.project, stop, || {
+    let compared = compare_at_claim(&alex, v1.project, stop, &CLAIM_WAIT, move || {
         std::fs::rename(root.join("Song 2"), root.join("Song 3")).unwrap();
         std::fs::create_dir_all(root.join("Song 2")).unwrap();
         std::fs::write(root.join("Song 2/notes.txt"), "someone else's").unwrap();
@@ -1042,7 +1024,7 @@ async fn a_stop_while_the_claim_waits_takes_no_folder() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stopping = stop.clone();
-    let compared = compare_while_claims_wait(&alex, v1.project, stop, move || {
+    let compared = compare_at_claim(&alex, v1.project, stop, &CLAIM_WAIT, move || {
         stopping.store(true, std::sync::atomic::Ordering::Relaxed);
     })
     .await;

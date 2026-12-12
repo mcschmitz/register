@@ -91,6 +91,11 @@ impl FolderPlan {
     pub fn folder(&self) -> &str {
         &self.prepared.folder
     }
+
+    /// A digest of the files the comparison read in the folder.
+    pub fn shown(&self) -> ContentHash {
+        listing(&self.prepared.local)
+    }
 }
 
 /// The folder a comparison reads and the version it compares it with.
@@ -257,14 +262,6 @@ impl WorkingCopy {
         if !scan.problems.is_empty() {
             return Err(VersionsError::Blocked(scan.problems));
         }
-        if read_all {
-            self.register.keep_compared(Compared {
-                project: self.project,
-                folder: folder.clone(),
-                dir: dir.clone(),
-                cache: scan.cache.clone(),
-            });
-        }
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
         let lacking: BTreeSet<RelPath> = (target.files.iter())
             .filter(|file| !here.contains(&file.path))
@@ -336,6 +333,14 @@ impl WorkingCopy {
             cache: scan.cache,
             target,
         };
+        if read_all && !reconnected {
+            self.register.keep_compared(Compared {
+                project: self.project,
+                folder: prepared.folder.clone(),
+                dir: dir.clone(),
+                cache: prepared.cache.clone(),
+            });
+        }
         let mut comparison = compare(&prepared, own);
         comparison.reconnected = reconnected;
         Ok(FolderPlan {
@@ -416,6 +421,9 @@ pub(super) struct Compared {
 
 #[cfg(test)]
 thread_local! {
+    /// Runs as a claim is about to wait for the claim lock.
+    pub(super) static CLAIM_WAIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
     /// Runs once a claim has read the folder again, as a stop arriving just then.
     pub(super) static CLAIM_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
@@ -460,6 +468,8 @@ impl WorkingCopy {
         read: Read<'_>,
         update: impl FnOnce(&mut StateFile),
     ) -> Result<()> {
+        #[cfg(test)]
+        CLAIM_WAIT.with_borrow_mut(|wait| wait.take().map(|wait| wait()));
         let _claims = self.register.lock_claims().await;
         self.refuse_claimed(folder).await?;
         let stopped = || read.stop.load(Ordering::Relaxed);

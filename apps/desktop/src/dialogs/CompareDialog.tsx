@@ -52,6 +52,7 @@ export function CompareDialog({
           register.id,
           project.id,
           version,
+          comparison.shown,
           choices,
           absent && {
             choice: absent,

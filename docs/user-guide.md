@@ -107,8 +107,10 @@ progress bar (**Stop comparing** leaves the folder as it was), and shows:
 - files that are **different**, where you choose what to keep for each, as when two people
   changed the same file (see below).
 
-Nothing changes until you choose **Use this folder**. Files you already have are not downloaded
-again, even under another name. Afterwards the project is on this computer at that version, and
+Nothing changes until you choose **Use this folder**. If anything in the folder changed after
+the comparison, nothing is used and Register asks you to compare it again, so your choices only
+ever apply to what you saw. Files you already have are not downloaded again, even under another
+name. Afterwards the project is on this computer at that version, and
 what is only yours shows under **Your changes**; share it when you want the others to have it.
 Live Sets change every time they're saved, so a set is usually different even when the music is
 the same: keeping both leaves two sets side by side, and you remove the one you don't need. When

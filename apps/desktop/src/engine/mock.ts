@@ -756,6 +756,7 @@ export class MockEngine implements Engine {
     registerId: string,
     projectId: string,
     targetVersion: number,
+    shown: string,
     choices: Record<string, ConflictChoice>,
     answer: AbsentAnswer | null,
     folder: string | null,
@@ -769,6 +770,12 @@ export class MockEngine implements Engine {
     }
     const absent = answer?.choice ?? null;
     const plan = folderPlan(p, existing, choices, absent, folder);
+    if (plan.comparison.shown !== shown) {
+      throw new EngineError(
+        "changed-since-compared",
+        `The folder “${plan.comparison.folder}” changed after it was compared. Compare it again.`,
+      );
+    }
     const lacking = plan.comparison.onlyShared.map((f) => f.path).join("\n");
     if (answer && plan.comparison.folderReturned && answer.files.join("\n") !== lacking) {
       throw new EngineError(
@@ -1583,6 +1590,7 @@ function folderPlan(
     profile: [...target.files.keys()].some((path) => path.endsWith(".als"))
       ? "ableton-live"
       : "generic",
+    shown: JSON.stringify([...existing].sort().map(([path, file]) => [path, file.content])),
   };
   const result: Files = new Map(existing);
   const written: FileChange[] = [];

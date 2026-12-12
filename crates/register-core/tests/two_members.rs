@@ -79,6 +79,20 @@ fn read(root: &Path, path: &str) -> String {
 
 fn no_progress(_: Progress) {}
 
+/// Using `compared` as shown, with `choices`.
+fn settled(compared: &FolderComparison, choices: &[(&str, ConflictChoice)]) -> Settled {
+    let renamed = compared.folder_returned && compared.folder != "Song";
+    Settled {
+        to: compared.target_version,
+        shown: compared.shown.clone(),
+        choices: (choices.iter())
+            .map(|(path, choice)| (RelPath::new(path).unwrap(), *choice))
+            .collect(),
+        absent: None,
+        folder: renamed.then(|| compared.folder.clone()),
+    }
+}
+
 async fn status(register: &Register, project: ProjectId) -> ProjectStatus {
     let list = register.projects().await.unwrap();
     list.projects
@@ -546,7 +560,7 @@ async fn a_member_who_joins_with_their_own_copy_compares_it_and_shares_on_top() 
     phases.dedup();
     assert_eq!(phases, [Phase::Preparing, Phase::Reading]);
 
-    alex.use_folder(song, 1, &BTreeMap::new(), None, None, &no_progress)
+    alex.use_folder(song, settled(&compared, &[]), &no_progress)
         .await
         .unwrap();
     let detail = alex.project(song).await.unwrap();
@@ -602,9 +616,14 @@ async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
     let totals = Mutex::new(Vec::new());
     let note = |p: Progress| totals.lock().unwrap().push((p.total_files, p.total_bytes));
     let compared = alex.compare_folder(song, None, &note).await;
-    let used = alex
-        .use_folder(song, 1, &BTreeMap::new(), None, None, &note)
-        .await;
+    let settled = Settled {
+        to: 1,
+        shown: String::new(),
+        choices: BTreeMap::new(),
+        absent: None,
+        folder: None,
+    };
+    let used = alex.use_folder(song, settled, &note).await;
 
     assert!(matches!(compared, Err(Error::Link(_))), "{compared:?}");
     assert!(matches!(used, Err(Error::Link(_))), "{used:?}");
@@ -618,7 +637,7 @@ async fn shared_files_a_folders_kind_would_ignore_are_added_and_stay_shared() {
     write(alex.root(), "Song/Song.als", "alex 1");
 
     let compared = alex.compare_folder(song, None, &no_progress).await.unwrap();
-    alex.use_folder(song, 1, &BTreeMap::new(), None, None, &no_progress)
+    alex.use_folder(song, settled(&compared, &[]), &no_progress)
         .await
         .unwrap();
 
@@ -664,8 +683,8 @@ async fn a_folder_back_with_other_files_is_compared_with_the_version_on_this_com
     write(alex.root(), "Song/Song.als", "another copy");
     let back = alex.projects().await.unwrap().projects.remove(0);
     let compared = alex.compare_folder(song, None, &no_progress).await.unwrap();
-    let choices = BTreeMap::from([(RelPath::new("Song.als").unwrap(), ConflictChoice::KeepMine)]);
-    alex.use_folder(song, 1, &choices, None, None, &no_progress)
+    let choices = [("Song.als", ConflictChoice::KeepMine)];
+    alex.use_folder(song, settled(&compared, &choices), &no_progress)
         .await
         .unwrap();
 
@@ -687,7 +706,7 @@ async fn a_kept_copy_of_a_kind_the_folder_ignores_stays_one_of_the_changes_and_i
     write(alex.root(), "Song/take.wav.asd", "alex's analysis");
 
     let compared = alex.compare_folder(song, None, &no_progress).await.unwrap();
-    alex.use_folder(song, 1, &BTreeMap::new(), None, None, &no_progress)
+    alex.use_folder(song, settled(&compared, &[]), &no_progress)
         .await
         .unwrap();
     let detail = alex.project(song).await.unwrap();
@@ -778,8 +797,8 @@ async fn a_folder_under_a_new_name_that_differs_is_compared_and_used_as_chosen()
         .await
         .unwrap();
     let before = status(&kim, beat).await;
-    let choices = BTreeMap::from([(RelPath::new("Beat.als").unwrap(), ConflictChoice::KeepMine)]);
-    kim.use_folder(beat, 1, &choices, None, Some("Beat 2"), &no_progress)
+    let choices = [("Beat.als", ConflictChoice::KeepMine)];
+    kim.use_folder(beat, settled(&compared, &choices), &no_progress)
         .await
         .unwrap();
 
@@ -793,36 +812,39 @@ async fn a_folder_under_a_new_name_that_differs_is_compared_and_used_as_chosen()
 }
 
 #[tokio::test]
-async fn conflicts_left_at_keep_both_keep_both_even_once_the_folder_is_as_it_was_last_read() {
+async fn a_folder_that_changed_after_its_comparison_was_shown_is_compared_again() {
     let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
-    std::fs::rename(folder.path().join("Beat 2"), folder.path().join("Beat")).unwrap();
-    write(folder.path(), "Beat/Beat.als", "beat by kim");
-    assert_eq!(status(&kim, beat).await, ProjectStatus::LocalChanges);
-    std::fs::rename(folder.path().join("Beat"), folder.path().join("Beat 2")).unwrap();
-    assert_eq!(status(&kim, beat).await, ProjectStatus::FolderMissing);
     write(folder.path(), "Beat 2/extra.txt", "extra");
     let compared = kim.compare_folder(beat, Some("Beat 2"), &no_progress).await;
-    assert_eq!(compared.unwrap().conflicts.len(), 1);
+    let compared = compared.unwrap();
+    assert!(compared.conflicts.is_empty() && compared.only_shared.is_empty());
+    // Another comparison takes the register's kept hashes in between.
+    write(folder.path(), "Drums/Beat.als", "another beat");
+    kim.compare_folder(beat, Some("Drums"), &no_progress)
+        .await
+        .unwrap();
 
-    std::fs::remove_file(folder.path().join("Beat 2/extra.txt")).unwrap();
-    kim.use_folder(
-        beat,
-        1,
-        &BTreeMap::new(),
-        None,
-        Some("Beat 2"),
-        &no_progress,
-    )
-    .await
-    .unwrap();
+    std::fs::rename(folder.path().join("Beat 2"), folder.path().join("Beat 3")).unwrap();
+    write(folder.path(), "Beat 2/Beat.als", "someone else's beat");
+    let used = kim
+        .use_folder(beat, settled(&compared, &[]), &no_progress)
+        .await;
 
-    assert_eq!(read(folder.path(), "Beat 2/Beat.als"), "beat");
-    let kept: Vec<_> = std::fs::read_dir(folder.path().join("Beat 2"))
+    assert!(
+        matches!(&used, Err(Error::ChangedSinceCompared(f)) if f == "Beat 2"),
+        "{used:?}"
+    );
+    let names: Vec<_> = std::fs::read_dir(folder.path().join("Beat 2"))
         .unwrap()
-        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert!(kept.contains(&"beat by kim".to_owned()), "{kept:?}");
+    assert_eq!(names, ["Beat.als"]);
+    assert_eq!(
+        read(folder.path(), "Beat 2/Beat.als"),
+        "someone else's beat"
+    );
+    assert_eq!(status(&kim, beat).await, ProjectStatus::FolderMissing);
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! What the engine hands to an application. The JSON form follows the field names of the
 //! desktop app's `src/engine/types.ts`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -428,6 +428,22 @@ pub struct AbsentAnswer {
     pub files: Vec<RelPath>,
 }
 
+/// What the person settled in a comparison of a folder, for
+/// [`Register::use_folder`](super::Register::use_folder).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settled {
+    /// The comparison's `target_version`.
+    pub to: u64,
+    /// The comparison's `shown`, so that the person's decision applies only to what they saw.
+    pub shown: String,
+    /// Choices for the files that differ; those without one keep both.
+    pub choices: BTreeMap<RelPath, ConflictChoice>,
+    pub absent: Option<AbsentAnswer>,
+    /// The folder under a new name a project whose folder is missing was compared with.
+    pub folder: Option<String>,
+}
+
 impl From<AbsentAnswer> for versions::AbsentAnswer {
     fn from(answer: AbsentAnswer) -> Self {
         Self {
@@ -536,6 +552,8 @@ pub struct FolderComparison {
     pub in_common: bool,
     /// The kind of project the shared version is, as `profile::Profile::id` names it.
     pub profile: String,
+    /// Identifies the files the comparison read in the folder, for [`Settled::shown`].
+    pub shown: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

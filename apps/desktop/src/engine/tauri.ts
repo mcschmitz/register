@@ -188,6 +188,7 @@ export class TauriEngine implements Engine {
     register: RegisterId,
     project: string,
     to: number,
+    shown: string,
     choices: Record<string, ConflictChoice>,
     absent: AbsentAnswer | null,
     folder: string | null,
@@ -196,7 +197,7 @@ export class TauriEngine implements Engine {
     return this.change<Applied>(register, "use_folder", {
       register,
       project,
-      settled: { to, choices, absent, folder },
+      settled: { to, shown, choices, absent, folder },
       onProgress: progress(onProgress),
     });
   }

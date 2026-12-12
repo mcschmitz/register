@@ -12,10 +12,10 @@ use unicode_normalization::UnicodeNormalization;
 use super::activity::{Activity, ProjectActivity};
 use super::progress::{OnProgress, Phase, Progress, Reporter};
 use super::view::{
-    AbsentAnswer, AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict,
-    ConflictChoice, FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder,
-    ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored, SharePreview,
-    StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
+    AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict, ConflictChoice,
+    FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder, ProjectDetail, ProjectList,
+    ProjectStatus, ProjectSummary, Restored, Settled, SharePreview, StagedContent,
+    UnreadableProject, UnreadableVersion, VersionInfo, totals,
 };
 use super::{Error, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
@@ -446,6 +446,7 @@ impl Register {
             download_bytes: compared.download.0,
             in_common: compared.in_common,
             profile: profile.id().to_owned(),
+            shown: plan.shown().to_string(),
         })
     }
 
@@ -494,17 +495,24 @@ impl Register {
     /// `choices` (keep both without one). Its other files stay as unshared changes. A file
     /// replaced by the shared one goes to a backup. A folder that came back after it was
     /// missing needs `absent` when it lacks files of the version, and keeps them removed or
-    /// gets them back as chosen; so does `renamed`, the folder a project whose folder is
-    /// missing was compared with, which becomes its folder on this computer.
+    /// gets them back as chosen; so does `folder`, the folder a project whose folder is
+    /// missing was compared with, which becomes its folder on this computer. A folder that no
+    /// longer holds what the comparison `shown` is refused with
+    /// [`Error::ChangedSinceCompared`], changing nothing, to be compared again.
     pub async fn use_folder(
         &self,
         project: ProjectId,
-        to: u64,
-        choices: &BTreeMap<RelPath, ConflictChoice>,
-        absent: Option<AbsentAnswer>,
-        renamed: Option<&str>,
+        settled: Settled,
         on_progress: OnProgress<'_>,
     ) -> Result<Applied> {
+        let Settled {
+            to,
+            shown,
+            choices,
+            absent,
+            folder: renamed,
+        } = settled;
+        let renamed = renamed.as_deref();
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
         copy.connect_only_by_use();
@@ -513,7 +521,7 @@ impl Register {
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let never = Arc::new(AtomicBool::new(false));
-        let choices = engine_choices(choices);
+        let choices = engine_choices(&choices);
         let absent = absent.map(Into::into);
         let plan = match renamed {
             Some(renamed) => {
@@ -527,6 +535,9 @@ impl Register {
                 (copy.compare_folder(Some(to), &choices, absent, &rules, &on_file, never)).await?
             }
         };
+        if plan.shown().to_string() != shown {
+            return Err(Error::ChangedSinceCompared(plan.folder().to_owned()));
+        }
         reporter.expect(Phase::Downloading, written(&plan.comparison().plan));
         let progress = |moved| reporter.transferred(moved);
         let applied = copy.use_folder(plan, &progress).await?;

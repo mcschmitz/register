@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, AbsentAnswer, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice,
-    ErasePreview, FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress,
-    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
-    RelPath, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
-    StorageUsage, TrashRetention, VersionInfo,
+    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
+    FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail,
+    ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored,
+    Settled, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
+    TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -337,16 +337,6 @@ pub fn cancel_compare(
     Ok(())
 }
 
-/// What the person settled in a comparison, for [`use_folder`].
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Settled {
-    to: u64,
-    choices: BTreeMap<RelPath, ConflictChoice>,
-    absent: Option<AbsentAnswer>,
-    folder: Option<String>,
-}
-
 #[tauri::command]
 pub async fn use_folder(
     registers: State<'_, Registers>,
@@ -358,14 +348,7 @@ pub async fn use_folder(
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
     let report = |p| progress.report(p);
-    let Settled {
-        to,
-        choices,
-        absent,
-        folder,
-    } = settled;
-    let applied = open.use_folder(project, to, &choices, absent, folder.as_deref(), &report);
-    let applied = applied.await;
+    let applied = open.use_folder(project, settled, &report).await;
     registers.check(register, project);
     Ok(applied?)
 }

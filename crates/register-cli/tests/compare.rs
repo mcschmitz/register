@@ -102,3 +102,37 @@ fn a_stale_answer_for_a_renamed_folder_neither_connects_nor_changes_it() {
     assert!(listed.contains("folder-missing"), "{listed}");
     assert!(!listed.contains("Renamed"), "{listed}");
 }
+
+#[test]
+fn a_folder_is_used_at_the_version_asked_for() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("Band");
+    let band = folder.to_str().unwrap();
+    let run = |args: &[&str]| register(home.path(), &[&["-C", band], args].concat());
+    let made = register(
+        home.path(),
+        &["create", band, "--name", "Band", "--me", "Mia"],
+    );
+    assert!(made.status.success());
+    let beat = folder.join("Beat");
+    write(&beat.join("Beat.als"), "beat 1");
+    assert!(run(&["add", "Beat", "--message", "first"]).status.success());
+    write(&beat.join("Beat.als"), "beat 2");
+    assert!(
+        run(&["share", "Beat", "--message", "second"])
+            .status
+            .success()
+    );
+    assert!(run(&["free", "Beat"]).status.success());
+    write(&beat.join("Beat.als"), "beat 1");
+
+    let used = run(&["compare", "Beat", "--use", "--to", "1"]);
+
+    assert!(
+        used.status.success(),
+        "{}",
+        String::from_utf8_lossy(&used.stderr)
+    );
+    let status = String::from_utf8(run(&["status", "Beat"]).stdout).unwrap();
+    assert!(status.contains("here: v1"), "{status}");
+}

@@ -565,7 +565,7 @@ async fn on_register(
             let folder = folder.as_deref();
             if *use_folder {
                 // Choices and an answer about missing files apply to what this comparison finds.
-                let compared = register.preview_folder(id, folder, progress).await?;
+                let compared = register.preview_folder(id, *to, folder, progress).await?;
                 let to = match to {
                     Some(to) if *to != compared.target_version => {
                         return Err(Failure(format!(

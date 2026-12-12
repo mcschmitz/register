@@ -812,6 +812,24 @@ async fn a_folder_under_a_new_name_that_differs_is_compared_and_used_as_chosen()
 }
 
 #[tokio::test]
+async fn a_folder_name_that_is_not_directly_in_the_register_is_refused_before_anything_is_counted()
+{
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    write(folder.path(), "Beat 2/inside/Beat.als", "beat");
+
+    let totals = Mutex::new(Vec::new());
+    let note = |p: Progress| totals.lock().unwrap().push(p.total_files);
+    let compared = kim.compare_folder(beat, Some("Beat 2/inside"), &note).await;
+
+    assert!(
+        matches!(&compared, Err(Error::InvalidFolderName { name, .. }) if name == "Beat 2/inside"),
+        "{compared:?}"
+    );
+    assert!(totals.into_inner().unwrap().iter().all(|&t| t == 0));
+}
+
+#[tokio::test]
 async fn a_folder_that_changed_after_its_comparison_was_shown_is_compared_again() {
     let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;

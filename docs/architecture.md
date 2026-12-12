@@ -310,7 +310,8 @@ folder swapped for a link in the microseconds between them is still followed
   kept in memory for that same folder) and is refused (`ChangedSinceCompared`), changing
   nothing, unless it finds exactly what `shown` names, whatever ran in between, so the person's
   answers only ever apply to what they saw; the window then asks to compare again. The command
-  line's `--use` compares and uses in one go, binding the use to that comparison. Then it
+  line's `--use` compares (with the version `--to` names, if any) and uses in one go, binding
+  the use to that comparison. Then it
   carries out its plan like an update: content is staged
   first, copied from any local file with the same hash, so nothing the folder holds under any
   name is downloaded; files that make way go to a backup unless their content is stored; and

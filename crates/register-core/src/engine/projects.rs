@@ -361,31 +361,37 @@ impl Register {
         folder: Option<&str>,
         on_progress: OnProgress<'_>,
     ) -> Result<FolderComparison> {
-        self.comparing(project, folder, true, on_progress).await
+        self.comparing(project, None, folder, true, on_progress)
+            .await
     }
 
-    /// Like [`compare_folder`](Self::compare_folder), but a project's own folder found as it
-    /// was is only reported, never taken as its folder: for checking answers against what the
-    /// folder holds before [`use_folder`](Self::use_folder).
+    /// Like [`compare_folder`](Self::compare_folder), with version `to` (by default the latest)
+    /// for a project not on this computer, but a project's own folder found as it was is never
+    /// taken as its folder: for checking answers against what the folder holds before
+    /// [`use_folder`](Self::use_folder).
     pub async fn preview_folder(
         &self,
         project: ProjectId,
+        to: Option<u64>,
         folder: Option<&str>,
         on_progress: OnProgress<'_>,
     ) -> Result<FolderComparison> {
-        self.comparing(project, folder, false, on_progress).await
+        self.comparing(project, to, folder, false, on_progress)
+            .await
     }
 
     async fn comparing(
         &self,
         project: ProjectId,
+        to: Option<u64>,
         folder: Option<&str>,
         connects: bool,
         on_progress: OnProgress<'_>,
     ) -> Result<FolderComparison> {
         let stop = Arc::new(AtomicBool::new(false));
         self.comparisons().insert(project, stop.clone());
-        let compared = (self.compared(project, folder, connects, on_progress, stop.clone())).await;
+        let compared = self.compared(project, to, folder, connects, on_progress, stop.clone());
+        let compared = compared.await;
         let mut comparing = self.comparisons();
         if comparing
             .get(&project)
@@ -399,6 +405,7 @@ impl Register {
     async fn compared(
         &self,
         project: ProjectId,
+        to: Option<u64>,
         renamed: Option<&str>,
         connects: bool,
         on_progress: OnProgress<'_>,
@@ -409,7 +416,7 @@ impl Register {
         if !connects {
             copy.connect_only_by_use();
         }
-        let (target, folder) = self.compared_with(&copy, None, renamed).await?;
+        let (target, folder) = self.compared_with(&copy, to, renamed).await?;
         let (profile, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
@@ -460,7 +467,7 @@ impl Register {
         renamed: Option<&str>,
     ) -> Result<(Version, std::path::PathBuf)> {
         if let (Some(renamed), Some(base)) = (renamed, copy.checked_out()) {
-            return Ok((base.clone(), self.root().join(renamed)));
+            return Ok((base.clone(), self.new_folder_path(renamed)?));
         }
         if copy.folder_returned().await?
             && let (Some(base), Some(folder)) = (copy.checked_out(), copy.folder())

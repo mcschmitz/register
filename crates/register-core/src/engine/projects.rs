@@ -715,11 +715,13 @@ fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
     (bytes, files)
 }
 
-/// Whether every file of `version` is in `folder` under its name, whatever its content now.
+/// Whether every file of `version` is in `folder` under its name, whatever its content now,
+/// and not reached through a link.
 fn holds_files_of(folder: &Path, version: &Version) -> bool {
     !version.files.is_empty()
         && (version.files.iter()).all(|file| {
-            fs::symlink_metadata(file.path.to_native(folder)).is_ok_and(|m| m.is_file())
+            scan::refuse_links(folder, &file.path).is_ok()
+                && fs::symlink_metadata(file.path.to_native(folder)).is_ok_and(|m| m.is_file())
         })
 }
 

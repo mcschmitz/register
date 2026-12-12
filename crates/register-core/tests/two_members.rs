@@ -383,6 +383,22 @@ async fn downloading_a_project_whose_folder_is_missing_makes_a_new_folder_next_t
 }
 
 #[tokio::test]
+async fn downloading_a_version_without_files_again_makes_its_folder() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    std::fs::rename(folder.path().join("Beat 2"), folder.path().join("Beat")).unwrap();
+    std::fs::remove_file(folder.path().join("Beat/Beat.als")).unwrap();
+    kim.share(beat, "emptied", &no_progress).await.unwrap();
+    std::fs::rename(folder.path().join("Beat"), folder.path().join("Beat 2")).unwrap();
+
+    let applied = kim.download(beat, &no_progress).await.unwrap();
+
+    assert_eq!(applied.version, 2);
+    assert!(folder.path().join("Beat").is_dir());
+    assert_eq!(status(&kim, beat).await, ProjectStatus::UpToDate);
+}
+
+#[tokio::test]
 async fn a_new_folder_holding_the_files_of_a_project_whose_folder_is_missing_names_it() {
     let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
@@ -394,6 +410,43 @@ async fn a_new_folder_holding_the_files_of_a_project_whose_folder_is_missing_nam
         .map(|f| (f.name.as_str(), f.missing_project.as_deref()))
         .collect();
     assert_eq!(offered, [("Beat 2", Some("Beat")), ("Other", None)]);
+}
+
+#[tokio::test]
+async fn files_reached_through_a_link_do_not_make_a_folder_look_like_a_missing_project() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
+    std::fs::remove_dir_all(folder.path().join("Beat 2")).unwrap();
+    write(folder.path(), "Song/Samples/Kick.wav", "kick");
+    kim.share(song_id(&kim).await, "kick", &no_progress)
+        .await
+        .unwrap();
+    std::fs::rename(folder.path().join("Song"), folder.path().join("Song 2")).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::rename(
+        folder.path().join("Song 2/Samples"),
+        elsewhere.path().join("Samples"),
+    )
+    .unwrap();
+    link_folder(
+        &elsewhere.path().join("Samples"),
+        &folder.path().join("Song 2/Samples"),
+    );
+
+    let folders = kim.new_folders().await.unwrap();
+
+    let offered: Vec<_> = (folders.iter())
+        .map(|f| (f.name.as_str(), f.missing_project.as_deref()))
+        .collect();
+    assert_eq!(offered, [("Song 2", None)]);
+}
+
+async fn song_id(register: &Register) -> ProjectId {
+    let list = register.projects().await.unwrap();
+    (list.projects.iter())
+        .find(|p| p.name == "Song")
+        .unwrap()
+        .id
 }
 
 #[tokio::test]

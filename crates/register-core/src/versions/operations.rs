@@ -460,6 +460,11 @@ impl WorkingCopy {
             known: &prepared.known,
         };
         let (backup, placed) = target.apply(&prepared.plan, progress).await?;
+        // A version without files moves nothing in, so nothing else makes the folder.
+        match tokio::fs::create_dir(self.register.root.join(&prepared.folder)).await {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
         step();
         self.record_checked_out(&prepared.folder, version.clone(), placed)
             .await?;

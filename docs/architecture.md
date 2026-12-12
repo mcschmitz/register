@@ -175,9 +175,9 @@ folder swapped for a link in the microseconds between them is still followed
 
   Folders offered for adding are those directly in the register folder that are not projects,
   being added, or named like a project, ignoring case. One that holds every file a project whose
-  folder is missing last had, by path (content is not read), is marked with that project's name:
-  it is most likely that folder renamed or moved, and adding it would share the same files as a
-  second project. An add whose folder went missing fails with the folder's name and keeps its
+  folder is missing last had, by path (content is not read, and a path through a link does not
+  count), is marked with that project's name: it is most likely that folder renamed or moved,
+  and adding it would share the same files as a second project. An add whose folder went missing fails with the folder's name and keeps its
   record, so it can be continued once the folder is back or cancelled.
 
   Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
@@ -193,7 +193,9 @@ folder swapped for a link in the microseconds between them is still followed
   download leaves it). A project whose folder is missing downloads again the same way: once the
   latest version is read and the folder claimed, its local record is forgotten (so a download
   that stops part way leaves an interrupted download, not the old version with files removed),
-  and the new folder is filled. Nothing else changes; a renamed copy stays as it is.
+  and the new folder is filled. Nothing else changes; a renamed copy stays as it is. Download,
+  update and restore make the project folder when it is not there, even for a version without
+  files.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
@@ -281,7 +283,8 @@ folder swapped for a link in the microseconds between them is still followed
   than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
   storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. A project whose folder is missing counts as having no unpublished changes. Checking
+  member. A project whose folder is missing counts as having no unpublished changes; the folder
+  going missing and coming back are both reported to the app, so its window shows them. Checking
   a project after a change reads file metadata only; files whose metadata
   changed are hashed once nobody has modified them for 30 seconds, so files being recorded are
   never read, and until then the project counts as changed. Apps poll the bucket every minute,

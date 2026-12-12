@@ -52,7 +52,8 @@ pub struct FolderComparison {
     pub plan: UpdatePlan,
     /// Bytes and files of content the folder holds under no name, which is downloaded.
     pub download: (u64, u64),
-    /// Whether any file in the folder holds content of the shared version, under any name.
+    /// Whether any file in the folder holds content of the version, under any name, or, for a
+    /// folder that came back, has the name of one of its files: that folder held the project.
     pub in_common: bool,
 }
 
@@ -242,6 +243,7 @@ fn compare(prepared: &Prepared, returned: bool) -> FolderComparison {
         only_shared,
         plan: prepared.update_plan(),
         download,
-        in_common: target.files.iter().any(|file| here.contains(&file.hash)),
+        in_common: (target.files.iter())
+            .any(|file| here.contains(&file.hash) || (returned && local.contains(&file.path))),
     }
 }

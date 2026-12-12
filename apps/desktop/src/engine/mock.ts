@@ -1547,7 +1547,7 @@ function folderPlan(
   }
   for (const [path, theirs] of [...target.files].sort()) {
     const mine = existing.get(path);
-    if (here.has(theirs.content)) comparison.inCommon = true;
+    if (here.has(theirs.content) || (returned && mine)) comparison.inCommon = true;
     const take = () => {
       result.set(path, theirs);
       written.push({ path, kind: mine ? "changed" : "added", sizeBytes: theirs.size });

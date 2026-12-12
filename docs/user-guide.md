@@ -167,7 +167,9 @@ or changed for it until you choose what to do:
   work in it, or choose per file. For files the folder lacks you choose once for all of them:
   bring them back from that version, or keep them removed because you removed them on purpose;
   then sharing removes them for everyone. Nothing changes until you confirm, and nothing is
-  sent.
+  sent. A folder may ask once for a comparison even though nothing in it changed, when you had
+  just changed a file before it went missing; your change then shows as a different file, and
+  **Keep mine for all** is the answer.
 - If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
   latest version goes into a new folder with the project's name; nothing else is touched, so a
   renamed copy stays as it is.

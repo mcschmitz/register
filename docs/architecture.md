@@ -274,7 +274,9 @@ folder swapped for a link in the microseconds between them is still followed
   local). Paths only in that version are the files the folder lacks. Using the folder then needs
   one answer for all of them, refused without it: they come back from the version (written, as
   above), or they were removed on purpose and stay out (not written; afterwards they read as the
-  person's removals). The project stays at the checked-out version; a newer one then shows as
+  person's removals). A file at one of the version's paths counts as something in common
+  with it, whatever its content: the folder held this project. The project stays at the
+  checked-out version; a newer one then shows as
   available as usual. Nothing is uploaded or deleted; files that make way go to a backup unless
   their content is stored.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check

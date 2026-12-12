@@ -161,6 +161,7 @@ async fn files_a_returned_folder_lacks_need_an_answer_before_it_is_used() {
     let used = copy.use_folder(folder, &no_progress).await;
 
     assert!(comparison.returned);
+    assert!(comparison.in_common);
     assert_eq!(comparison.to, 1);
     assert_eq!(
         comparison.only_shared,

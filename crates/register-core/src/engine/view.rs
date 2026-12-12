@@ -510,7 +510,8 @@ pub struct FolderComparison {
     /// At most this much; content found in the folder under any name is copied instead.
     pub download_bytes: u64,
     /// False when no file in the folder holds content of the shared version, under any name,
-    /// as when it is another project with the same name.
+    /// as when it is another project with the same name. A folder that came back counts files
+    /// at the version's paths too.
     pub in_common: bool,
     /// The kind of project the shared version is, as `profile::Profile::id` names it.
     pub profile: String,

@@ -114,7 +114,7 @@ record() { # VERDICT ID SENTENCE [DETAIL]
 # The kind of the last error, never its text: Google's messages can name accounts.
 error_class() {
   local found
-  found=$(grep -o -E "PERMISSION_DENIED|NOT_FOUND|FAILED_PRECONDITION|INVALID_ARGUMENT|ALREADY_EXISTS|UNAUTHENTICATED|RESOURCE_EXHAUSTED|invalid_grant|AccessDenied|PreconditionFailed|HTTPError [0-9]{3}|HTTP [0-9]{3}|Permission '[a-zA-Z0-9.]+'" "$work/err" 2>/dev/null |
+  found=$(grep -o -E "PERMISSION_DENIED|NOT_FOUND|FAILED_PRECONDITION|INVALID_ARGUMENT|ALREADY_EXISTS|UNAUTHENTICATED|RESOURCE_EXHAUSTED|SERVICE_DISABLED|UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL|invalid_grant|invalid_client|unauthorized_client|Invalid JWT Signature|account not found|Could not read json file|timed out|Connection reset|AccessDenied|PreconditionFailed|HTTPError [0-9]{3}|HTTP [0-9]{3}|Permission '[a-zA-Z0-9.]+'" "$work/err" 2>/dev/null |
     awk '!seen[$0]++' 2>/dev/null | head -n 3 | paste -s -d ' ' - || true)
   if grep -q -i 'deny polic' "$work/err" 2>/dev/null; then
     found="$found, by a deny policy"
@@ -122,9 +122,27 @@ error_class() {
   printf '%s' "${found:-unrecognised error}"
 }
 
+# Google's message for the last error, for finding the cause of a stop: your account's address is
+# blanked out, and lines that could carry a key or a token are left out. The message comes from
+# gcloud's error output, never from a key file.
+show_error() {
+  [[ -s "$work/err" ]] || return 0
+  printf '\n%s\n' "Google's own message, to find the cause. It is not part of the block to send back, and it may name the test accounts:"
+  python3 - "$work/err" "$owner" <<'PY'
+import re, sys
+text = open(sys.argv[1], errors="replace").read()
+text = re.sub(re.escape(sys.argv[2]), "<your account>", text, flags=re.IGNORECASE)
+hidden = re.compile(r"PRIVATE KEY|private_key|ya29\.|Bearer|[A-Za-z0-9+/=_-]{60,}")
+lines = [line for line in text.splitlines() if line.strip() and not hidden.search(line)]
+for line in lines[-20:]:
+    print("    " + line)
+PY
+}
+
 # Stops the run when the test project cannot be set up; the trap still cleans up.
 stop() {
   record UNCLEAR SET "$1" "$(error_class)"
+  show_error
   exit 1
 }
 
@@ -187,8 +205,10 @@ activate() { # NAME CONFIG
 check_identity() { # NAME CONFIG
   local active
   active=$(as "$2" auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
-  [[ "$active" == "$(email "$1")" ]] ||
+  if [[ "$active" != "$(email "$1")" ]]; then
+    : >"$work/err"
     stop "A test configuration does not act as test account $1, so its results would mean nothing."
+  fi
 }
 
 # Signs NAME in with its key file, in configuration CONFIG (or NAME). Google can take a minute or

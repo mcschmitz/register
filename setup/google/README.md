@@ -144,7 +144,8 @@ keeps a deleted project for 30 days. If Cloud Shell disconnects first, delete th
 command the script printed at the start. A run takes about 30 to 45 minutes, at most about 90,
 most of it waiting for access changes to apply (it says when it waits), and costs well under a
 cent. Every test account works in a gcloud configuration of its own, and the script stops if one
-does not act as its account, so no test can run as you by mistake. Key files and tokens
+does not act as its account, so no test can run as you by mistake. When setup stops, it also
+shows Google's own message, outside the block to send back, with your address blanked out. Key files and tokens
 stay in a temporary folder and are never printed. At the end it prints a block to send back, with
 the test results and the throwaway project's name.
 

@@ -42,6 +42,14 @@ export function primaryAction(project: ProjectSummary, actions: Actions): Primar
           actions.download(project);
         },
       };
+    case "folder-returned":
+      return {
+        label: `Compare with version ${project.localVersion}`,
+        icon: FolderSearch,
+        run: () => {
+          actions.compare(project);
+        },
+      };
     case "update-available":
     case "local-changes-and-update":
       return {

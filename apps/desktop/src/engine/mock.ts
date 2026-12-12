@@ -1,5 +1,7 @@
 import {
   EngineError,
+  type AbsentAnswer,
+  type AbsentFiles,
   type AddingProject,
   type Applied,
   type AppInfo,
@@ -75,6 +77,9 @@ interface MockProject {
   local: { base: number; files: Files } | null;
   /** The local folder was renamed, moved or deleted; `local` is what it last held. */
   folderMissing?: boolean;
+  /** After it was missing, a folder is at its name again holding these files, which differ
+   * from `local`. Nothing uses it until it's compared. */
+  returned?: Files;
   activity: { member: Member; since: string }[];
   /** The next share loses the race against another member. */
   loseNextShareTo?: Member;
@@ -127,6 +132,8 @@ export interface MockOptions {
   simulateOthers?: boolean;
   /** A downloaded project's folder was renamed. */
   missingFolder?: boolean;
+  /** A downloaded project's folder was missing and came back with other files. */
+  returnedFolder?: boolean;
 }
 
 const INVITED_REGISTER = "Spring Catalogue";
@@ -157,6 +164,7 @@ export class MockEngine implements Engine {
     this.registers = demo ? demoRegisters() : [];
     if (demo && options.simulateOthers) this.simulateOthers();
     if (demo && options.missingFolder) this.renameAFolder();
+    if (demo && options.returnedFolder) this.returnAFolder();
     this.unavailable = demo
       ? [
           {
@@ -499,7 +507,7 @@ export class MockEngine implements Engine {
       publishedAt: p.versions[number - 1]?.createdAt ?? now(),
       reason: "it was shared by a newer version of Register",
     }));
-    const seen = p.folderMissing ? null : p.local;
+    const seen = p.folderMissing || p.returned ? null : p.local;
     const localFileChanges = seen ? diff(versionFiles(p, seen.base), seen.files) : [];
     return this.settle({
       ...projectSummary(register, p),
@@ -540,6 +548,21 @@ export class MockEngine implements Engine {
       sizeBytes: [...files.values()].reduce((total, f) => total + f.size, 0),
       files,
     });
+  }
+
+  /** "Northern Lights" was missing and came back as an older copy with an edited project file,
+   * a note of its own and without the latest version's newest file. */
+  private returnAFolder() {
+    const p = this.registers[0]?.projects.find((project) => project.name === "Northern Lights");
+    if (!p?.local) return;
+    const files = new Map(p.local.files);
+    const paths = [...files.keys()].sort();
+    const edited = paths.find((path) => /\.(als|indd|prproj)$/.test(path)) ?? paths[0];
+    const lacking = paths.filter((path) => path !== edited).at(-1);
+    if (edited) files.set(edited, file((files.get(edited)?.size ?? 0) + 40_000, "copy"));
+    if (lacking) files.delete(lacking);
+    files.set("Notes from the trip.txt", file(4_000, "copy"));
+    p.returned = files;
   }
 
   previewAddProject(registerId: string, folderName: string): Promise<SharePreview> {
@@ -678,8 +701,8 @@ export class MockEngine implements Engine {
     onProgress: OnProgress,
   ): Promise<FolderComparison> {
     const p = this.project(registerId, projectId);
-    const existing = p.existing;
-    if (p.local || !existing) {
+    const existing = p.returned ?? p.existing;
+    if ((p.local && !p.returned) || !existing) {
       throw new EngineError("folder-not-found", `There’s no folder “${p.name}” to compare.`);
     }
     this.stopComparing.delete(projectId);
@@ -698,7 +721,13 @@ export class MockEngine implements Engine {
       onProgress({ phase: "reading", doneBytes, totalBytes, doneFiles, totalFiles });
       await this.wait(120);
     }
-    return folderPlan(p, existing, {}).comparison;
+    const comparison = folderPlan(p, existing, {}, null).comparison;
+    if (p.returned && p.local && diff(p.local.files, p.returned).length === 0) {
+      p.returned = undefined;
+      this.changed(registerId);
+      return { ...comparison, reconnected: true };
+    }
+    return comparison;
   }
 
   cancelCompare(_registerId: string, projectId: string): Promise<void> {
@@ -711,17 +740,34 @@ export class MockEngine implements Engine {
     projectId: string,
     targetVersion: number,
     choices: Record<string, ConflictChoice>,
+    answer: AbsentAnswer | null,
     onProgress: OnProgress,
   ): Promise<Applied> {
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
-    if (p.local || !p.existing) {
+    const existing = p.returned ?? p.existing;
+    if ((p.local && !p.returned) || !existing) {
       throw new EngineError("already-downloaded", "This project is already on this computer.");
     }
-    const plan = folderPlan(p, p.existing, choices);
+    const absent = answer?.choice ?? null;
+    const plan = folderPlan(p, existing, choices, absent);
+    const lacking = plan.comparison.onlyShared.map((f) => f.path).join("\n");
+    if (answer && plan.comparison.folderReturned && answer.files.join("\n") !== lacking) {
+      throw new EngineError(
+        "absent-files-changed",
+        "The files missing from the folder changed since it was compared. Compare it again.",
+      );
+    }
+    if (plan.comparison.folderReturned && plan.comparison.onlyShared.length > 0 && !absent) {
+      throw new EngineError(
+        "absent-files-not-chosen",
+        "Choose whether the files missing from the folder come back or stay removed.",
+      );
+    }
     await this.transfer("downloading", plan.written, onProgress);
     p.local = { base: targetVersion, files: plan.result };
     p.existing = undefined;
+    p.returned = undefined;
     const backup = this.backup(register, p, plan.backedUp);
     this.changed(registerId);
     return { version: targetVersion, backup };
@@ -1317,6 +1363,7 @@ function statusOf(p: MockProject): ProjectStatus {
   if (latestVersion(p).deleted) return "in-trash";
   if (!p.local) return "not-downloaded";
   if (p.folderMissing) return "folder-missing";
+  if (p.returned) return "folder-returned";
   const changed = diff(versionFiles(p, p.local.base), p.local.files).length > 0;
   const behind = p.local.base < latestVersion(p).number;
   if (changed && behind) return "local-changes-and-update";
@@ -1329,7 +1376,9 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
   const latest = latestVersion(p);
   const status = statusOf(p);
   const changes =
-    p.local && !p.folderMissing ? diff(versionFiles(p, p.local.base), p.local.files) : [];
+    p.local && !p.folderMissing && !p.returned
+      ? diff(versionFiles(p, p.local.base), p.local.files)
+      : [];
   return {
     id: p.id,
     name: p.name,
@@ -1473,11 +1522,21 @@ function updatePlan(p: MockProject, target: number, choices: Record<string, Conf
   return { preview, result };
 }
 
-/** The folder `existing` read as the latest version plus the person's own changes. */
-function folderPlan(p: MockProject, existing: Files, choices: Record<string, ConflictChoice>) {
-  const target = latestVersion(p);
+/** The folder `existing` read as the latest version plus the person's own changes; a folder
+ * that came back is read against the version this computer had. */
+function folderPlan(
+  p: MockProject,
+  existing: Files,
+  choices: Record<string, ConflictChoice>,
+  absent: AbsentFiles | null,
+) {
+  const returned = Boolean(p.returned && p.local);
+  const target =
+    (returned && p.versions.find((v) => v.number === p.local?.base)) || latestVersion(p);
   const comparison: FolderComparison = {
     targetVersion: target.number,
+    folderReturned: returned,
+    reconnected: false,
     same: [],
     onlyShared: [],
     onlyHere: [],
@@ -1497,7 +1556,7 @@ function folderPlan(p: MockProject, existing: Files, choices: Record<string, Con
   }
   for (const [path, theirs] of [...target.files].sort()) {
     const mine = existing.get(path);
-    if (here.has(theirs.content)) comparison.inCommon = true;
+    if (here.has(theirs.content) || (returned && mine)) comparison.inCommon = true;
     const take = () => {
       result.set(path, theirs);
       written.push({ path, kind: mine ? "changed" : "added", sizeBytes: theirs.size });
@@ -1507,7 +1566,7 @@ function folderPlan(p: MockProject, existing: Files, choices: Record<string, Con
       comparison.same.push({ path, sizeBytes: theirs.size });
     } else if (!mine) {
       comparison.onlyShared.push({ path, sizeBytes: theirs.size });
-      take();
+      if (!returned || absent !== "keep-removed") take();
     } else {
       const choice = choices[path] ?? "keep-both";
       const copy = choice === "keep-both" ? conflictName(path, target.author.name) : null;

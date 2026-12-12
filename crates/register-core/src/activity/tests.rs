@@ -306,6 +306,35 @@ async fn a_folder_without_changes_going_missing_and_coming_back_is_reported_both
 }
 
 #[tokio::test]
+async fn a_folder_back_with_other_files_counts_as_unchanged_until_compared() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    tracker.poll(Utc::now()).await;
+    check(&mut tracker, project, Utc::now()).await;
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    check(&mut tracker, project, Utc::now()).await;
+
+    write_at(&alex, "Song/Song.als", "someone else's", an_hour_ago());
+    let back = check(&mut tracker, project, Utc::now()).await;
+
+    assert!(
+        matches!(
+            &back[..],
+            [Update::LocalChanges {
+                has_changes: false,
+                ..
+            }]
+        ),
+        "{back:?}"
+    );
+    assert_eq!(working_on(&store, project).await, Vec::<String>::new());
+    let changed = alex.root().join("Song/Song.als");
+    assert_eq!(tracker.folders.project_of(&changed), Some(project));
+}
+
+#[tokio::test]
 async fn a_file_being_written_counts_as_changed_without_being_read() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
@@ -482,6 +511,7 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
         has_changes: false,
         settled: true,
         missing: false,
+        returned: false,
         rules: Ableton.ignore_rules(),
     };
     folders.set(project, Some(&inspection));

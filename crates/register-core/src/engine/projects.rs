@@ -12,10 +12,10 @@ use unicode_normalization::UnicodeNormalization;
 use super::activity::{Activity, ProjectActivity};
 use super::progress::{OnProgress, Phase, Progress, Reporter};
 use super::view::{
-    AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict, ConflictChoice,
-    FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder, ProjectDetail, ProjectList,
-    ProjectStatus, ProjectSummary, Restored, SharePreview, StagedContent, UnreadableProject,
-    UnreadableVersion, VersionInfo, totals,
+    AbsentAnswer, AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict,
+    ConflictChoice, FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder,
+    ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored, SharePreview,
+    StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
 };
 use super::{Error, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
@@ -322,8 +322,10 @@ impl Register {
     }
 
     /// Reads every file of the folder named after a project that is not on this computer and
-    /// compares it with the latest version, changing nothing. Conflicts keep both files in what
-    /// it shows. [`cancel_compare`](Self::cancel_compare) stops it with [`Error::Cancelled`].
+    /// compares it with the latest version, changing nothing. For a project whose folder came
+    /// back differing after it was missing, compares that folder with the version on this
+    /// computer instead. Conflicts keep both files in what it shows.
+    /// [`cancel_compare`](Self::cancel_compare) stops it with [`Error::Cancelled`].
     pub async fn compare_folder(
         &self,
         project: ProjectId,
@@ -350,14 +352,13 @@ impl Register {
     ) -> Result<FolderComparison> {
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
-        let latest = (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
-        let target = self.versions.read_version(project, latest).await?;
-        let folder = self.root().join(&target.name);
+        let (target, folder) = self.compared_with(&copy, None).await?;
         let (profile, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
-        let plan =
-            (copy.compare_folder(Some(latest), &Choices::new(), &rules, &on_file, stop)).await?;
+        let choices = Choices::new();
+        let to = Some(target.number);
+        let plan = (copy.compare_folder(to, &choices, None, &rules, &on_file, stop)).await?;
         let compared = plan.comparison();
         let conflicts = (compared.plan.conflicts.iter())
             .map(|conflict| Conflict {
@@ -371,14 +372,39 @@ impl Register {
             .collect();
         Ok(FolderComparison {
             target_version: compared.to,
+            folder_returned: compared.returned,
+            reconnected: compared.reconnected,
             same: ComparedFile::list(&compared.same),
-            only_shared: ComparedFile::list(&compared.plan.changes.added),
+            only_shared: ComparedFile::list(&compared.only_shared),
             only_here: ComparedFile::list(&compared.only_here),
             conflicts,
             download_bytes: compared.download.0,
             in_common: compared.in_common,
             profile: profile.id().to_owned(),
         })
+    }
+
+    /// The version a folder is compared with, `to` or else the latest, and the folder: the
+    /// project's own when it came back after it was missing, compared with the version on this
+    /// computer.
+    async fn compared_with(
+        &self,
+        copy: &WorkingCopy,
+        to: Option<u64>,
+    ) -> Result<(Version, std::path::PathBuf)> {
+        if copy.folder_returned().await?
+            && let (Some(base), Some(folder)) = (copy.checked_out(), copy.folder())
+        {
+            return Ok((base.clone(), folder));
+        }
+        let project = copy.project();
+        let to = match to {
+            Some(to) => to,
+            None => (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?,
+        };
+        let target = self.versions.read_version(project, to).await?;
+        let folder = self.root().join(&target.name);
+        Ok((target, folder))
     }
 
     /// Stops [`compare_folder`](Self::compare_folder) for the project, if it is running.
@@ -397,24 +423,28 @@ impl Register {
     /// Makes the compared folder the project's folder at version `to`, the `target_version` a
     /// comparison showed: adds the shared files it lacks and settles the files that differ by
     /// `choices` (keep both without one). Its other files stay as unshared changes. A file
-    /// replaced by the shared one goes to a backup.
+    /// replaced by the shared one goes to a backup. A folder that came back after it was
+    /// missing needs `absent` when it lacks files of the version, and keeps them removed or
+    /// gets them back as chosen.
     pub async fn use_folder(
         &self,
         project: ProjectId,
         to: u64,
         choices: &BTreeMap<RelPath, ConflictChoice>,
+        absent: Option<AbsentAnswer>,
         on_progress: OnProgress<'_>,
     ) -> Result<Applied> {
         let reporter = Reporter::new(on_progress);
         let mut copy = self.versions.working_copy(project).await?;
-        let target = self.versions.read_version(project, to).await?;
-        let folder = self.root().join(&target.name);
+        let (target, folder) = self.compared_with(&copy, Some(to)).await?;
         let (_, rules) = holding(&folder, &target.files);
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let never = Arc::new(AtomicBool::new(false));
         let choices = engine_choices(choices);
-        let plan = (copy.compare_folder(Some(to), &choices, &rules, &on_file, never)).await?;
+        let absent = absent.map(Into::into);
+        let plan = copy.compare_folder(Some(to), &choices, absent, &rules, &on_file, never);
+        let plan = plan.await?;
         reporter.expect(Phase::Downloading, written(&plan.comparison().plan));
         let progress = |moved| reporter.transferred(moved);
         let applied = copy.use_folder(plan, &progress).await?;
@@ -589,11 +619,15 @@ impl Register {
     async fn summary(&self, copy: &mut WorkingCopy) -> Result<(ProjectSummary, Status)> {
         let mut folder = copy.folder();
         let rules = folder.as_deref().map(rules_for).unwrap_or_default();
-        let (mut missing, mut link) = (false, None);
+        let (mut missing, mut link, mut returned) = (false, None, false);
         let status = match copy.status(&rules).await {
             Ok(status) => status,
             Err(VersionsError::Link(found)) => {
                 link = Some(found);
+                self.status_without_folder(copy).await?
+            }
+            Err(VersionsError::FolderReturned(_)) => {
+                returned = true;
                 self.status_without_folder(copy).await?
             }
             Err(VersionsError::FolderNotFound(_)) if copy.folder_missing().await? => {
@@ -617,6 +651,7 @@ impl Register {
             _ if latest.deleted => ProjectStatus::InTrash,
             _ if link.is_some() => ProjectStatus::FolderUnavailable,
             _ if missing => ProjectStatus::FolderMissing,
+            _ if returned => ProjectStatus::FolderReturned,
             ProjectState::NotDownloaded => ProjectStatus::NotDownloaded,
             ProjectState::UpToDate => ProjectStatus::UpToDate,
             ProjectState::LocalChanges => ProjectStatus::LocalChanges,

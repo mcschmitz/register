@@ -134,6 +134,17 @@ pub enum Error {
     /// A choice names a path that is not different in the compared folder.
     #[error("{0:?} is not one of the files that differ; compare the folder again")]
     ChoiceNotCompared(RelPath),
+    #[error(
+        "the folder {0:?} is back but differs from the version on this computer; compare it \
+         with that version first"
+    )]
+    FolderReturned(String),
+    #[error("choose whether the files the folder lacks come back or stay removed")]
+    AbsentFilesNotChosen,
+    #[error("the files the folder lacks changed since it was compared; compare it again")]
+    AbsentFilesChanged,
+    #[error("the folder was compared with another version; compare it again")]
+    ComparedWithOtherVersion,
     #[error("the project has changes that are not shared")]
     UnsharedChanges,
     /// `path` is relative to the register folder.
@@ -261,6 +272,10 @@ impl From<VersionsError> for Error {
             E::OlderThanCheckedOut { to, checked_out } => Self::OlderThanLocal { to, checked_out },
             E::FolderInUse(folder) => Self::FolderNotEmpty(folder),
             E::NotCompared(path) => Self::ChoiceNotCompared(path),
+            E::FolderReturned(folder) => Self::FolderReturned(folder),
+            E::AbsentNotChosen => Self::AbsentFilesNotChosen,
+            E::AbsentChanged => Self::AbsentFilesChanged,
+            E::ComparedWithOtherVersion => Self::ComparedWithOtherVersion,
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },
             E::Link(path) => Self::Link(path),

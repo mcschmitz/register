@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
+  type AbsentAnswer,
   type AddingProject,
   EngineError,
   type Applied,
@@ -160,8 +161,9 @@ export class TauriEngine implements Engine {
     });
   }
 
+  /** Changes nothing, except that a folder that came back as it was is the project's again. */
   compareFolder(register: RegisterId, project: string, onProgress: OnProgress) {
-    return call<FolderComparison>("compare_folder", {
+    return this.change<FolderComparison>(register, "compare_folder", {
       register,
       project,
       onProgress: progress(onProgress),
@@ -177,6 +179,7 @@ export class TauriEngine implements Engine {
     project: string,
     to: number,
     choices: Record<string, ConflictChoice>,
+    absent: AbsentAnswer | null,
     onProgress: OnProgress,
   ) {
     return this.change<Applied>(register, "use_folder", {
@@ -184,6 +187,7 @@ export class TauriEngine implements Engine {
       project,
       to,
       choices,
+      absent,
       onProgress: progress(onProgress),
     });
   }

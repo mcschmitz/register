@@ -7,8 +7,8 @@ use std::sync::atomic::AtomicBool;
 use super::state::{self, StateFile};
 use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
-use crate::model::{FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
+use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
+use crate::scan::{self, Diff, Glance, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
 use crate::store::{Progress, StoreError, keys};
 
 /// Exclusive use of one project's local copy, until dropped.
@@ -52,6 +52,7 @@ impl Register {
             _lock: lock,
         };
         copy.resolve().await?;
+        copy.note_gone().await?;
         Ok(copy)
     }
 }
@@ -88,6 +89,40 @@ impl WorkingCopy {
         }
     }
 
+    /// Whether the folder was found missing and a folder is at its name again that no check has
+    /// found as it was. Such a folder is compared before anything uses it; until then
+    /// [`scan`](Self::scan) refuses it with [`VersionsError::FolderReturned`].
+    pub async fn folder_returned(&self) -> Result<bool> {
+        match &self.state {
+            Some(state) if state.gone && state.checked_out.is_some() => {
+                Ok(!is_missing(&self.register.root, &state.folder).await?)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Remembers, across restarts, that the folder was missing, so that a folder appearing at
+    /// its name later is not taken for it unseen.
+    async fn note_gone(&mut self) -> Result<()> {
+        let Some(state) = &self.state else {
+            return Ok(());
+        };
+        if state.gone || state.checked_out.is_none() {
+            return Ok(());
+        }
+        if matches!(
+            is_missing(&self.register.root, &state.folder).await,
+            Ok(true)
+        ) {
+            self.state_mut()?.gone = true;
+            // Unrecorded, as on a read-only drive, the folder is noticed as it was before.
+            if self.save().await.is_err() {
+                self.state_mut()?.gone = false;
+            }
+        }
+        Ok(())
+    }
+
     /// Records that `folder` now holds `version`, as after a download or update. A publish
     /// that has not been settled yet is forgotten.
     pub async fn set_checked_out(&mut self, folder: &str, version: Version) -> Result<()> {
@@ -112,6 +147,8 @@ impl WorkingCopy {
                 state.cache.extend(placed);
                 state.check_out(version);
                 state.publishing = None;
+                state.gone = false;
+                state.seen = None;
             }
             None => {
                 self.state = Some(StateFile {
@@ -120,6 +157,8 @@ impl WorkingCopy {
                     publishing: None,
                     cache: placed,
                     kept: BTreeSet::new(),
+                    gone: false,
+                    seen: None,
                 });
             }
         }
@@ -158,18 +197,75 @@ impl WorkingCopy {
 
     /// Scans the project folder away from the async runtime and keeps the new scan cache. The
     /// [tracked](Self::tracked) files are listed even where `rules` would ignore them.
+    ///
+    /// A folder that came back after it was missing is used only when its metadata alone shows
+    /// it as it was (see [`as_it_was`](Self::as_it_was)); otherwise this fails with
+    /// [`VersionsError::FolderReturned`] without reading any file.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
         let rules = rules.keeping(&self.tracked()?);
         let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
         let path = self.register.root.join(&state.folder);
+        if state.gone {
+            self.check_returned(path.clone(), &rules).await?;
+        }
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
         let scan = scan_folder(path, &state.folder, &rules, state.cache.clone()).await?;
+        let seen = scan.problems.is_empty().then(|| listing(&scan.files));
         if let Some(state) = self.state.as_mut()
-            && state.cache != scan.cache
+            && (state.cache != scan.cache || state.seen != seen)
         {
             state.cache = scan.cache.clone();
+            state.seen = seen;
             self.save().await?;
         }
         Ok(scan)
+    }
+
+    async fn check_returned(&mut self, path: PathBuf, rules: &IgnoreRules) -> Result<()> {
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
+        let folder = state.folder.clone();
+        let (rules, cache) = (rules.clone(), state.cache.clone());
+        let glanced = tokio::task::spawn_blocking(move || {
+            scan::refuse_link(&path)?;
+            scan::glance(&path, &rules, &cache)
+        })
+        .await
+        .map_err(io::Error::other)?;
+        let known = match glanced {
+            Ok(Glance::Known(files)) => files,
+            Ok(Glance::Unknown { .. }) => return Err(VersionsError::FolderReturned(folder)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(VersionsError::FolderNotFound(folder));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if !self.as_it_was(&known) {
+            return Err(VersionsError::FolderReturned(folder));
+        }
+        self.reconnect().await;
+        Ok(())
+    }
+
+    /// Whether a folder that came back holds the checked-out version's files, or exactly the
+    /// files, with the same content, that the last complete scan before it went missing found.
+    pub(super) fn as_it_was(&self, files: &[FileEntry]) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            state
+                .checked_out
+                .as_ref()
+                .is_some_and(|base| base.files == files)
+                || state.seen.is_some_and(|seen| seen == listing(files))
+        })
+    }
+
+    /// Takes the folder at the record's name as the project's again. Where the record cannot be
+    /// written, as on a read-only drive, the next check decides again.
+    pub(super) async fn reconnect(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.gone = false;
+        }
+        let _ = self.save().await;
+        self.register.keep_compared_cache(self.project, None);
     }
 
     pub async fn status(&mut self, rules: &IgnoreRules) -> Result<Status> {
@@ -311,6 +407,8 @@ impl WorkingCopy {
             publishing: None,
             cache,
             kept: BTreeSet::new(),
+            gone: false,
+            seen: None,
         });
         match self.commit(version).await? {
             PublishOutcome::Published(version) => Ok(version),
@@ -367,6 +465,19 @@ impl WorkingCopy {
     }
 }
 
+/// A digest of a folder's files: their paths, sizes and content.
+pub(super) fn listing(files: &[FileEntry]) -> ContentHash {
+    let mut bytes = Vec::new();
+    for file in files {
+        bytes.extend_from_slice(file.path.as_str().as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&file.size.to_le_bytes());
+        bytes.extend_from_slice(file.hash.to_string().as_bytes());
+        bytes.push(b'\n');
+    }
+    ContentHash::of(&bytes)
+}
+
 /// See [`WorkingCopy::folder_missing`].
 async fn is_missing(root: &Path, folder: &str) -> io::Result<bool> {
     if tokio::fs::symlink_metadata(root.join(LOCAL_DIR))
@@ -383,14 +494,17 @@ async fn is_missing(root: &Path, folder: &str) -> io::Result<bool> {
 }
 
 impl Register {
-    /// The version each project whose folder is missing last had on this computer. Reads the
-    /// local records without waiting for operations that use the projects.
+    /// The version each project whose folder is missing last had on this computer, noting for
+    /// each, under its lock, that its folder was found missing.
     pub async fn missing_folders(&self) -> Result<Vec<Version>> {
         let mut missing = Vec::new();
-        for state in state::readable_states(&self.root).await? {
+        for (project, state) in state::readable_states(&self.root).await? {
             if let Some(version) = state.checked_out
                 && is_missing(&self.root, &state.folder).await?
             {
+                // Taking the project notes, under its lock, that the folder was found missing.
+                // Nothing keeps a project whose folder is missing busy for long.
+                drop(self.working_copy(project).await?);
                 missing.push(version);
             }
         }

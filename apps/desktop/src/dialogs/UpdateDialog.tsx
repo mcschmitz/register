@@ -179,19 +179,38 @@ export function names(conflicts: Conflict[]) {
   return new Intl.ListFormat(undefined, { type: "conjunction" }).format(unique);
 }
 
-function choiceText(choice: ConflictChoice, conflict: Conflict, file: string): string {
-  const theirs = conflict.theirs.name;
+/** How the other side's file is named in a sentence, such as "Alex’s version". */
+export interface TheirSide {
+  file: (conflict: Conflict) => string;
+  /** The same, where "version" was just said. */
+  short: (conflict: Conflict) => string;
+  choice: (conflict: Conflict) => string;
+}
+
+const sharedBy: TheirSide = {
+  file: (conflict) => `${conflict.theirs.name}’s version`,
+  short: (conflict) => `${conflict.theirs.name}’s`,
+  choice: (conflict) => `Use ${conflict.theirs.name}’s`,
+};
+
+function choiceText(
+  choice: ConflictChoice,
+  conflict: Conflict,
+  file: string,
+  side: TheirSide,
+): string {
+  const theirs = side.file(conflict);
   const copy = conflict.copy ? splitPath(conflict.copy)[0] : null;
   switch (choice) {
     case "keep-both":
-      if (conflict.mineModifiedAt === null) return `${theirs}’s version comes back as “${file}”.`;
+      if (conflict.mineModifiedAt === null) return `${theirs} comes back as “${file}”.`;
       if (conflict.theirsSizeBytes === null)
         return `Your version stays, renamed${copy ? ` to “${copy}”` : ""}.`;
-      return `${theirs}’s version takes the name “${file}”. Yours stays next to it${copy ? ` as “${copy}”` : ""}.`;
+      return `${theirs} takes the name “${file}”. Yours stays next to it${copy ? ` as “${copy}”` : ""}.`;
     case "keep-mine":
-      return `Your version stays. ${theirs}’s is still in the version history.`;
+      return `Your version stays. ${side.short(conflict)} is still in the version history.`;
     case "take-theirs":
-      return `${theirs}’s version replaces yours. Yours is put aside under Backups.`;
+      return `${theirs} replaces yours. Yours is put aside under Backups.`;
   }
 }
 
@@ -210,12 +229,14 @@ export function ConflictChoices({
   onChange,
   intro,
   explain = whatHappened,
+  side = sharedBy,
 }: {
   conflicts: Conflict[];
   choices: Record<string, ConflictChoice>;
   onChange: (path: string, choice: ConflictChoice) => void;
   intro?: ReactNode;
   explain?: (conflict: Conflict) => string;
+  side?: TheirSide;
 }) {
   return (
     <>
@@ -229,11 +250,10 @@ export function ConflictChoices({
       {conflicts.map((conflict) => {
         const [name, folder] = splitPath(conflict.path);
         const selected = choices[conflict.path] ?? "keep-both";
-        const theirs = conflict.theirs.name;
         const options: [ConflictChoice, string][] = [
           ["keep-both", "Keep both"],
           ["keep-mine", "Keep mine"],
-          ["take-theirs", `Use ${theirs}’s`],
+          ["take-theirs", side.choice(conflict)],
         ];
         return (
           <fieldset key={conflict.path} className="conflict">
@@ -259,7 +279,7 @@ export function ConflictChoices({
                       {label}
                       {value === "keep-both" && <span className="muted"> (safest)</span>}
                     </strong>
-                    <span className="muted small">{choiceText(value, conflict, name)}</span>
+                    <span className="muted small">{choiceText(value, conflict, name, side)}</span>
                   </span>
                 </label>
               ))}

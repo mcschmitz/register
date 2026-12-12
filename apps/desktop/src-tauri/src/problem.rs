@@ -321,6 +321,28 @@ impl From<Error> for Problem {
                      again."
                 ),
             ),
+            E::FolderReturned(folder) => (
+                "folder-returned",
+                format!(
+                    "The folder “{folder}” is back, but it isn’t what this computer had. Compare \
+                     it on the project’s page first."
+                ),
+            ),
+            E::AbsentFilesChanged => (
+                "absent-files-changed",
+                "The files missing from the folder changed since it was compared. Compare it \
+                 again."
+                    .to_owned(),
+            ),
+            E::AbsentFilesNotChosen => (
+                "absent-files-not-chosen",
+                "Choose whether the files missing from the folder come back or stay removed."
+                    .to_owned(),
+            ),
+            E::ComparedWithOtherVersion => (
+                "compared-with-other-version",
+                "The folder was compared with another version. Compare it again.".to_owned(),
+            ),
             E::UnsharedChanges => (
                 "unshared-changes",
                 "This project has changes nobody else has yet. Share them first, or choose to \

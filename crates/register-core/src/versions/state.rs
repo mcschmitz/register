@@ -9,7 +9,7 @@ use ulid::Ulid;
 
 use super::{Result, VersionsError, project_name};
 use crate::access::{LOCAL_DIR, resolves_into_local_dir};
-use crate::model::{ProjectId, RelPath, Version};
+use crate::model::{ContentHash, ProjectId, RelPath, Version};
 use crate::scan::ScanCache;
 
 /// `projects/<id>.json` in the register's local folder.
@@ -30,6 +30,15 @@ pub(super) struct StateFile {
     /// whatever the ignore rules say, like the checked-out version's files.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub kept: BTreeSet<RelPath>,
+    /// The folder was found missing. Until a check finds a folder at its name as it was, that
+    /// folder is compared with the checked-out version before anything uses it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+    /// The files the last scan without problems found, as [`listing`](super::working_copy::listing):
+    /// unlike the cache, it covers every file, also those modified too recently to be cached.
+    /// Cleared by operations that change the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<ContentHash>,
 }
 
 impl StateFile {
@@ -186,11 +195,11 @@ pub(super) async fn folders(root: &Path, except: Option<ProjectId>) -> Result<Ve
 }
 
 /// Every project with local state that can be read.
-pub(super) async fn readable_states(root: &Path) -> Result<Vec<StateFile>> {
+pub(super) async fn readable_states(root: &Path) -> Result<Vec<(ProjectId, StateFile)>> {
     let mut found = Vec::new();
     for project in ids::<StateFile>(root).await? {
         if let Ok(Some(state)) = read(root, project).await {
-            found.push(state);
+            found.push((project, state));
         }
     }
     Ok(found)

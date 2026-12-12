@@ -72,7 +72,10 @@ export type ProjectStatus =
   | "local-changes-and-update"
   | "in-trash"
   | "folder-unavailable"
-  | "folder-missing";
+  | "folder-missing"
+  /** The folder was missing and a folder is at its name again that isn't what this computer
+   * had. Nothing uses it until it's compared with `localVersion`. */
+  | "folder-returned";
 
 export interface ChangeCounts {
   added: number;
@@ -235,12 +238,29 @@ export interface ComparedFile {
   sizeBytes: number;
 }
 
+/** What happens to the files a folder that came back lacks. */
+export type AbsentFiles = "bring-back" | "keep-removed";
+
+/** The answer for the files a folder that came back lacks, with the files that were shown:
+ * the comparison's `onlyShared`. If the folder lacks others by then, nothing changes. */
+export interface AbsentAnswer {
+  choice: AbsentFiles;
+  files: string[];
+}
+
 /** A folder of a project's name compared with the shared version. Nothing in it changed. */
 export interface FolderComparison {
   /** Using the folder makes it this version. */
   targetVersion: number;
+  /** The project's own folder, back after it was missing, compared with the version this
+   * computer had. `onlyShared` are then the files it lacks, and using it needs an
+   * `AbsentFiles` answer when there are any. */
+  folderReturned: boolean;
+  /** The folder that came back was read in full and is just as this computer had it: it's the
+   * project's folder again and nothing needs choosing. */
+  reconnected: boolean;
   same: ComparedFile[];
-  /** Added to the folder. */
+  /** Added to the folder, unless it came back and they stay removed. */
   onlyShared: ComparedFile[];
   /** Stay as they are and become your changes. */
   onlyHere: ComparedFile[];
@@ -566,6 +586,7 @@ export interface Engine {
     project: ProjectId,
     targetVersion: number,
     choices: Record<string, ConflictChoice>,
+    absent: AbsentAnswer | null,
     onProgress: OnProgress,
   ): Promise<Applied>;
 

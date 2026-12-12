@@ -111,11 +111,14 @@ export function RegisterScreen({
         "compare",
         (onProgress) => engine.compareFolder(register.id, project.id, onProgress),
         {
-          done: () => "",
+          done: (comparison) =>
+            comparison.reconnected
+              ? `${project.name}’s folder is just as you had it, so it’s the project’s folder again.`
+              : "",
           failed: (error) => `Couldn’t compare ${project.name}. ${errorMessage(error)}`,
           ignore: (error) => error instanceof EngineError && error.kind === "cancelled",
           then: (comparison) => {
-            tasks.holdComparison(register.id, { project, comparison });
+            if (!comparison.reconnected) tasks.holdComparison(register.id, { project, comparison });
           },
         },
       );

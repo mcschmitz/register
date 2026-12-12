@@ -109,7 +109,8 @@ folder on one computer instead of at Google. Both need the source code; see
   what to keep.
 - **A missing folder is never taken as deleted files.** When a project's folder is renamed,
   moved or deleted, Register shares and changes nothing for it, and says how to get it back
-  (see *Renaming and moving* in the [user guide](docs/user-guide.md#everyday-use)).
+  (see *Renaming and moving* in the [user guide](docs/user-guide.md#everyday-use)). A folder that
+  turns up under its name with other files is compared with what you had before it is used.
 - **Every file it downloads is checked** against what was shared before it goes into your folder.
 - **Keys stay in your computer's password storage**, never in files, logs or shared versions.
 

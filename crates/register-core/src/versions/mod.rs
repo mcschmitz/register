@@ -19,6 +19,8 @@ mod existing_tests;
 #[cfg(test)]
 mod operation_tests;
 #[cfg(test)]
+mod returned_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
@@ -40,7 +42,7 @@ use crate::store::{RemoteStore, StoreError};
 
 pub use adding::{AddTurn, Adding};
 pub use backups::{Backup, Staged};
-pub use existing::{FolderComparison, FolderPlan};
+pub use existing::{Absent, AbsentAnswer, FolderComparison, FolderPlan};
 pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
@@ -112,6 +114,19 @@ pub enum VersionsError {
     /// made for another comparison.
     #[error("{0:?} is not one of the files that differ")]
     NotCompared(RelPath),
+    /// The folder was missing and a folder is at its name again that differs from what it
+    /// held. It is compared with the checked-out version before anything uses it.
+    #[error("the folder {0:?} is back but differs from the version on this computer")]
+    FolderReturned(String),
+    /// Using a folder that came back needs to know whether the files it lacks come back.
+    #[error("it is not chosen whether the files the folder lacks come back")]
+    AbsentNotChosen,
+    /// The files the folder lacks are not the ones the answer about them was given for.
+    #[error("the files the folder lacks changed since it was compared")]
+    AbsentChanged,
+    /// The folder was compared with another version than the one now on this computer.
+    #[error("the folder was compared with another version")]
+    ComparedWithOtherVersion,
     #[error("the project has changes that are not published")]
     UnpublishedChanges,
     /// `path` is relative to the register folder.

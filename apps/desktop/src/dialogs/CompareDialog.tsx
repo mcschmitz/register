@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useEngine } from "../engine/context";
 import type {
+  AbsentFiles,
   ComparedFile,
   Conflict,
   ConflictChoice,
@@ -12,7 +13,7 @@ import type {
 } from "../engine/types";
 import { formatSize, plural } from "../format";
 import { FileList, Modal, Notice, PathList, errorMessage } from "../ui/ui";
-import { ConflictChoices } from "./UpdateDialog";
+import { ConflictChoices, type TheirSide } from "./UpdateDialog";
 
 const LISTED = 30;
 
@@ -31,18 +32,38 @@ export function CompareDialog({
   const tasks = useTasks();
   const [step, setStep] = useState<"summary" | "conflicts">("summary");
   const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
+  const [absent, setAbsent] = useState<AbsentFiles | null>(null);
   const version = comparison.targetVersion;
-  const needsDecision = comparison.conflicts.length > 0 && step === "summary";
+  const returned = comparison.folderReturned;
+  const allMine =
+    returned &&
+    comparison.conflicts.length > 0 &&
+    comparison.conflicts.every((conflict) => choices[conflict.path] === "keep-mine");
+  const needsDecision = comparison.conflicts.length > 0 && step === "summary" && !allMine;
+  const unanswered = returned && comparison.onlyShared.length > 0 && absent === null;
 
   const useFolder = () => {
     tasks.start(
       project.id,
       "use-folder",
-      (onProgress) => engine.useFolder(register.id, project.id, version, choices, onProgress),
+      (onProgress) =>
+        engine.useFolder(
+          register.id,
+          project.id,
+          version,
+          choices,
+          absent && {
+            choice: absent,
+            files: comparison.onlyShared.map((file) => file.path),
+          },
+          onProgress,
+        ),
       {
         done: (applied) =>
-          `${project.name} is on this computer at version ${applied.version}. Your own files ` +
-          `are under Your changes.` +
+          (returned
+            ? `${project.name} uses its folder again, at version ${applied.version}.`
+            : `${project.name} is on this computer at version ${applied.version}.`) +
+          ` Your own files are under Your changes.` +
           (applied.backup ? " The files you replaced are in Backups." : ""),
         failed: (error) => `Couldn’t use your ${project.name} folder. ${errorMessage(error)}`,
       },
@@ -80,6 +101,7 @@ export function CompareDialog({
             <button
               type="button"
               className="button button-primary"
+              disabled={unanswered}
               onClick={() => {
                 setStep("conflicts");
               }}
@@ -87,7 +109,12 @@ export function CompareDialog({
               Next: choose what to keep
             </button>
           ) : (
-            <button type="button" className="button button-primary" onClick={useFolder}>
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={unanswered}
+              onClick={useFolder}
+            >
               <FolderCheck aria-hidden size={18} />
               {comparison.inCommon ? "Use this folder" : "Use this folder anyway"}
             </button>
@@ -108,10 +135,27 @@ export function CompareDialog({
               these can’t be combined, so choose what to keep.
             </p>
           }
-          explain={explain}
+          explain={returned ? explainReturned : explain}
+          side={returned ? versionSide(version) : undefined}
         />
       ) : (
-        <Summary project={project} comparison={comparison} />
+        <Summary
+          project={project}
+          comparison={comparison}
+          absent={absent}
+          onAbsent={setAbsent}
+          allMine={allMine}
+          onAllMine={() => {
+            setChoices(
+              Object.fromEntries(
+                comparison.conflicts.map((conflict) => [conflict.path, "keep-mine" as const]),
+              ),
+            );
+          }}
+          onPerFile={() => {
+            setStep("conflicts");
+          }}
+        />
       )}
     </Modal>
   );
@@ -120,29 +164,62 @@ export function CompareDialog({
 function Summary({
   project,
   comparison,
+  absent,
+  onAbsent,
+  allMine,
+  onAllMine,
+  onPerFile,
 }: {
   project: ProjectSummary;
   comparison: FolderComparison;
+  absent: AbsentFiles | null;
+  onAbsent: (absent: AbsentFiles) => void;
+  allMine: boolean;
+  onAllMine: () => void;
+  onPerFile: () => void;
 }) {
   const version = comparison.targetVersion;
+  const returned = comparison.folderReturned;
   const conflicts = comparison.conflicts.length;
   const changesNothing = comparison.onlyShared.length === 0 && conflicts === 0;
+  const folder = project.folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
   return (
     <>
-      <p>
-        Register read your folder “{project.name}” and compared it with version {version}. Nothing
-        in it has changed yet.
-      </p>
+      {returned ? (
+        <p>
+          Your folder “{folder}” is back, but it isn’t what this computer had. Register read it and
+          compared it with version {version}, the version you had. Nothing in it has changed yet.
+        </p>
+      ) : (
+        <p>
+          Register read your folder “{project.name}” and compared it with version {version}. Nothing
+          in it has changed yet.
+        </p>
+      )}
       {!comparison.inCommon && (
         <Notice tone="warn" icon={CircleAlert}>
-          <strong>Nothing in this folder is part of the shared version.</strong> If it’s a different
-          project that happens to have the same name, cancel, rename the folder, and download the
-          shared version instead.
+          {returned ? (
+            <>
+              <strong>Nothing in this folder is part of version {version}.</strong> If it’s a
+              different project, cancel and rename the folder; then the project shows its folder as
+              missing again.
+            </>
+          ) : (
+            <>
+              <strong>Nothing in this folder is part of the shared version.</strong> If it’s a
+              different project that happens to have the same name, cancel, rename the folder, and
+              download the shared version instead.
+            </>
+          )}
         </Notice>
       )}
       <dl className="facts comparison">
         <Tile label="The same" files={comparison.same} />
-        <Tile label="Only in the shared version" files={comparison.onlyShared} note="Added" />
+        {returned ? (
+          <Tile label="Missing from your folder" files={comparison.onlyShared} note="You choose" />
+        ) : (
+          <Tile label="Only in the shared version" files={comparison.onlyShared} note="Added" />
+        )}
         <Tile label="Only in your folder" files={comparison.onlyHere} note="Stay as they are" />
         <Tile
           label="Different"
@@ -150,7 +227,15 @@ function Summary({
           note={conflicts > 0 ? "You choose" : undefined}
         />
       </dl>
-      {comparison.onlyShared.length > 0 && (
+      {returned && comparison.onlyShared.length > 0 && (
+        <Absent
+          version={version}
+          files={comparison.onlyShared}
+          absent={absent}
+          onAbsent={onAbsent}
+        />
+      )}
+      {!returned && comparison.onlyShared.length > 0 && (
         <section className="preview-section">
           <h3>Added to your folder</h3>
           <FileList
@@ -170,7 +255,39 @@ function Summary({
           <Paths files={comparison.onlyHere} />
         </section>
       )}
-      {conflicts > 0 && (
+      {returned && conflicts > 0 && allMine && (
+        <Notice tone="info" icon={CircleCheck}>
+          <p>
+            <strong>
+              You keep your version of {conflicts === 1 ? "the file" : `all ${conflicts}`}.
+            </strong>{" "}
+            {conflicts === 1 ? "It shows" : "They show"} under Your changes.
+          </p>
+          <div className="button-row">
+            <button type="button" className="button button-quiet button-small" onClick={onPerFile}>
+              Choose per file instead
+            </button>
+          </div>
+        </Notice>
+      )}
+      {returned && conflicts > 0 && !allMine && (
+        <Notice tone="warn" icon={CircleAlert}>
+          <p>
+            <strong>
+              {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
+            </strong>{" "}
+            If this is your own folder with more work in it, keep yours. Otherwise choose per file
+            next; unless you choose otherwise, you keep both: the file from version {version} takes
+            the name and yours stays next to it.
+          </p>
+          <div className="button-row">
+            <button type="button" className="button button-small" onClick={onAllMine}>
+              Keep mine for {conflicts === 1 ? "it" : `all ${conflicts}`}
+            </button>
+          </div>
+        </Notice>
+      )}
+      {!returned && conflicts > 0 && (
         <Notice tone="warn" icon={CircleAlert}>
           <strong>
             {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
@@ -193,11 +310,70 @@ function Summary({
       )}
       <p className="muted small">
         {comparison.downloadBytes > 0 &&
-          `${formatSize(comparison.downloadBytes)} to download; what’s already in your folder is copied. `}
+          `${returned ? "Up to " : ""}${formatSize(comparison.downloadBytes)} to download; what’s already in your folder is copied. `}
         Afterwards the project is on this computer at version {version}, and what’s only yours shows
         under Your changes.
       </p>
     </>
+  );
+}
+
+function Absent({
+  version,
+  files,
+  absent,
+  onAbsent,
+}: {
+  version: number;
+  files: ComparedFile[];
+  absent: AbsentFiles | null;
+  onAbsent: (absent: AbsentFiles) => void;
+}) {
+  const one = files.length === 1;
+  const options: [AbsentFiles, string, string][] = [
+    [
+      "bring-back",
+      `Bring ${one ? "it" : "them"} back from version ${version}`,
+      `${one ? "It’s" : "They’re"} put back into your folder.`,
+    ],
+    [
+      "keep-removed",
+      `I removed ${one ? "it" : "them"} on purpose`,
+      `${one ? "It stays" : "They stay"} out of your folder and ${one ? "shows" : "show"} under ` +
+        `Your changes. Sharing then removes ${one ? "it" : "them"} for everyone.`,
+    ],
+  ];
+  return (
+    <section className="preview-section">
+      <h3>Missing from your folder</h3>
+      <p className="muted small">
+        Version {version} has {one ? "this file" : "these files"}, your folder doesn’t.
+      </p>
+      <Paths files={files} />
+      <fieldset className="conflict">
+        <legend>What should happen to {one ? "it" : "them"}?</legend>
+        <div className="choice-list">
+          {options.map(([value, label, text]) => (
+            <label key={value} className={absent === value ? "option selected" : "option"}>
+              <input
+                type="radio"
+                name="absent-files"
+                value={value}
+                checked={absent === value}
+                onChange={() => {
+                  onAbsent(value);
+                }}
+              />
+              <span>
+                <strong>{label}</strong>
+                <span className="muted small">{text}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {absent === null && <p className="muted small">Choose one to go on.</p>}
+      </fieldset>
+    </section>
   );
 }
 
@@ -237,4 +413,16 @@ function More({ files }: { files: ComparedFile[] }) {
 
 function explain(conflict: Conflict): string {
   return `Your copy and ${conflict.theirs.name}’s shared one have different content.`;
+}
+
+function explainReturned(): string {
+  return "Your folder has this file with other content than the version you had.";
+}
+
+function versionSide(version: number): TheirSide {
+  return {
+    file: () => `The file from version ${version}`,
+    short: () => `The file from version ${version}`,
+    choice: () => `Use version ${version}’s`,
+  };
 }

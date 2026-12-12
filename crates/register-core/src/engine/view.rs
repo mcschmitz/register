@@ -13,7 +13,7 @@ use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, 
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
 use crate::store::{Bucket, RemoteLocation};
-use crate::versions::{Backup, Choice};
+use crate::versions::{self, Absent, Backup, Choice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -111,6 +111,10 @@ pub enum ProjectStatus {
     /// [`ProjectSummary::folder`] says where it was. Downloading the project again makes a new
     /// folder.
     FolderMissing,
+    /// The folder was missing and a folder is at its name again that differs from what it
+    /// held. Nothing uses it until it is compared with the version on this computer
+    /// ([`ProjectSummary::local_version`]); there are no local changes until then.
+    FolderReturned,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -395,6 +399,44 @@ impl LiveSetInfo {
     }
 }
 
+/// What happens to the files a folder that came back lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AbsentFiles {
+    /// They are written from the version on this computer again.
+    BringBack,
+    /// They were removed on purpose and stay removed, as unshared changes.
+    KeepRemoved,
+}
+
+impl From<AbsentFiles> for Absent {
+    fn from(absent: AbsentFiles) -> Self {
+        match absent {
+            AbsentFiles::BringBack => Self::BringBack,
+            AbsentFiles::KeepRemoved => Self::KeepRemoved,
+        }
+    }
+}
+
+/// The answer for the files a folder that came back lacks, and the files the person was shown:
+/// the comparison's `only_shared`. When the folder lacks others by the time it is used, nothing
+/// changes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbsentAnswer {
+    pub choice: AbsentFiles,
+    pub files: Vec<RelPath>,
+}
+
+impl From<AbsentAnswer> for versions::AbsentAnswer {
+    fn from(answer: AbsentAnswer) -> Self {
+        Self {
+            choice: answer.choice.into(),
+            shown: answer.files.into_iter().collect(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConflictChoice {
@@ -468,9 +510,16 @@ pub struct ChangePreview {
 pub struct FolderComparison {
     /// The version compared with; using the folder makes it this version.
     pub target_version: u64,
+    /// The project's own folder, back after it was missing, compared with the version on this
+    /// computer. `only_shared` are then the files it lacks, and using it needs an
+    /// [`AbsentFiles`] choice when there are any.
+    pub folder_returned: bool,
+    /// The folder that came back was read in full and found as it was: it is the project's
+    /// folder again and nothing needs choosing.
+    pub reconnected: bool,
     /// The same content on both sides.
     pub same: Vec<ComparedFile>,
-    /// Added to the folder.
+    /// Added to the folder, unless the folder came back and they stay removed.
     pub only_shared: Vec<ComparedFile>,
     /// Stay as they are and become unshared changes.
     pub only_here: Vec<ComparedFile>,
@@ -480,7 +529,8 @@ pub struct FolderComparison {
     /// At most this much; content found in the folder under any name is copied instead.
     pub download_bytes: u64,
     /// False when no file in the folder holds content of the shared version, under any name,
-    /// as when it is another project with the same name.
+    /// as when it is another project with the same name. A folder that came back counts files
+    /// at the version's paths too.
     pub in_common: bool,
     /// The kind of project the shared version is, as `profile::Profile::id` names it.
     pub profile: String,

@@ -90,6 +90,7 @@ export const statusText: Record<ProjectStatus, string> = {
   "in-trash": "In the trash",
   "folder-unavailable": "Folder unavailable",
   "folder-missing": "Folder missing",
+  "folder-returned": "Folder is back",
 };
 
 const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
@@ -101,6 +102,7 @@ const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
   "in-trash": [Trash2],
   "folder-unavailable": [FolderX],
   "folder-missing": [FolderSearch],
+  "folder-returned": [FolderSearch],
 };
 
 /** Where a folder being shared for the first time is. */

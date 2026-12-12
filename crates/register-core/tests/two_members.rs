@@ -363,3 +363,72 @@ async fn a_folder_being_added_is_listed_apart_until_its_first_version_exists() {
     let list = kim.projects().await.unwrap();
     assert_eq!((list.projects[0].id, list.adding.len()), (shared.id, 0));
 }
+
+#[tokio::test]
+async fn a_member_who_joins_with_their_own_copy_compares_it_and_shares_on_top() {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let computer = || Engine::new(Arc::new(MemoryKeychain::default()), provider.clone());
+    let (kims_folder, alexs_folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kims, alexs) = (kims_folder.path(), alexs_folder.path());
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = computer()
+        .create_register(&setup, "Band", "Kim", kims)
+        .await
+        .unwrap();
+    write(kims, "Song/Song.als", "kim 1");
+    write(kims, "Song/Samples/kick.wav", "kick");
+    write(kims, "Song/Samples/snare.wav", "snare");
+    let song = kim.add("Song", "first", &no_progress).await.unwrap().id;
+    let code = kim.invite("Alex", None).await.unwrap();
+    let alex = computer()
+        .join_register(code.expose(), None, alexs)
+        .await
+        .unwrap();
+    write(alexs, "Song/Song.als", "alex 1");
+    write(alexs, "Song/Samples/kick.wav", "kick");
+    write(alexs, "Song/idea.wav", "idea");
+
+    let listed = alex.projects().await.unwrap().projects.remove(0);
+    assert_eq!(listed.status, ProjectStatus::NotDownloaded);
+    assert!(listed.existing_folder);
+    let phases = Mutex::new(Vec::new());
+    let compared = alex
+        .compare_folder(song, &|p| phases.lock().unwrap().push(p.phase))
+        .await
+        .unwrap();
+    let paths = |files: &[ComparedFile]| -> Vec<String> {
+        files.iter().map(|f| f.path.to_string()).collect()
+    };
+    assert_eq!(paths(&compared.same), ["Samples/kick.wav"]);
+    assert_eq!(paths(&compared.only_shared), ["Samples/snare.wav"]);
+    assert_eq!(paths(&compared.only_here), ["idea.wav"]);
+    assert_eq!(compared.conflicts.len(), 1);
+    assert_eq!(compared.conflicts[0].theirs.name, "Kim");
+    assert_eq!(compared.target_version, 1);
+    assert_eq!(compared.profile, "ableton-live");
+    assert_eq!(read(alexs, "Song/Song.als"), "alex 1");
+    let mut phases = phases.into_inner().unwrap();
+    phases.dedup();
+    assert_eq!(phases, [Phase::Preparing, Phase::Reading]);
+
+    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    let detail = alex.project(song).await.unwrap();
+    assert_eq!(detail.summary.status, ProjectStatus::LocalChanges);
+    assert!(!detail.summary.existing_folder);
+    let local = detail.summary.local_changes.unwrap();
+    assert_eq!((local.added, local.changed, local.removed), (2, 0, 0));
+    alex.share(song, "my copy", &no_progress).await.unwrap();
+
+    kim.update(song, 2, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    assert_eq!(read(kims, "Song/Song.als"), "kim 1");
+    assert_eq!(read(kims, "Song/Samples/snare.wav"), "snare");
+    assert_eq!(read(kims, "Song/idea.wav"), "idea");
+    assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
+}

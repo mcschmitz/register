@@ -14,6 +14,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   them. Folders whose files need attention first are marked and left out.
 - A user guide with screenshots, an explanation of how Register works, and pages on contributing
   and on reporting security problems privately.
+- Join with the copy you already have: when a folder with a shared project's name is already in
+  the register, compare it with the shared version and keep what differs. The shared files you
+  lack are added, files that are only yours stay as your changes, and for files that differ you
+  choose what to keep. Nothing changes until you confirm. On the command line: `register compare`.
 
 ### Changed
 

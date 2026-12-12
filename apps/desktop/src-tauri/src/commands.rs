@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use register_core::engine::{
     self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
-    InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList,
-    ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored, SharePreview,
-    StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage, TrashRetention,
-    VersionInfo,
+    FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail,
+    ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored,
+    SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
+    TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -297,6 +297,47 @@ pub async fn download(
     let applied = open.download(project, &|p| progress.report(p)).await?;
     registers.check(register, project);
     Ok(applied)
+}
+
+/// Fails with the kind "cancelled" once `cancel_compare` stopped it.
+#[tauri::command]
+pub async fn compare_folder(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    on_progress: Channel<Progress>,
+) -> Answer<FolderComparison> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    Ok(open
+        .compare_folder(project, &|p| progress.report(p))
+        .await?)
+}
+
+#[tauri::command]
+pub fn cancel_compare(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<()> {
+    registers.get(register)?.cancel_compare(project);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn use_folder(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    to: u64,
+    choices: BTreeMap<RelPath, ConflictChoice>,
+    on_progress: Channel<Progress>,
+) -> Answer<Applied> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let applied = (open.use_folder(project, to, &choices, &|p| progress.report(p))).await;
+    registers.check(register, project);
+    Ok(applied?)
 }
 
 #[tauri::command]

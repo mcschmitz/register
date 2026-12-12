@@ -156,7 +156,7 @@ pub enum Error {
     NewerVersionFormat { number: u64 },
     #[error("the project's record on this computer could not be read")]
     LocalRecordDamaged,
-    #[error("adding the project was cancelled")]
+    #[error("it was cancelled before anything on this computer changed")]
     Cancelled,
     #[error("a file on this computer could not be read or written: {0}")]
     Io(#[from] io::Error),

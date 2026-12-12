@@ -10,7 +10,8 @@ import {
 import type { OnProgress, Progress } from "../engine/types";
 import { recent, secondsLeft, type Sample } from "./timeLeft";
 
-export type TaskKind = "download" | "share" | "update" | "restore" | "add" | "other";
+export type TaskKind =
+  "download" | "compare" | "use-folder" | "share" | "update" | "restore" | "add" | "other";
 
 export interface RunningTask {
   kind: TaskKind;
@@ -34,6 +35,7 @@ export interface Toast {
 }
 
 export interface Outcome<T> {
+  /** Told in a toast; nothing is told for an empty text. */
   done: (result: T) => string;
   failed: (error: unknown) => string;
   /** Whether trying again can help; by default it can. */
@@ -64,7 +66,7 @@ interface Tasks {
 
 const TasksContext = createContext<Tasks | null>(null);
 
-const transferring = new Set<Progress["phase"]>(["uploading", "downloading"]);
+const transferring = new Set<Progress["phase"]>(["reading", "uploading", "downloading"]);
 
 export function TasksProvider({ children }: { children: ReactNode }) {
   const [running, setRunning] = useState<Record<string, RunningTask | undefined>>({});
@@ -125,7 +127,8 @@ export function TasksProvider({ children }: { children: ReactNode }) {
       const attempt = () => {
         run(key, kind, op).then(
           (result) => {
-            notify(outcome.done(result));
+            const message = outcome.done(result);
+            if (message) notify(message);
             outcome.then?.(result);
           },
           (error: unknown) => {

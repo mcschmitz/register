@@ -13,6 +13,7 @@ import {
   type ErasePreview,
   type FileChange,
   type FileProblem,
+  type FolderComparison,
   type InviteDetails,
   type InviteMade,
   type LeftOver,
@@ -79,6 +80,8 @@ interface MockProject {
   unreadable?: number[];
   /** What the project's profile says before sharing. */
   warnings?: Warning[];
+  /** A folder of the project's name that is here while the project is not downloaded. */
+  existing?: Files;
 }
 
 type MockFolder = NewFolder & {
@@ -137,6 +140,8 @@ export class MockEngine implements Engine {
   private created: InviteMade | null = null;
   private notifications: NotificationSettings = { enabled: true, blocked: false };
   private nextId = 1;
+  /** Projects whose folder comparison was asked to stop. */
+  private stopComparing = new Set<string>();
   /** Adds take turns, as in the engine. */
   private addTurn: Promise<unknown> = Promise.resolve();
 
@@ -361,6 +366,55 @@ export class MockEngine implements Engine {
           }),
         ],
         "none",
+      ),
+      project(
+        "Tour Jingle",
+        history([
+          [
+            ALEX,
+            daysAgo(30),
+            "Jingle for the tour videos",
+            {
+              "Tour Jingle.als": file(1_900_000, "1"),
+              "Samples/Recorded/Whistle.wav": file(6_200_000, "1"),
+              "Samples/Imported/Shaker loop.wav": file(3_100_000, "1"),
+            },
+          ],
+          [
+            ALEX,
+            daysAgo(2),
+            "Shorter ending",
+            {
+              "Tour Jingle.als": file(2_000_000, "2"),
+              "Samples/Recorded/Claps.wav": file(4_400_000, "2"),
+            },
+          ],
+        ]),
+        "none",
+        {
+          existing: new Map([
+            ["Tour Jingle.als", file(2_100_000, "mia")],
+            ["Samples/Recorded/Whistle.wav", file(6_200_000, "1")],
+            ["Samples/Imported/Shaker loop.wav", file(3_100_000, "1")],
+            ["Samples/Recorded/Hum take 3.wav", file(12_800_000, "mia")],
+          ]),
+        },
+      ),
+      project(
+        "Press Photos",
+        [
+          version(1, ALEX, daysAgo(9), "Photos for the press kit", {
+            "Band on the pier.jpg": file(9_200_000, "a"),
+            "Rehearsal room.jpg": file(7_600_000, "a"),
+          }),
+        ],
+        "none",
+        {
+          existing: new Map([
+            ["Holiday 2025/Beach.jpg", file(4_100_000, "mine")],
+            ["Holiday 2025/Harbour.jpg", file(3_900_000, "mine")],
+          ]),
+        },
       ),
     );
     this.registers.push(register);
@@ -587,6 +641,61 @@ export class MockEngine implements Engine {
     p.local = { base: latest.number, files: new Map(latest.files) };
     this.changed(registerId);
     return { version: latest.number, backup: null };
+  }
+
+  async compareFolder(
+    registerId: string,
+    projectId: string,
+    onProgress: OnProgress,
+  ): Promise<FolderComparison> {
+    const p = this.project(registerId, projectId);
+    const existing = p.existing;
+    if (p.local || !existing) {
+      throw new EngineError("folder-not-found", `There’s no folder “${p.name}” to compare.`);
+    }
+    this.stopComparing.delete(projectId);
+    const files = [...existing.values()];
+    const totalBytes = files.reduce((all, f) => all + f.size, 0);
+    const totalFiles = files.length;
+    onProgress({ phase: "preparing", doneBytes: 0, totalBytes, doneFiles: 0, totalFiles });
+    await this.wait(300);
+    const steps = this.delayScale === 0 ? 1 : 40;
+    for (let step = 1; step <= steps; step++) {
+      if (this.stopComparing.delete(projectId)) {
+        throw new EngineError("cancelled", "This was stopped before anything changed.");
+      }
+      const doneBytes = Math.round((totalBytes * step) / steps);
+      const doneFiles = Math.round((totalFiles * step) / steps);
+      onProgress({ phase: "reading", doneBytes, totalBytes, doneFiles, totalFiles });
+      await this.wait(120);
+    }
+    return folderPlan(p, existing, {}).comparison;
+  }
+
+  cancelCompare(_registerId: string, projectId: string): Promise<void> {
+    this.stopComparing.add(projectId);
+    return this.settle(undefined);
+  }
+
+  async useFolder(
+    registerId: string,
+    projectId: string,
+    targetVersion: number,
+    choices: Record<string, ConflictChoice>,
+    onProgress: OnProgress,
+  ): Promise<Applied> {
+    const register = this.register(registerId);
+    const p = this.project(registerId, projectId);
+    if (p.local || !p.existing) {
+      throw new EngineError("already-downloaded", "This project is already on this computer.");
+    }
+    const plan = folderPlan(p, p.existing, choices);
+    await this.transfer("downloading", plan.written, onProgress);
+    p.local = { base: targetVersion, files: plan.result };
+    p.existing = undefined;
+    const backup = this.backup(register, p, plan.backedUp);
+    this.changed(registerId);
+    return { version: targetVersion, backup };
   }
 
   previewShare(registerId: string, projectId: string): Promise<SharePreview> {
@@ -1201,6 +1310,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
     erasedOn: latest.deleted ? erasedOn(latest) : null,
     folder: p.local ? `${register.info.folder}/${p.name}` : null,
     link: null,
+    existingFolder: !p.local && !latest.deleted && (p.existing?.size ?? 0) > 0,
     activity: p.activity,
   };
 }
@@ -1330,6 +1440,60 @@ function updatePlan(p: MockProject, target: number, choices: Record<string, Conf
     }
   }
   return { preview, result };
+}
+
+/** The folder `existing` read as the latest version plus the person's own changes. */
+function folderPlan(p: MockProject, existing: Files, choices: Record<string, ConflictChoice>) {
+  const target = latestVersion(p);
+  const comparison: FolderComparison = {
+    targetVersion: target.number,
+    same: [],
+    onlyShared: [],
+    onlyHere: [],
+    conflicts: [],
+    downloadBytes: 0,
+    inCommon: false,
+    profile: [...target.files.keys()].some((path) => path.endsWith(".als"))
+      ? "ableton-live"
+      : "generic",
+  };
+  const result: Files = new Map(existing);
+  const written: FileChange[] = [];
+  const backedUp: string[] = [];
+  const here = new Set([...existing.values()].map((f) => f.content));
+  for (const [path, mine] of [...existing].sort()) {
+    if (!target.files.has(path)) comparison.onlyHere.push({ path, sizeBytes: mine.size });
+  }
+  for (const [path, theirs] of [...target.files].sort()) {
+    const mine = existing.get(path);
+    if (here.has(theirs.content)) comparison.inCommon = true;
+    const take = () => {
+      result.set(path, theirs);
+      written.push({ path, kind: mine ? "changed" : "added", sizeBytes: theirs.size });
+      if (!here.has(theirs.content)) comparison.downloadBytes += theirs.size;
+    };
+    if (same(mine, theirs)) {
+      comparison.same.push({ path, sizeBytes: theirs.size });
+    } else if (!mine) {
+      comparison.onlyShared.push({ path, sizeBytes: theirs.size });
+      take();
+    } else {
+      const choice = choices[path] ?? "keep-both";
+      const copy = choice === "keep-both" ? conflictName(path, target.author.name) : null;
+      comparison.conflicts.push({
+        path,
+        theirs: target.author,
+        mineModifiedAt: daysAgo(4),
+        theirsSizeBytes: theirs.size,
+        choice,
+        copy,
+      });
+      if (copy) result.set(copy, mine);
+      if (choice === "take-theirs") backedUp.push(path);
+      if (choice !== "keep-mine") take();
+    }
+  }
+  return { comparison, result, written, backedUp };
 }
 
 function applyRemote(

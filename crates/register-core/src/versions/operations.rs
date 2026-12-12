@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::Local;
 
@@ -60,17 +60,19 @@ struct PreparedRestore {
     already: Option<Version>,
 }
 
-struct Prepared {
-    from: Option<u64>,
-    target: Version,
-    folder: String,
-    local: Vec<FileEntry>,
-    known: HashSet<ContentHash>,
-    plan: Plan,
+pub(super) struct Prepared {
+    pub from: Option<u64>,
+    pub target: Version,
+    pub folder: String,
+    pub local: Vec<FileEntry>,
+    pub known: HashSet<ContentHash>,
+    pub plan: Plan,
+    /// Hashes of the folder's files to keep once the version is checked out.
+    pub cache: ScanCache,
 }
 
 impl Prepared {
-    fn update_plan(&self) -> UpdatePlan {
+    pub(super) fn update_plan(&self) -> UpdatePlan {
         UpdatePlan {
             from: self.from,
             to: self.target.number,
@@ -158,6 +160,7 @@ impl WorkingCopy {
             target: target.clone(),
             local,
             plan,
+            cache: ScanCache::default(),
         };
         self.finish(prepared, target, progress).await
     }
@@ -373,6 +376,7 @@ impl WorkingCopy {
                 local,
                 known,
                 plan,
+                cache: ScanCache::default(),
             },
             latest,
             already,
@@ -417,10 +421,11 @@ impl WorkingCopy {
             folder,
             local: scan.files,
             plan,
+            cache: ScanCache::default(),
         })
     }
 
-    fn plan(
+    pub(super) fn plan(
         &self,
         folder: &str,
         base: &[FileEntry],
@@ -439,9 +444,9 @@ impl WorkingCopy {
     }
 
     /// Carries out the plan, then records `version` as checked out.
-    async fn finish(
+    pub(super) async fn finish(
         &mut self,
-        prepared: Prepared,
+        mut prepared: Prepared,
         version: Version,
         progress: Progress<'_>,
     ) -> Result<Applied> {
@@ -454,7 +459,9 @@ impl WorkingCopy {
         };
         let (backup, placed) = target.apply(&prepared.plan, progress).await?;
         step();
-        self.record_checked_out(&prepared.folder, version.clone(), placed)
+        let mut cache = std::mem::take(&mut prepared.cache);
+        cache.extend(placed);
+        self.record_checked_out(&prepared.folder, version.clone(), cache)
             .await?;
         remove_staging(&self.register.root, self.project).await?;
         Ok(Applied {
@@ -468,22 +475,30 @@ impl WorkingCopy {
     /// files of that version already in it.
     async fn claim_folder(&self, version: &Version, rules: &IgnoreRules) -> Result<Vec<FileEntry>> {
         let name = &version.name;
+        let Some(path) = self.unclaimed_folder(name).await? else {
+            return Ok(Vec::new());
+        };
+        let scan = scan_folder(path, name, rules, ScanCache::default()).await?;
+        only_files_of(version, scan).ok_or_else(|| VersionsError::FolderInUse(name.clone()))
+    }
+
+    /// The folder `name` in the register when no project or add claims it; `None` when there
+    /// is nothing of that name.
+    pub(super) async fn unclaimed_folder(&self, name: &str) -> Result<Option<PathBuf>> {
         let folders = state::folders(&self.register.root).await?;
         if folders.iter().any(|folder| same_name(folder, name)) {
-            return Err(VersionsError::AlreadyAProject(name.clone()));
+            return Err(VersionsError::AlreadyAProject(name.to_owned()));
         }
         let path = self.register.root.join(name);
         if resolves_into_local_dir(&self.register.root, &path) {
             return Err(super::local_dir_name(name));
         }
         match tokio::fs::symlink_metadata(&path).await {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Err(VersionsError::FolderInUse(name.clone())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e.into()),
+            Ok(metadata) if metadata.is_dir() => Ok(Some(path)),
+            Ok(_) => Err(VersionsError::FolderInUse(name.to_owned())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
         }
-        let scan = scan_folder(path, name, rules, ScanCache::default()).await?;
-        only_files_of(version, scan).ok_or_else(|| VersionsError::FolderInUse(name.clone()))
     }
 }
 
@@ -496,6 +511,6 @@ fn only_files_of(version: &Version, scan: crate::scan::Scan) -> Option<Vec<FileE
     (scan.problems.is_empty() && !foreign).then_some(scan.files)
 }
 
-fn hashes(files: &[FileEntry]) -> impl Iterator<Item = ContentHash> + '_ {
+pub(super) fn hashes(files: &[FileEntry]) -> impl Iterator<Item = ContentHash> + '_ {
     files.iter().map(|file| file.hash)
 }

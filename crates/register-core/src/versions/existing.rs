@@ -1,0 +1,162 @@
+//! A folder with a project's name that is already in the register while the project is not on
+//! this computer, as when someone joins with their own copy. It is read as the shared version
+//! plus the person's own changes, and settled like an update from a version with no files: a
+//! path both sides have with different content is a conflict, a file only in the shared version
+//! is added, and a file only in the folder stays as an unshared change.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, PoisonError};
+
+use super::operations::{Applied, Prepared, hashes};
+use super::plan::{Choices, UpdatePlan};
+use super::working_copy::scan_folder_watched;
+use super::{Register, Result, VersionsError, WorkingCopy};
+use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
+use crate::scan::{IgnoreRules, ScanCache};
+use crate::store::Progress;
+
+/// The folder compared with a version of the project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderComparison {
+    pub to: u64,
+    /// Files with the same content on both sides.
+    pub same: Vec<FileEntry>,
+    /// Files only in the folder; they stay and become unshared changes.
+    pub only_here: Vec<FileEntry>,
+    /// `changes.added` are the files only in the shared version, written into the folder, and
+    /// `changes.modified` the shared files that take a path the folder has with other content.
+    /// Every path both sides have with different content is in `conflicts`. Nothing is removed.
+    pub plan: UpdatePlan,
+    /// Bytes and files of content the folder holds under no name, which is downloaded.
+    pub download: (u64, u64),
+    /// Whether any file in the folder holds content of the shared version, under any name.
+    pub in_common: bool,
+}
+
+/// A comparison and what using the folder would do, for [`WorkingCopy::use_folder`].
+pub struct FolderPlan {
+    prepared: Prepared,
+    comparison: FolderComparison,
+}
+
+impl FolderPlan {
+    pub fn comparison(&self) -> &FolderComparison {
+        &self.comparison
+    }
+}
+
+impl WorkingCopy {
+    /// Reads every file of the folder named after version `to` (the latest when `None`) and
+    /// compares it with that version, changing nothing. `on_file` gets the size of each file
+    /// read; once `stop` is set the comparison ends with [`VersionsError::Cancelled`]. Files a
+    /// scan cannot take block it, as they would block sharing.
+    pub async fn compare_folder(
+        &mut self,
+        to: Option<u64>,
+        choices: &Choices,
+        rules: &IgnoreRules,
+        on_file: &(dyn Fn(u64) + Sync),
+        stop: Arc<AtomicBool>,
+    ) -> Result<FolderPlan> {
+        self.resolve().await?;
+        if self.checked_out().is_some() {
+            return Err(VersionsError::AlreadyDownloaded);
+        }
+        let to = match to {
+            Some(to) => to,
+            None => {
+                (self.register.latest(self.project).await?).ok_or(VersionsError::ProjectNotFound)?
+            }
+        };
+        let target = self.register.read_version(self.project, to).await?;
+        if target.deleted {
+            return Err(VersionsError::InTrash);
+        }
+        let name = target.name.clone();
+        let path = (self.unclaimed_folder(&name).await?)
+            .ok_or_else(|| VersionsError::FolderNotFound(name.clone()))?;
+        let cache = self.register.compared_cache(self.project);
+        let scan = scan_folder_watched(path, &name, rules, cache, on_file, stop).await?;
+        self.register
+            .keep_compared_cache(self.project, Some(scan.cache.clone()));
+        if !scan.problems.is_empty() {
+            return Err(VersionsError::Blocked(scan.problems));
+        }
+        let plan = self.plan(&name, &[], &scan.files, Vec::new(), &target.files, choices)?;
+        let prepared = Prepared {
+            from: None,
+            known: hashes(&target.files).collect(),
+            folder: name,
+            local: scan.files,
+            plan,
+            cache: scan.cache,
+            target,
+        };
+        let comparison = compare(&prepared);
+        Ok(FolderPlan {
+            prepared,
+            comparison,
+        })
+    }
+
+    /// Makes the compared folder the project's folder at the compared version: writes the
+    /// shared files it lacks, settles the conflicts as chosen, and only then records the version
+    /// as on this computer. `folder` comes from [`compare_folder`](Self::compare_folder) on this
+    /// working copy. Local files that make way go to a backup unless their content is stored.
+    pub async fn use_folder(
+        &mut self,
+        folder: FolderPlan,
+        progress: Progress<'_>,
+    ) -> Result<Applied> {
+        let version = folder.prepared.target.clone();
+        let applied = self.finish(folder.prepared, version, progress).await?;
+        self.register.keep_compared_cache(self.project, None);
+        Ok(applied)
+    }
+}
+
+impl Register {
+    fn compared_cache(&self, project: ProjectId) -> ScanCache {
+        let compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
+        compared.get(&project).cloned().unwrap_or_default()
+    }
+
+    fn keep_compared_cache(&self, project: ProjectId, cache: Option<ScanCache>) {
+        let mut compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
+        match cache {
+            Some(cache) => compared.insert(project, cache),
+            None => compared.remove(&project),
+        };
+    }
+}
+
+fn compare(prepared: &Prepared) -> FolderComparison {
+    let target: &Version = &prepared.target;
+    let shared: BTreeMap<&RelPath, ContentHash> = (target.files.iter())
+        .map(|file| (&file.path, file.hash))
+        .collect();
+    let (mut same, mut only_here) = (Vec::new(), Vec::new());
+    for file in &prepared.local {
+        match shared.get(&file.path) {
+            Some(hash) if *hash == file.hash => same.push(file.clone()),
+            Some(_) => {}
+            None => only_here.push(file.clone()),
+        }
+    }
+    let here: HashSet<ContentHash> = hashes(&prepared.local).collect();
+    let mut fetched = HashSet::new();
+    let download = (prepared.plan.writes.iter())
+        .filter(|write| !here.contains(&write.hash) && fetched.insert(write.hash))
+        .fold((0, 0), |(bytes, files), write| {
+            (bytes + write.size, files + 1)
+        });
+    FolderComparison {
+        to: target.number,
+        same,
+        only_here,
+        plan: prepared.update_plan(),
+        download,
+        in_common: target.files.iter().any(|file| here.contains(&file.hash)),
+    }
+}

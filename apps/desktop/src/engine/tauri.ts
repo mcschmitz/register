@@ -11,6 +11,7 @@ import {
   type Engine,
   type EngineEvent,
   type ErasePreview,
+  type FolderComparison,
   type InviteDetails,
   type InviteMade,
   type InvitePart,
@@ -154,6 +155,34 @@ export class TauriEngine implements Engine {
     return this.change<Applied>(register, "download", {
       register,
       project,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  compareFolder(register: RegisterId, project: string, onProgress: OnProgress) {
+    return call<FolderComparison>("compare_folder", {
+      register,
+      project,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  cancelCompare(register: RegisterId, project: string) {
+    return call<undefined>("cancel_compare", { register, project });
+  }
+
+  useFolder(
+    register: RegisterId,
+    project: string,
+    to: number,
+    choices: Record<string, ConflictChoice>,
+    onProgress: OnProgress,
+  ) {
+    return this.change<Applied>(register, "use_folder", {
+      register,
+      project,
+      to,
+      choices,
       onProgress: progress(onProgress),
     });
   }

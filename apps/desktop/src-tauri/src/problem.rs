@@ -304,8 +304,9 @@ impl From<Error> for Problem {
             E::FolderNotEmpty(folder) => (
                 "folder-not-empty",
                 format!(
-                    "There’s already a folder “{folder}” with other files in it. Rename or move \
-                     that folder, then try again."
+                    "There’s already a folder “{folder}” with other files in it. Compare it with \
+                     the shared version on the project’s page, or rename that folder and try \
+                     again."
                 ),
             ),
             E::UnsharedChanges => (
@@ -358,7 +359,7 @@ impl From<Error> for Problem {
             ),
             E::Cancelled => (
                 "cancelled",
-                "Sharing this project was stopped. Its folder is as it was.".to_owned(),
+                "This was stopped before anything changed. The folder is as it was.".to_owned(),
             ),
             E::LocalRecordDamaged => (
                 "damaged",

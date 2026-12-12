@@ -5,6 +5,7 @@
 mod adding;
 mod apply;
 mod backups;
+mod existing;
 mod operations;
 mod plan;
 mod remote;
@@ -13,6 +14,8 @@ mod working_copy;
 
 #[cfg(test)]
 mod adding_tests;
+#[cfg(test)]
+mod existing_tests;
 #[cfg(test)]
 mod operation_tests;
 #[cfg(test)]
@@ -32,11 +35,12 @@ use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
-use crate::scan::{LinkOnTheWay, Problem};
+use crate::scan::{LinkOnTheWay, Problem, ScanCache};
 use crate::store::{RemoteStore, StoreError};
 
 pub use adding::{AddTurn, Adding};
 pub use backups::{Backup, Staged};
+pub use existing::{FolderComparison, FolderPlan};
 pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
@@ -56,6 +60,9 @@ pub struct Register {
     /// Projects seen erased, which stays so for good; listing projects skips them unread.
     erased: Arc<Mutex<HashSet<ProjectId>>>,
     adds: Arc<adding::AddQueue>,
+    /// Hashes from comparing a folder with a project that is not on this computer, so that
+    /// using the folder afterwards does not read every file again.
+    compared: Arc<Mutex<HashMap<ProjectId, ScanCache>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,7 +126,7 @@ pub enum VersionsError {
     Link(String),
     #[error("some files of the project are no longer stored")]
     MissingContent,
-    #[error("adding the project was cancelled")]
+    #[error("it was cancelled before anything on this computer changed")]
     Cancelled,
     #[error("version {number} of the project is damaged: {reason}")]
     DamagedVersion {
@@ -167,6 +174,7 @@ impl Register {
             locks: Arc::default(),
             erased: Arc::default(),
             adds: Arc::default(),
+            compared: Arc::default(),
         }
     }
 

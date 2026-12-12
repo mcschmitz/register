@@ -193,6 +193,10 @@ pub struct ProjectSummary {
     pub folder: Option<PathBuf>,
     /// For [`ProjectStatus::FolderUnavailable`]: the link, relative to the register folder.
     pub link: Option<String>,
+    /// For [`ProjectStatus::NotDownloaded`]: a folder of the project's name is in the register
+    /// with files in it, to compare with the shared version before it becomes the project's
+    /// folder.
+    pub existing_folder: bool,
     /// Other members with unshared changes in the project.
     pub activity: Vec<Activity>,
 }
@@ -450,6 +454,49 @@ pub struct ChangePreview {
     pub download_bytes: u64,
     /// Whether a restore publishes a new version; false when the latest already matches.
     pub publishes: bool,
+}
+
+/// A folder of a project's name, compared with the shared version before it becomes the
+/// project's folder. Nothing in it has changed yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderComparison {
+    /// The version compared with; using the folder makes it this version.
+    pub target_version: u64,
+    /// The same content on both sides.
+    pub same: Vec<ComparedFile>,
+    /// Added to the folder.
+    pub only_shared: Vec<ComparedFile>,
+    /// Stay as they are and become unshared changes.
+    pub only_here: Vec<ComparedFile>,
+    /// Files both sides have with different content, settled as chosen. `theirs` is the
+    /// author of the compared version.
+    pub conflicts: Vec<Conflict>,
+    /// At most this much; content found in the folder under any name is copied instead.
+    pub download_bytes: u64,
+    /// False when no file in the folder holds content of the shared version, under any name,
+    /// as when it is another project with the same name.
+    pub in_common: bool,
+    /// The kind of project the shared version is, as `profile::Profile::id` names it.
+    pub profile: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparedFile {
+    pub path: RelPath,
+    pub size_bytes: u64,
+}
+
+impl ComparedFile {
+    pub(super) fn list<'a>(files: impl IntoIterator<Item = &'a FileEntry>) -> Vec<Self> {
+        (files.into_iter())
+            .map(|file| Self {
+                path: file.path.clone(),
+                size_bytes: file.size,
+            })
+            .collect()
+    }
 }
 
 /// A folder inside the register that is not a project yet.

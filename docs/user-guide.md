@@ -94,6 +94,28 @@ if you expected an invite to that register from someone you know.
 
 Then choose a folder on this computer for the register. You don't need an account anywhere.
 
+**If you already have the project.** When you have been passing copies around, you may already
+have a folder with a shared project's name, say "Project A". Put it inside the register's folder
+(or choose the folder that holds it as the register's folder). Register never takes it over on
+its own: the project shows as not downloaded, and its page says that a folder of that name is
+already here. Choose **Compare with the shared version**. Register reads every file once, with a
+progress bar (**Stop comparing** leaves the folder as it was), and shows:
+
+- files that are **the same** as the shared version,
+- files **only in the shared version**, which are added to your folder,
+- files **only in your folder**, which stay as they are and become your changes,
+- files that are **different**, where you choose what to keep for each, as when two people
+  changed the same file (see below).
+
+Nothing changes until you choose **Use this folder**. Files you already have are not downloaded
+again, even under another name. Afterwards the project is on this computer at that version, and
+what is only yours shows under **Your changes**; share it when you want the others to have it.
+Live Sets change every time they're saved, so a set is usually different even when the music is
+the same: keeping both leaves two sets side by side, and you remove the one you don't need. When
+nothing in the folder is part of the shared version, Register says so: if it's another project
+with the same name, rename your folder and download the shared one instead. On the command line,
+`register compare "Project A"` shows the comparison and `--use` carries it out.
+
 ## Everyday use
 
 ![The project list with a project selected: a newer version is waiting and someone is working on it](images/hero.png)
@@ -106,7 +128,7 @@ Open a register to see its projects, sorted by what needs you:
 | **New version** | Someone shared a newer version than the one in your folder. |
 | **New version + your changes** | Both. Get the latest first; your changes stay. |
 | **Up to date** | Your folder matches the latest version. |
-| **Not downloaded** | The project is not on this computer. |
+| **Not downloaded** | The project is not on this computer. If a folder of its name is already here, its page offers to compare it with the shared version. |
 
 A dot under a project means someone else is working on it and hasn't shared yet.
 

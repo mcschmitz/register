@@ -1,4 +1,11 @@
-import { ArrowDownToLine, RefreshCw, Send, Undo2, type LucideIcon } from "lucide-react";
+import {
+  ArrowDownToLine,
+  FolderSearch,
+  RefreshCw,
+  Send,
+  Undo2,
+  type LucideIcon,
+} from "lucide-react";
 import type { ProjectSummary } from "../engine/types";
 import type { Actions } from "./RegisterScreen";
 
@@ -18,6 +25,15 @@ export function changingToo(project: ProjectSummary): boolean {
 export function primaryAction(project: ProjectSummary, actions: Actions): PrimaryAction | null {
   switch (project.status) {
     case "not-downloaded":
+      if (project.existingFolder) {
+        return {
+          label: "Compare with the shared version",
+          icon: FolderSearch,
+          run: () => {
+            actions.compare(project);
+          },
+        };
+      }
       return {
         label: "Download",
         icon: ArrowDownToLine,

@@ -167,6 +167,28 @@ folder swapped for a link in the microseconds between them is still followed
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
   download leaves it).
+- **Use an existing folder**: for a project that is not on this computer, a folder named after
+  it that holds other files (someone joining with the copy they already had) is read as the
+  shared version plus that person's own changes. Nothing happens to it by itself: the project
+  stays *not downloaded*, and its summary says that such a folder is there (`existing_folder`,
+  from file metadata only). Comparing it is an Update from a version with no files: `B` is
+  empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
+  By the table above, a path only in `R` is taken (added, never read as removed by the person),
+  a path only in `L` stays as an unshared change, the same content on both sides needs nothing,
+  and a path both have with different content is a conflict, settled per path with the same
+  choices and conflict names. The comparison reads every file once, reports each file's size
+  as it goes, can be stopped, and changes nothing; it lists the files that are the same, only
+  shared, only here and different, what content is downloaded, and whether any file in the
+  folder holds content of that version at all. Any scan problem blocks it, as it blocks
+  publishing, and so do names that differ only by case from the version's (the plan's
+  clash check), on every system. Using the folder runs the comparison again (reusing the
+  hashes it read, kept in memory) and carries out its plan like an update: content is staged
+  first, copied from any local file with the same hash, so nothing the folder holds under any
+  name is downloaded; files that make way go to a backup unless their content is stored; and
+  the version is recorded as checked out only after every file is in place, with the scan's
+  hashes. An interruption before that leaves no record: comparing again finds the files placed
+  so far as the same and finishes. Afterwards the person's own files are local changes, shared
+  with the normal publish on top of that version.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
@@ -511,8 +533,10 @@ are invited and their access removed. The trash retention chosen when creating a
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.
 
-Adding projects, sharing changes, getting the latest version, restoring and downloading run in
-the background: their dialog closes when they start, and the project's row and panel show the
+Comparing an existing folder runs in the background too, with its progress and a stop button on
+the project's panel; its result opens a dialog that shows the four groups and asks for the
+choices before anything changes. Adding projects, sharing changes, getting the latest version,
+restoring, downloading and using a compared folder run in the background: their dialog closes when they start, and the project's row and panel show the
 progress, how much is left and, once a transfer has run for 20 seconds, a coarse time left from
 the speed of the last minute, leaving out its first 10 seconds, in which content that was already
 stored counts as sent at once. Several folders can be added at once with one note; those

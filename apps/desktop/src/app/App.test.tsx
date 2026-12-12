@@ -316,6 +316,38 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
   });
 
+  it("compares a folder that is already there and uses it with the choices made", async () => {
+    const { engine, user } = renderApp("#/join");
+    const useFolder = vi.spyOn(engine, "useFolder");
+    await user.type(await screen.findByLabelText("Invite code"), "register1-abcdefghijklmnop");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await user.click(await screen.findByRole("button", { name: "Choose folder…" }));
+    await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    expect(await pane.findByText(/already a folder called “Tour Jingle”/)).toBeInTheDocument();
+    expect(pane.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+
+    await user.click(pane.getByRole("button", { name: "Compare with the shared version" }));
+    const dialog = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    expect(dialog).toHaveTextContent("Only in the shared version1 fileAdded");
+    expect(dialog).toHaveTextContent("Only in your folder1 fileStay as they are");
+    expect(dialog).toHaveTextContent("Live Sets change every time they’re saved");
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+
+    expect(useFolder).toHaveBeenCalledWith(
+      "reg-tour",
+      expect.any(String),
+      2,
+      { "Tour Jingle.als": "keep-mine" },
+      expect.any(Function),
+    );
+    expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
+    expect(pane.getByText("Hum take 3.wav")).toBeInTheDocument();
+  });
+
   it("walks the owner through creating a register and lets go of the setup code", async () => {
     const { engine, user } = renderApp("#/create");
     const checkSetupCode = vi.spyOn(engine, "checkSetupCode");

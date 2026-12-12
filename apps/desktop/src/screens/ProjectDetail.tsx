@@ -132,6 +132,19 @@ function Loaded({
               showLeft
             />
           )}
+          {task?.kind === "compare" && (
+            <div className="button-row">
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => {
+                  actions.cancelCompare(project);
+                }}
+              >
+                Stop comparing
+              </button>
+            </div>
+          )}
         </div>
         {!task && action && (
           <div className="status-card-action">
@@ -249,6 +262,8 @@ function Loaded({
 
 const unfinished: Record<TaskKind, string> = {
   download: "Downloading didn’t finish.",
+  compare: "Comparing didn’t finish.",
+  "use-folder": "Using your folder didn’t finish.",
   share: "Sharing didn’t finish.",
   update: "Getting the latest version didn’t finish.",
   restore: "Restoring didn’t finish.",
@@ -307,7 +322,9 @@ function Facts({ register, project }: { register: RegisterInfo; project: Detail 
           note: plural(changed, "changed file"),
         };
       case "not-downloaded":
-        return { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
+        return project.existingFolder
+          ? { value: "A folder of this name", note: "Not compared with the shared version yet" }
+          : { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
       case "folder-unavailable":
         return { value: "Folder unavailable", note: "Register won’t change it" };
       case "in-trash":
@@ -384,6 +401,15 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
         </p>
       );
     case "not-downloaded":
+      if (project.existingFolder) {
+        return (
+          <p>
+            There’s already a folder called “{project.name}” in your register folder, maybe your own
+            copy. Compare it with the shared version to see what’s the same and what’s different.
+            Nothing in it changes until you confirm.
+          </p>
+        );
+      }
       return (
         <p>
           This project isn’t on this computer yet. It needs {formatSize(latest.sizeBytes)} of space.

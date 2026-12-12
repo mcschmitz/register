@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
     self, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange, FileProblem,
-    OwnerSetup, Phase, ProjectId, Register, RelPath, Secret, SharePreview, StorageProvider,
-    VersionInfo, Warning, local,
+    FolderComparison, OwnerSetup, Phase, ProjectId, Register, RelPath, Secret, SharePreview,
+    StorageProvider, VersionInfo, Warning, local,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -88,6 +88,25 @@ enum Command {
     },
     /// Download a project that is not on this computer.
     Download { project: String },
+    /// Compare a folder in the register that has a project's name, while the project is not on
+    /// this computer, with the shared version. Changes nothing unless --use is given.
+    Compare {
+        project: String,
+        /// Then make the folder the project's folder: add the shared files it lacks and settle
+        /// the files that differ (both kept unless chosen otherwise). Its other files stay as
+        /// unshared changes.
+        #[arg(long = "use")]
+        use_folder: bool,
+        /// With --use: keep this computer's file for a path that differs.
+        #[arg(long, value_name = "PATH", requires = "use_folder")]
+        keep_mine: Vec<String>,
+        /// With --use: take the shared file for a path that differs; yours goes to a backup.
+        #[arg(long, value_name = "PATH", requires = "use_folder")]
+        take_theirs: Vec<String>,
+        /// With --use: the version a comparison showed; by default the latest.
+        #[arg(long, value_name = "VERSION", requires = "use_folder")]
+        to: Option<u64>,
+    },
     /// Share the changes in a project's folder as a new version.
     Share {
         project: String,
@@ -355,6 +374,8 @@ async fn on_register(
                 let mut lines: Vec<String> = (list.projects.iter())
                     .map(|p| {
                         let local = p.local_version.map(|v| format!(", here v{v}"));
+                        let local =
+                            local.or_else(|| p.existing_folder.then(|| ", folder here".to_owned()));
                         format!(
                             "{}  v{}  {}{}{}",
                             p.name,
@@ -394,6 +415,12 @@ async fn on_register(
                 if let Some(local) = d.summary.local_version {
                     lines.push(format!("here: v{local}"));
                 }
+                if d.summary.existing_folder {
+                    lines.push(format!(
+                        "a folder {:?} is here; `compare` it with the shared version",
+                        d.summary.name
+                    ));
+                }
                 lines.extend(d.local_file_changes.iter().map(change_text));
                 lines.extend(d.problems.iter().map(problem_text));
                 lines.join("\n")
@@ -430,10 +457,48 @@ async fn on_register(
             }
         }
         Command::Download { project } => {
-            let applied = register
+            let applied = match register
                 .download(find(register, project).await?, progress)
-                .await?;
+                .await
+            {
+                Err(Error::FolderNotEmpty(folder)) => {
+                    return Err(Failure(format!(
+                        "there is already a folder {folder:?} with other files in it; compare \
+                         it with the shared version with `register compare {project:?}`, or \
+                         rename it"
+                    )));
+                }
+                applied => applied?,
+            };
             out.print(&applied, |a| format!("Downloaded v{}", a.version));
+        }
+        Command::Compare {
+            project,
+            use_folder,
+            keep_mine,
+            take_theirs,
+            to,
+        } => {
+            let id = find(register, project).await?;
+            if *use_folder {
+                let to = match to {
+                    Some(to) => *to,
+                    None => register.compare_folder(id, progress).await?.target_version,
+                };
+                let choices = conflict_choices(keep_mine, take_theirs)?;
+                let applied = register.use_folder(id, to, &choices, progress).await?;
+                out.print(&applied, |a| {
+                    format!(
+                        "The folder is now the project's folder at v{}; your own files are \
+                         unshared changes{}",
+                        a.version,
+                        backup_text(a.backup.as_ref())
+                    )
+                });
+            } else {
+                let compared = register.compare_folder(id, progress).await?;
+                out.print(&compared, comparison_text);
+            }
         }
         Command::Share {
             project,
@@ -458,17 +523,7 @@ async fn on_register(
             to,
         } => {
             let id = find(register, project).await?;
-            let mut choices = BTreeMap::new();
-            for (paths, choice) in [
-                (keep_mine, ConflictChoice::KeepMine),
-                (take_theirs, ConflictChoice::TakeTheirs),
-            ] {
-                for path in paths {
-                    let path = RelPath::new(path)
-                        .map_err(|e| Failure(format!("{path:?} is not a project path: {e}")))?;
-                    choices.insert(path, choice);
-                }
-            }
+            let choices = conflict_choices(keep_mine, take_theirs)?;
             if *preview {
                 let shown = register.preview_update(id, &choices).await?;
                 out.print(&shown, change_preview_text);
@@ -885,6 +940,63 @@ fn change_preview_text(p: &ChangePreview) -> String {
     }
     lines.extend(p.backed_up.iter().map(|path| format!("  backup  {path}")));
     lines.extend(p.kept_local.iter().map(|path| format!("    kept  {path}")));
+    lines.join("\n")
+}
+
+fn conflict_choices(
+    keep_mine: &[String],
+    take_theirs: &[String],
+) -> Result<BTreeMap<RelPath, ConflictChoice>, Failure> {
+    let mut choices = BTreeMap::new();
+    for (paths, choice) in [
+        (keep_mine, ConflictChoice::KeepMine),
+        (take_theirs, ConflictChoice::TakeTheirs),
+    ] {
+        for path in paths {
+            let path = RelPath::new(path)
+                .map_err(|e| Failure(format!("{path:?} is not a project path: {e}")))?;
+            choices.insert(path, choice);
+        }
+    }
+    Ok(choices)
+}
+
+fn comparison_text(c: &FolderComparison) -> String {
+    let mut lines = vec![format!(
+        "compared with v{}: {} the same, {} only shared, {} only here, {} different; up to {} to \
+         download",
+        c.target_version,
+        c.same.len(),
+        c.only_shared.len(),
+        c.only_here.len(),
+        c.conflicts.len(),
+        size(c.download_bytes)
+    )];
+    if !c.in_common {
+        lines.push(
+            "nothing in this folder is in the shared version; if it is another project, rename \
+             it and download the shared one instead"
+                .to_owned(),
+        );
+    }
+    lines.extend(c.only_shared.iter().map(|f| format!("+ {}", f.path)));
+    lines.extend(
+        c.only_here
+            .iter()
+            .map(|f| format!("  {}  (only here, stays)", f.path)),
+    );
+    for conflict in &c.conflicts {
+        let copy = conflict
+            .copy
+            .as_ref()
+            .map(|c| format!(", yours kept as {c}"));
+        lines.push(format!(
+            "~ {}  (different; {}{})",
+            conflict.path,
+            to_text(&conflict.choice),
+            copy.unwrap_or_default()
+        ));
+    }
     lines.join("\n")
 }
 

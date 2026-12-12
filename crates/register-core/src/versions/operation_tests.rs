@@ -38,18 +38,18 @@ fn contents(dir: &Path) -> BTreeMap<String, String> {
     found
 }
 
-fn project_files(register: &Register) -> BTreeMap<String, String> {
+pub(super) fn project_files(register: &Register) -> BTreeMap<String, String> {
     contents(&register.root().join("Song"))
 }
 
-fn backed_up(register: &Register) -> Vec<String> {
+pub(super) fn backed_up(register: &Register) -> Vec<String> {
     let backups = register.root().join(".register/backups");
     let mut found: Vec<_> = contents(&backups).into_values().collect();
     found.sort();
     found
 }
 
-fn expect(files: &[(&str, &str)]) -> BTreeMap<String, String> {
+pub(super) fn expect(files: &[(&str, &str)]) -> BTreeMap<String, String> {
     (files.iter())
         .map(|(path, content)| ((*path).to_owned(), (*content).to_owned()))
         .collect()
@@ -57,7 +57,7 @@ fn expect(files: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// Publishes exactly these files as version `number` of the Song project, as another
 /// member's app would.
-async fn publish_files(
+pub(super) async fn publish_files(
     register: &Register,
     project: ProjectId,
     number: u64,
@@ -102,7 +102,7 @@ fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn today() -> String {
+pub(super) fn today() -> String {
     Local::now().date_naive().format("%Y-%m-%d").to_string()
 }
 

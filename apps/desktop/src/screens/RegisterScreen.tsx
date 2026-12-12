@@ -7,10 +7,12 @@ import { useEngine, useLive, useUnreachable } from "../engine/context";
 import {
   EngineError,
   type AddingProject,
+  type FolderComparison,
   type ProjectSummary,
   type RegisterInfo,
 } from "../engine/types";
 import { AddProjectDialog } from "../dialogs/AddProjectDialog";
+import { CompareDialog } from "../dialogs/CompareDialog";
 import {
   ConfirmCancelAdd,
   ConfirmFreeUpSpace,
@@ -39,11 +41,15 @@ export type DialogRequest =
       kind: "share" | "update" | "free" | "trash" | "put-back" | "erase";
       project: ProjectSummary;
     }
-  | { kind: "restore"; project: ProjectSummary; version: number };
+  | { kind: "restore"; project: ProjectSummary; version: number }
+  | { kind: "compare"; project: ProjectSummary; comparison: FolderComparison };
 
 export interface Actions {
   open(request: DialogRequest): void;
   download(project: ProjectSummary): void;
+  /** Reads the folder of a project's name and shows how it compares with the shared version. */
+  compare(project: ProjectSummary): void;
+  cancelCompare(project: ProjectSummary): void;
   /** Shares a folder an add claimed, after the adds before it. */
   continueAdd(adding: AddingProject): void;
   cancelAdd(adding: AddingProject): void;
@@ -91,6 +97,31 @@ export function RegisterScreen({
         {
           done: () => `${project.name} is now on this computer.`,
           failed: (error) => `Couldn’t download ${project.name}. ${errorMessage(error)}`,
+        },
+      );
+    },
+    compare(project) {
+      tasks.start(
+        project.id,
+        "compare",
+        (onProgress) => engine.compareFolder(register.id, project.id, onProgress),
+        {
+          done: () => "",
+          failed: (error) => `Couldn’t compare ${project.name}. ${errorMessage(error)}`,
+          ignore: (error) => error instanceof EngineError && error.kind === "cancelled",
+          then: (comparison) => {
+            setDialog({ kind: "compare", project, comparison });
+          },
+        },
+      );
+    },
+    cancelCompare(project) {
+      engine.cancelCompare(register.id, project.id).then(
+        () => {
+          tasks.notify(`Stopped comparing ${project.name}. Its folder is as it was.`);
+        },
+        (error: unknown) => {
+          tasks.notify(errorMessage(error), "problem");
         },
       );
     },
@@ -274,6 +305,14 @@ export function RegisterScreen({
       )}
       {dialog?.kind === "update" && (
         <UpdateDialog register={register} project={dialog.project} onClose={close} />
+      )}
+      {dialog?.kind === "compare" && (
+        <CompareDialog
+          register={register}
+          project={dialog.project}
+          comparison={dialog.comparison}
+          onClose={close}
+        />
       )}
       {dialog?.kind === "restore" && (
         <RestoreDialog

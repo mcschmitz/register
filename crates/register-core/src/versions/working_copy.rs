@@ -1,10 +1,12 @@
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use super::state::{self, StateFile};
 use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, diff};
+use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
 use crate::store::{Progress, StoreError, keys};
 
 /// Exclusive use of one project's local copy, until dropped.
@@ -348,6 +350,43 @@ pub(super) async fn scan_folder(
     })
     .await
     .map_err(io::Error::other)?;
+    folder_scanned(scanned, folder)
+}
+
+/// Like [`scan_folder`], calling `on_file` with the size of each file read. Once `stop` is
+/// set, it stops reading and fails with [`VersionsError::Cancelled`].
+pub(super) async fn scan_folder_watched(
+    path: PathBuf,
+    folder: &str,
+    rules: &IgnoreRules,
+    cache: ScanCache,
+    on_file: &(dyn Fn(u64) + Sync),
+    stop: Arc<AtomicBool>,
+) -> Result<Scan> {
+    let rules = rules.clone();
+    let (sender, mut sizes) = tokio::sync::mpsc::unbounded_channel();
+    let scanning = tokio::task::spawn_blocking(move || {
+        scan::refuse_link(&path)?;
+        let send = move |size| {
+            let _ = sender.send(size);
+        };
+        let watch = Watch {
+            on_file: &send,
+            stop: &stop,
+        };
+        scan::scan_watched(&path, &rules, &cache, &watch)
+    });
+    while let Some(size) = sizes.recv().await {
+        on_file(size);
+    }
+    let scanned = scanning.await.map_err(io::Error::other)?;
+    match scanned {
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(VersionsError::Cancelled),
+        scanned => folder_scanned(scanned, folder),
+    }
+}
+
+fn folder_scanned(scanned: io::Result<Scan>, folder: &str) -> Result<Scan> {
     match scanned {
         Ok(scan) => Ok(scan),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

@@ -48,7 +48,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   everyone. The project shows *Folder is back*, and nothing is shared from it until you compare
   the folder with the version you had and choose whether the files it lacks come back or stay
   removed. A folder back just as it was picks the project up again by itself, as before. On the
-  command line: `register compare --use --absent bring-back` or `--absent keep-removed`.
+  command line, `register compare PROJECT` shows the comparison with a code for the missing
+  files, and `register compare PROJECT --use --absent bring-back --missing CODE` (or
+  `--absent keep-removed`) carries it out for exactly those files.
 
 ## [0.1.0] - 2026-12-10
 

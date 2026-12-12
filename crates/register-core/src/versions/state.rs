@@ -43,11 +43,16 @@ impl StateFile {
         self.checked_out.is_some() || self.publishing.is_some()
     }
 
-    /// Records `version` as on this computer. Kept paths it lists are its files now, so they
-    /// need no exemption of their own any more.
+    /// Records `version` as on this computer. Kept paths it lists, in any letter case as scans
+    /// match them, are its files now, so they need no exemption of their own any more.
     pub fn check_out(&mut self, version: Version) {
-        let listed = |path: &RelPath| version.files.iter().any(|file| file.path == *path);
-        self.kept.retain(|path| !listed(path));
+        if !self.kept.is_empty() {
+            let listed: BTreeSet<String> = (version.files.iter())
+                .map(|file| file.path.as_str().to_lowercase())
+                .collect();
+            self.kept
+                .retain(|path| !listed.contains(&path.as_str().to_lowercase()));
+        }
         self.checked_out = Some(version);
     }
 }

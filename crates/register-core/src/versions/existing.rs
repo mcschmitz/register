@@ -302,27 +302,14 @@ impl WorkingCopy {
             return Err(VersionsError::Cancelled);
         }
         if reconnected {
-            let (cache, seen) = (scan.cache.clone(), Some(listing(&scan.files)));
-            if self.renames_to(&folder) {
-                let read = Read {
-                    dir: &dir,
-                    rules: &rules,
-                    files: &scan.files,
-                    cache: &scan.cache,
-                    stop: stopped.clone(),
-                };
-                self.take_folder_name(&folder, read, |state| {
-                    state.gone = false;
-                    (state.cache, state.seen) = (cache, seen);
-                })
-                .await?;
-                self.register.forget_compared(self.project);
-            } else {
-                if let Some(state) = self.state.as_mut() {
-                    (state.cache, state.seen) = (cache, seen);
-                }
-                self.reconnect().await;
-            }
+            let read = Read {
+                dir: &dir,
+                rules: &rules,
+                files: &scan.files,
+                cache: &scan.cache,
+                stop: stopped,
+            };
+            self.reconnect_compared(&folder, read).await?;
         }
         let prepared = Prepared {
             from: None,
@@ -350,6 +337,24 @@ impl WorkingCopy {
             rules,
             dir,
         })
+    }
+
+    async fn reconnect_compared(&mut self, folder: &str, read: Read<'_>) -> Result<()> {
+        let (cache, seen) = (read.cache.clone(), Some(listing(read.files)));
+        if self.renames_to(folder) {
+            self.take_folder_name(folder, read, |state| {
+                state.gone = false;
+                (state.cache, state.seen) = (cache, seen);
+            })
+            .await?;
+            self.register.forget_compared(self.project);
+        } else {
+            if let Some(state) = self.state.as_mut() {
+                (state.cache, state.seen) = (cache, seen);
+            }
+            self.reconnect().await;
+        }
+        Ok(())
     }
 
     /// Makes the compared folder the project's folder at the compared version: writes the

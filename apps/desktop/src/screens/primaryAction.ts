@@ -7,19 +7,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ProjectSummary } from "../engine/types";
-import type { Actions } from "./RegisterScreen";
+import type { Actions } from "./useRegisterActions";
 
 interface PrimaryAction {
   label: string;
   icon: LucideIcon;
   run: () => void;
-}
-
-/** The person has unshared changes in a project others are changing too. */
-export function changingToo(project: ProjectSummary): boolean {
-  const changed =
-    project.status === "local-changes" || project.status === "local-changes-and-update";
-  return changed && project.activity.length > 0;
 }
 
 export function primaryAction(project: ProjectSummary, actions: Actions): PrimaryAction | null {

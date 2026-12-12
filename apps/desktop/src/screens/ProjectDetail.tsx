@@ -24,7 +24,6 @@ import {
 import {
   describeCounts,
   fileManagerName,
-  formatClock,
   formatDay,
   formatFull,
   formatSize,
@@ -44,8 +43,9 @@ import {
   otherFolderName,
   statusText,
 } from "../ui/ui";
-import { changingToo, primaryAction } from "./primaryAction";
-import type { Actions } from "./RegisterScreen";
+import { primaryAction } from "./primaryAction";
+import { ProjectActivity } from "./ProjectActivity";
+import type { Actions } from "./useRegisterActions";
 
 export function ProjectDetail({
   register,
@@ -95,10 +95,8 @@ function Loaded({
   const { running, failed } = useTasks();
   const task = running[project.id];
   const failure = task ? undefined : failed[project.id];
-  const action = primaryAction(project, actions);
   const missing = project.status === "folder-missing";
   const returned = project.status === "folder-returned";
-  const folder = missing ? null : project.folder;
   const trashed = project.status === "in-trash";
   const timeline: (VersionInfo | UnreadableVersion)[] = [
     ...project.versions,
@@ -119,69 +117,7 @@ function Loaded({
 
       <Facts register={register} project={project} />
 
-      <div className={`status-card status-card-${project.status}`}>
-        <StatusSymbol status={project.status} />
-        <div className="status-card-text">
-          <p className="status-card-label">{statusText[project.status]}</p>
-          <StatusExplanation register={register} project={project} />
-          {project.activity.map((activity) => (
-            <p key={activity.member.id} className="activity">
-              <span className="activity-dot" aria-hidden />
-              {activity.member.name} has been working on this since {formatClock(activity.since)}{" "}
-              and hasn’t shared it yet.
-            </p>
-          ))}
-          {changingToo(project) && (
-            <p className="activity-overlap">
-              You’re changing it too. Whoever shares second will be asked what to keep.
-            </p>
-          )}
-          {task && (
-            <ProgressBar
-              progress={task.progress}
-              label={`Working on ${project.name}`}
-              secondsLeft={task.secondsLeft}
-              showLeft
-            />
-          )}
-          {task?.kind === "compare" && (
-            <div className="button-row">
-              <button
-                type="button"
-                className="button button-small"
-                onClick={() => {
-                  actions.cancelCompare(project);
-                }}
-              >
-                Stop comparing
-              </button>
-            </div>
-          )}
-        </div>
-        {!task && action && (
-          <div className="status-card-action">
-            <button type="button" className="button button-primary" onClick={action.run}>
-              <action.icon aria-hidden size={18} />
-              {action.label}
-            </button>
-            {project.status === "local-changes-and-update" && (
-              <span className="muted small">Then you can share your changes.</span>
-            )}
-            {missing && (
-              <button
-                type="button"
-                className="button button-quiet button-small"
-                onClick={() => {
-                  actions.open({ kind: "use-folder", project });
-                }}
-              >
-                <FolderSearch aria-hidden size={16} />
-                Use another folder…
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      <ProjectStatusCard register={register} project={project} actions={actions} />
 
       {failure && <Failure projectId={project.id} failure={failure} />}
 
@@ -222,65 +158,156 @@ function Loaded({
         </ol>
       </section>
 
-      {(!trashed || folder || register.isOwner) && (
-        <section className="detail-section manage">
-          <h3>More</h3>
-          <div className="button-row">
-            {folder && (
-              <button
-                type="button"
-                className="button button-quiet"
-                onClick={() => {
-                  actions.showInFileManager(folder);
-                }}
-              >
-                <FolderOpen aria-hidden size={18} />
-                Show in {fileManagerName}
-              </button>
-            )}
-            {folder && !returned && (
-              <button
-                type="button"
-                className="button button-quiet"
-                disabled={Boolean(task)}
-                onClick={() => {
-                  actions.open({ kind: "free", project });
-                }}
-              >
-                <HardDriveDownload aria-hidden size={18} />
-                Free up space
-              </button>
-            )}
-            {!trashed && (
-              <button
-                type="button"
-                className="button button-quiet button-danger"
-                disabled={Boolean(task)}
-                onClick={() => {
-                  actions.open({ kind: "trash", project });
-                }}
-              >
-                <Trash2 aria-hidden size={18} />
-                Move to trash
-              </button>
-            )}
-            {trashed && register.isOwner && (
-              <button
-                type="button"
-                className="button button-quiet button-danger"
-                disabled={Boolean(task)}
-                onClick={() => {
-                  actions.open({ kind: "erase", project });
-                }}
-              >
-                <Eraser aria-hidden size={18} />
-                Erase now…
-              </button>
-            )}
-          </div>
-        </section>
-      )}
+      <ManageProject
+        project={project}
+        actions={actions}
+        isOwner={register.isOwner}
+        busy={Boolean(task)}
+      />
     </>
+  );
+}
+
+function ProjectStatusCard({
+  register,
+  project,
+  actions,
+}: {
+  register: RegisterInfo;
+  project: Detail;
+  actions: Actions;
+}) {
+  const task = useTasks().running[project.id];
+  const action = primaryAction(project, actions);
+  const missing = project.status === "folder-missing";
+  return (
+    <div className={`status-card status-card-${project.status}`}>
+      <StatusSymbol status={project.status} />
+      <div className="status-card-text">
+        <p className="status-card-label">{statusText[project.status]}</p>
+        <StatusExplanation register={register} project={project} />
+        <ProjectActivity project={project} detailed />
+        {task && (
+          <ProgressBar
+            progress={task.progress}
+            label={`Working on ${project.name}`}
+            secondsLeft={task.secondsLeft}
+            showLeft
+          />
+        )}
+        {task?.kind === "compare" && (
+          <div className="button-row">
+            <button
+              type="button"
+              className="button button-small"
+              onClick={() => {
+                actions.cancelCompare(project);
+              }}
+            >
+              Stop comparing
+            </button>
+          </div>
+        )}
+      </div>
+      {!task && action && (
+        <div className="status-card-action">
+          <button type="button" className="button button-primary" onClick={action.run}>
+            <action.icon aria-hidden size={18} />
+            {action.label}
+          </button>
+          {project.status === "local-changes-and-update" && (
+            <span className="muted small">Then you can share your changes.</span>
+          )}
+          {missing && (
+            <button
+              type="button"
+              className="button button-quiet button-small"
+              onClick={() => {
+                actions.open({ kind: "use-folder", project });
+              }}
+            >
+              <FolderSearch aria-hidden size={16} />
+              Use another folder…
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManageProject({
+  project,
+  actions,
+  isOwner,
+  busy,
+}: {
+  project: Detail;
+  actions: Actions;
+  isOwner: boolean;
+  busy: boolean;
+}) {
+  const folder = project.status === "folder-missing" ? null : project.folder;
+  const returned = project.status === "folder-returned";
+  const trashed = project.status === "in-trash";
+  if (trashed && !folder && !isOwner) return null;
+  return (
+    <section className="detail-section manage">
+      <h3>More</h3>
+      <div className="button-row">
+        {folder && (
+          <button
+            type="button"
+            className="button button-quiet"
+            onClick={() => {
+              actions.showInFileManager(folder);
+            }}
+          >
+            <FolderOpen aria-hidden size={18} />
+            Show in {fileManagerName}
+          </button>
+        )}
+        {folder && !returned && (
+          <button
+            type="button"
+            className="button button-quiet"
+            disabled={busy}
+            onClick={() => {
+              actions.open({ kind: "free", project });
+            }}
+          >
+            <HardDriveDownload aria-hidden size={18} />
+            Free up space
+          </button>
+        )}
+        {!trashed && (
+          <button
+            type="button"
+            className="button button-quiet button-danger"
+            disabled={busy}
+            onClick={() => {
+              actions.open({ kind: "trash", project });
+            }}
+          >
+            <Trash2 aria-hidden size={18} />
+            Move to trash
+          </button>
+        )}
+        {trashed && isOwner && (
+          <button
+            type="button"
+            className="button button-quiet button-danger"
+            disabled={busy}
+            onClick={() => {
+              actions.open({ kind: "erase", project });
+            }}
+          >
+            <Eraser aria-hidden size={18} />
+            Erase now…
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

@@ -12,7 +12,7 @@ import { useEngine, useLive } from "../engine/context";
 import type { Engine, RegisterInfo } from "../engine/types";
 import { fileManagerName, formatFull, formatSize, formatWhen, plural } from "../format";
 import { Notice, Skeleton, errorMessage } from "../ui/ui";
-import type { Actions } from "./RegisterScreen";
+import type { Actions } from "./useRegisterActions";
 
 export function Backups({ register, actions }: { register: RegisterInfo; actions: Actions }) {
   const leftOver = useLive(

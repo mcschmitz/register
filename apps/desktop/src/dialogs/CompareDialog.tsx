@@ -187,44 +187,9 @@ function Summary({
   const returned = comparison.folderReturned;
   const conflicts = comparison.conflicts.length;
   const changesNothing = comparison.onlyShared.length === 0 && conflicts === 0;
-  const folder = comparison.folder;
-  const renamed = returned && folder !== folderNameOf(project);
   return (
     <>
-      {renamed ? (
-        <p>
-          Register read the folder “{folder}” and compared it with version {version}, the version
-          you had. Nothing in it has changed yet. Using it makes it this project’s folder on this
-          computer; everyone else still sees the project as “{project.name}”.
-        </p>
-      ) : returned ? (
-        <p>
-          Your folder “{folder}” is back, but it isn’t what this computer had. Register read it and
-          compared it with version {version}, the version you had. Nothing in it has changed yet.
-        </p>
-      ) : (
-        <p>
-          Register read your folder “{project.name}” and compared it with version {version}. Nothing
-          in it has changed yet.
-        </p>
-      )}
-      {!comparison.inCommon && (
-        <Notice tone="warn" icon={CircleAlert}>
-          {returned ? (
-            <>
-              <strong>Nothing in this folder is part of version {version}.</strong> If it’s a
-              different project, cancel and rename the folder; then the project shows its folder as
-              missing again.
-            </>
-          ) : (
-            <>
-              <strong>Nothing in this folder is part of the shared version.</strong> If it’s a
-              different project that happens to have the same name, cancel, rename the folder, and
-              download the shared version instead.
-            </>
-          )}
-        </Notice>
-      )}
+      <ComparisonIntro project={project} comparison={comparison} />
       <dl className="facts comparison">
         <Tile label="The same" files={comparison.same} />
         {returned ? (
@@ -267,46 +232,13 @@ function Summary({
           <Paths files={comparison.onlyHere} />
         </section>
       )}
-      {returned && conflicts > 0 && allMine && (
-        <Notice tone="info" icon={CircleCheck}>
-          <p>
-            <strong>
-              You keep your version of {conflicts === 1 ? "the file" : `all ${conflicts}`}.
-            </strong>{" "}
-            {conflicts === 1 ? "It shows" : "They show"} under Your changes.
-          </p>
-          <div className="button-row">
-            <button type="button" className="button button-quiet button-small" onClick={onPerFile}>
-              Choose per file instead
-            </button>
-          </div>
-        </Notice>
-      )}
-      {returned && conflicts > 0 && !allMine && (
-        <Notice tone="warn" icon={CircleAlert}>
-          <p>
-            <strong>
-              {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
-            </strong>{" "}
-            If this is your own folder with more work in it, keep yours. Otherwise choose per file
-            next; unless you choose otherwise, you keep both: the file from version {version} takes
-            the name and yours stays next to it.
-          </p>
-          <div className="button-row">
-            <button type="button" className="button button-small" onClick={onAllMine}>
-              Keep mine for {conflicts === 1 ? "it" : `all ${conflicts}`}
-            </button>
-          </div>
-        </Notice>
-      )}
-      {!returned && conflicts > 0 && (
-        <Notice tone="warn" icon={CircleAlert}>
-          <strong>
-            {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
-          </strong>{" "}
-          You’ll choose what to keep next. Unless you choose otherwise, you keep both: the shared
-          file takes the name and yours stays next to it.
-        </Notice>
+      {conflicts > 0 && (
+        <ConflictNotice
+          comparison={comparison}
+          allMine={allMine}
+          onAllMine={onAllMine}
+          onPerFile={onPerFile}
+        />
       )}
       {comparison.profile === "ableton-live" && conflicts > 0 && (
         <Notice tone="info" icon={Music}>
@@ -327,6 +259,114 @@ function Summary({
         under Your changes.
       </p>
     </>
+  );
+}
+
+function ComparisonIntro({
+  project,
+  comparison,
+}: {
+  project: ProjectSummary;
+  comparison: FolderComparison;
+}) {
+  const { targetVersion: version, folderReturned: returned } = comparison;
+  const folder = comparison.folder;
+  const renamed = returned && folder !== folderNameOf(project);
+  return (
+    <>
+      {renamed ? (
+        <p>
+          Register read the folder “{folder}” and compared it with version {version}, the version
+          you had. Nothing in it has changed yet. Using it makes it this project’s folder on this
+          computer; everyone else still sees the project as “{project.name}”.
+        </p>
+      ) : returned ? (
+        <p>
+          Your folder “{folder}” is back, but it isn’t what this computer had. Register read it and
+          compared it with version {version}, the version you had. Nothing in it has changed yet.
+        </p>
+      ) : (
+        <p>
+          Register read your folder “{project.name}” and compared it with version {version}. Nothing
+          in it has changed yet.
+        </p>
+      )}
+      {!comparison.inCommon && (
+        <Notice tone="warn" icon={CircleAlert}>
+          {returned ? (
+            <>
+              <strong>Nothing in this folder is part of version {version}.</strong> If it’s a
+              different project, cancel and rename the folder; then the project shows its folder as
+              missing again.
+            </>
+          ) : (
+            <>
+              <strong>Nothing in this folder is part of the shared version.</strong> If it’s a
+              different project that happens to have the same name, cancel, rename the folder, and
+              download the shared version instead.
+            </>
+          )}
+        </Notice>
+      )}
+    </>
+  );
+}
+
+function ConflictNotice({
+  comparison,
+  allMine,
+  onAllMine,
+  onPerFile,
+}: {
+  comparison: FolderComparison;
+  allMine: boolean;
+  onAllMine: () => void;
+  onPerFile: () => void;
+}) {
+  const conflicts = comparison.conflicts.length;
+  const version = comparison.targetVersion;
+  if (!comparison.folderReturned)
+    return (
+      <Notice tone="warn" icon={CircleAlert}>
+        <strong>
+          {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
+        </strong>{" "}
+        You’ll choose what to keep next. Unless you choose otherwise, you keep both: the shared file
+        takes the name and yours stays next to it.
+      </Notice>
+    );
+  if (allMine)
+    return (
+      <Notice tone="info" icon={CircleCheck}>
+        <p>
+          <strong>
+            You keep your version of {conflicts === 1 ? "the file" : `all ${conflicts}`}.
+          </strong>{" "}
+          {conflicts === 1 ? "It shows" : "They show"} under Your changes.
+        </p>
+        <div className="button-row">
+          <button type="button" className="button button-quiet button-small" onClick={onPerFile}>
+            Choose per file instead
+          </button>
+        </div>
+      </Notice>
+    );
+  return (
+    <Notice tone="warn" icon={CircleAlert}>
+      <p>
+        <strong>
+          {plural(conflicts, "file")} {conflicts === 1 ? "is" : "are"} different in your folder.
+        </strong>{" "}
+        If this is your own folder with more work in it, keep yours. Otherwise choose per file next;
+        unless you choose otherwise, you keep both: the file from version {version} takes the name
+        and yours stays next to it.
+      </p>
+      <div className="button-row">
+        <button type="button" className="button button-small" onClick={onAllMine}>
+          Keep mine for {conflicts === 1 ? "it" : `all ${conflicts}`}
+        </button>
+      </div>
+    </Notice>
   );
 }
 

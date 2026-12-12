@@ -435,12 +435,16 @@ actors="register-admin probe-peracct probe-setiam probe-grants probe-grants-ctl 
 for form in $cond_forms; do actors="$actors probe-cond-$form"; done
 # Only for the deletion tests, so no other test loses an account it needs.
 spares="m-spare-ctl m-spare-proj m-spare-any m-spare-cont spare-proj spare-any spare-cont"
+# An account that a failed try created after all counts as made, as you can see it.
+exists() { # ID
+  gcloud iam service-accounts describe "$(email "$1")" --project="$project" >/dev/null 2>&1
+}
+
 # Google limits how many accounts a project creates per minute, so creating waits and retries.
-# An account a refused-looking try did create counts as made.
 create_account() { # ID
   gcloud iam service-accounts create "$1" --project="$project" --display-name="Experiment $1" \
     --quiet && return 0
-  grep -q ALREADY_EXISTS "$work/err"
+  exists "$1"
 }
 for account in m-member-one m-slot-one $spares $actors; do
   until_ok "$(later 600)" create_account "$account" || stop "Could not create account $account."
@@ -552,7 +556,7 @@ sentence="Creating an account gives the creator no right to make keys for it"
 created_by_probe() {
   as probe-setiam iam service-accounts create m-created --project="$project" \
     --display-name="Created by a test owner account" && return 0
-  grep -q ALREADY_EXISTS "$work/err"
+  exists m-created
 }
 if until_ok "$deadline" created_by_probe; then
   until_ok "$(later 180)" gcloud iam service-accounts describe "$(email m-created)" --project="$project" || true

@@ -193,9 +193,10 @@ folder swapped for a link in the microseconds between them is still followed
   download leaves it). A project whose folder is missing downloads again the same way: once the
   latest version is read and the folder claimed, its local record is forgotten (so a download
   that stops part way leaves an interrupted download, not the old version with files removed),
-  and the new folder is filled. Nothing else changes; a renamed copy stays as it is. Download,
-  update and restore make the project folder when it is not there, even for a version without
-  files.
+  and the new folder is filled. Nothing else changes; a renamed copy stays as it is. A version
+  without files moves nothing in, so download, update and restore make its folder; for any other
+  version a folder that is gone once the files are in place was renamed or moved meanwhile, and
+  stays missing.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the

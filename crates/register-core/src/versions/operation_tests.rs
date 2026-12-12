@@ -7,7 +7,7 @@ use futures::FutureExt;
 use proptest::prelude::*;
 use ulid::Ulid;
 
-use super::apply::CRASH_AFTER;
+use super::apply::{AT_STEP, CRASH_AFTER};
 use super::tests::{add_song, check_out_song, entry, member, no_progress, publish, rel, write};
 use super::*;
 use crate::model::{ContentHash, TrashRetention};
@@ -973,4 +973,33 @@ async fn names_whose_case_changed_elsewhere_are_renamed_without_losing_files() {
         copy.status(&rules).await.unwrap().state,
         ProjectState::UpToDate
     );
+}
+
+#[tokio::test]
+async fn a_folder_renamed_while_an_update_finishes_stays_missing_and_is_not_shared_empty() {
+    let store = RemoteStore::in_memory();
+    let (_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(&bo, project, 1, &[("old.wav", "old"), ("stay.wav", "stay")]).await;
+    publish_files(&bo, project, 2, &[("new.wav", "new"), ("stay.wav", "stay")]).await;
+    let mut copy = check_out(&bo, &v1, &[("old.wav", "old"), ("stay.wav", "stay")]).await;
+    let (song, renamed) = (bo.root().join("Song"), bo.root().join("Song 2"));
+    AT_STEP.set(Some(Box::new(move || {
+        if song.join("new.wav").exists() {
+            std::fs::rename(&song, &renamed).unwrap();
+        }
+    })));
+
+    let updated = copy.update(2, &Choices::new(), &rules, &no_progress).await;
+    AT_STEP.set(None);
+
+    assert!(updated.is_ok(), "{updated:?}");
+    assert!(copy.folder_missing().await.unwrap());
+    let shared = copy.publish("emptied", None, &rules, &no_progress).await;
+    assert!(
+        matches!(shared, Err(VersionsError::FolderNotFound(_))),
+        "{shared:?}"
+    );
+    assert_eq!(bo.latest(project).await.unwrap(), Some(2));
 }

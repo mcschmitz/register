@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
     self, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange, FileProblem,
-    FolderComparison, OwnerSetup, Phase, ProjectId, Register, RelPath, Secret, SharePreview,
-    StorageProvider, VersionInfo, Warning, local,
+    FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus, ProjectSummary, Register,
+    RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning, local,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -198,9 +198,8 @@ struct Failure(String);
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let mut lines = vec![error.to_string()];
-        match &error {
-            Error::BlockedByFiles(problems) => lines.extend(problems.iter().map(problem_text)),
-            _ => {}
+        if let Error::BlockedByFiles(problems) = &error {
+            lines.extend(problems.iter().map(problem_text));
         }
         Self(lines.join("\n"))
     }
@@ -382,11 +381,12 @@ async fn on_register(
                         let local =
                             local.or_else(|| p.existing_folder.then(|| ", folder here".to_owned()));
                         format!(
-                            "{}  v{}  {}{}{}",
+                            "{}  v{}  {}{}{}{}",
                             p.name,
                             p.latest.number,
                             to_text(&p.status),
                             local.unwrap_or_default(),
+                            missing_text(p),
                             activity_text(&p.activity)
                         )
                     })
@@ -426,6 +426,16 @@ async fn on_register(
                         d.summary.name
                     ));
                 }
+                if d.summary.status == ProjectStatus::FolderMissing {
+                    lines.push(format!(
+                        "There is no folder {:?} in the register folder anymore. If it was renamed \
+                         or moved, give it its old name back inside the register folder. If it was \
+                         deleted, download the project again: a new folder {:?} gets the latest \
+                         version, and nothing else changes.",
+                        folder_name(&d.summary),
+                        d.summary.name,
+                    ));
+                }
                 lines.extend(d.local_file_changes.iter().map(change_text));
                 lines.extend(d.problems.iter().map(problem_text));
                 lines.join("\n")
@@ -442,7 +452,21 @@ async fn on_register(
             let folders = register.new_folders().await?;
             out.print(&folders, |folders| {
                 let lines: Vec<String> = (folders.iter())
-                    .map(|f| format!("{}  {} files, {}", f.name, f.file_count, size(f.size_bytes)))
+                    .map(|f| {
+                        let hint = (f.missing_project.as_ref()).map(|project| {
+                            format!(
+                                "  (holds the files of {project:?}, whose folder is missing; to \
+                                 keep it as that project, give it its old name back instead)"
+                            )
+                        });
+                        format!(
+                            "{}  {} files, {}{}",
+                            f.name,
+                            f.file_count,
+                            size(f.size_bytes),
+                            hint.unwrap_or_default()
+                        )
+                    })
                     .collect();
                 lines.join("\n")
             });
@@ -779,6 +803,22 @@ impl<'a> Reported<'a> {
             *last = key;
             (self.inner)(progress);
         }
+    }
+}
+
+fn folder_name(project: &ProjectSummary) -> String {
+    (project.folder.as_deref())
+        .and_then(|folder| folder.file_name())
+        .map_or_else(
+            || project.name.clone(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+}
+
+fn missing_text(project: &ProjectSummary) -> String {
+    match project.status {
+        ProjectStatus::FolderMissing => format!(", no folder {:?}", folder_name(project)),
+        _ => String::new(),
     }
 }
 

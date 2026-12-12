@@ -97,6 +97,8 @@ second will be asked what to keep.
 | Your changes | Files changed here since the version this computer has. | *Share* makes it up to date again. |
 | New version | Someone shared a newer version. | *Get latest* makes it up to date. |
 | New version and your changes | Both at once. | *Get latest* first; your changes stay, and then you can share them. |
+| Folder missing | The project's folder is no longer in the register folder under its name: it was renamed, moved or deleted. Nothing is shared or changed for the project meanwhile. | Giving the folder its old name back picks the project up again. *Download again* puts the latest version into a new folder and leaves everything else alone. |
+| Folder unavailable | The project's folder, or a folder on the way to it, is a shortcut to somewhere else. Register changes nothing behind it. | Putting the real folder in its place. |
 
 *Free up space* takes a project back to *not downloaded* on this computer only.
 

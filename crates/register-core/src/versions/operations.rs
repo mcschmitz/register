@@ -128,14 +128,16 @@ impl WorkingCopy {
     }
 
     /// Fetches the latest version into a folder named after it, which must be missing, empty
-    /// or hold only files of that version, as an interrupted download leaves it.
+    /// or hold only files of that version, as an interrupted download leaves it. A project
+    /// whose folder is missing is downloaded again; nothing else on this computer changes.
     pub async fn download(
         &mut self,
         rules: &IgnoreRules,
         progress: Progress<'_>,
     ) -> Result<Applied> {
         self.resolve().await?;
-        if self.checked_out().is_some() {
+        let again = self.folder_missing().await?;
+        if self.checked_out().is_some() && !again {
             return Err(VersionsError::AlreadyDownloaded);
         }
         let latest =
@@ -145,6 +147,11 @@ impl WorkingCopy {
             return Err(VersionsError::InTrash);
         }
         let local = self.claim_folder(&target, rules).await?;
+        if again {
+            // Should the download stop part way, the new folder is one an interrupted download
+            // left, not the old version with files removed.
+            self.forget().await?;
+        }
         let plan = self.plan(
             &target.name,
             &[],
@@ -458,6 +465,14 @@ impl WorkingCopy {
             known: &prepared.known,
         };
         let (backup, placed) = target.apply(&prepared.plan, progress).await?;
+        // A version without files moves nothing in, so nothing else makes its folder. For any
+        // other version a folder gone by now was renamed or moved meanwhile, and stays missing.
+        if version.files.is_empty() {
+            match tokio::fs::create_dir(self.register.root.join(&prepared.folder)).await {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+        }
         step();
         let mut cache = std::mem::take(&mut prepared.cache);
         cache.extend(placed);
@@ -482,10 +497,10 @@ impl WorkingCopy {
         only_files_of(version, scan).ok_or_else(|| VersionsError::FolderInUse(name.clone()))
     }
 
-    /// The folder `name` in the register when no project or add claims it; `None` when there
-    /// is nothing of that name.
+    /// The folder `name` in the register when no other project or add claims it; `None` when
+    /// there is nothing of that name.
     pub(super) async fn unclaimed_folder(&self, name: &str) -> Result<Option<PathBuf>> {
-        let folders = state::folders(&self.register.root).await?;
+        let folders = state::folders(&self.register.root, Some(self.project)).await?;
         if folders.iter().any(|folder| same_name(folder, name)) {
             return Err(VersionsError::AlreadyAProject(name.to_owned()));
         }

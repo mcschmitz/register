@@ -152,8 +152,19 @@ stays before it changes anything.
 **Renaming and moving.** Renaming or moving files inside a project is an ordinary change: share
 it like any other, and files Register already has are not sent again. Don't rename a project's
 own folder or move it out of the register's folder: Register finds each project by its folder
-name, so if you did, give the folder its old name back. Renaming the register's folder itself is
-fine; see [When access stops working](#when-access-stops-working).
+name. If you did, the project shows **Folder missing** under *Needs a look*, and nothing is shared
+or changed for it until you choose what to do:
+
+- If you renamed or moved the folder, give it its old name back inside the register's folder.
+  Register picks the project up again, with any changes you made in it.
+- If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
+  latest version goes into a new folder with the project's name; nothing else is touched, so a
+  renamed copy stays as it is.
+
+Until then, *Add projects* offers the renamed folder like any new folder, and says when it holds
+the files of a project whose folder is missing. Adding it would share the same files a second
+time, as another project. Renaming the register's folder itself is fine; see
+[When access stops working](#when-access-stops-working).
 
 **Freeing up space.** **Free up space** removes a project's files from this computer. They stay
 in the register, and you can download them again. Changes you haven't shared are kept under

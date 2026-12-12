@@ -107,6 +107,10 @@ pub enum ProjectStatus {
     /// The project folder, or a folder in it, is a link, so Register leaves it alone; see
     /// [`ProjectSummary::link`].
     FolderUnavailable,
+    /// Nothing is at the project folder's name any more: it was renamed, moved or deleted.
+    /// [`ProjectSummary::folder`] says where it was. Downloading the project again makes a new
+    /// folder.
+    FolderMissing,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -189,7 +193,8 @@ pub struct ProjectSummary {
     /// When every member's app erases the project for good: present for projects in the trash,
     /// unless the register kept them until erased by hand when they were moved there.
     pub erased_on: Option<DateTime<Utc>>,
-    /// The project folder, when the project is on this computer.
+    /// The project folder, when the project is on this computer; for
+    /// [`ProjectStatus::FolderMissing`], where it was.
     pub folder: Option<PathBuf>,
     /// For [`ProjectStatus::FolderUnavailable`]: the link, relative to the register folder.
     pub link: Option<String>,
@@ -506,6 +511,9 @@ pub struct NewFolder {
     pub name: String,
     pub file_count: u64,
     pub size_bytes: u64,
+    /// A project whose folder is missing and whose files, by name, are all in this folder:
+    /// probably that folder, renamed or moved. Adding it would share the files a second time.
+    pub missing_project: Option<String>,
 }
 
 /// After a download or an update.

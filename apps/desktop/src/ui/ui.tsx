@@ -8,6 +8,7 @@ import {
   FilePen,
   FileMinus,
   FilePlus,
+  FolderSearch,
   FolderX,
   Sparkles,
   Trash2,
@@ -88,6 +89,7 @@ export const statusText: Record<ProjectStatus, string> = {
   "local-changes-and-update": "New version + your changes",
   "in-trash": "In the trash",
   "folder-unavailable": "Folder unavailable",
+  "folder-missing": "Folder missing",
 };
 
 const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
@@ -98,6 +100,7 @@ const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
   "local-changes-and-update": [Sparkles, FilePen],
   "in-trash": [Trash2],
   "folder-unavailable": [FolderX],
+  "folder-missing": [FolderSearch],
 };
 
 /** Where a folder being shared for the first time is. */

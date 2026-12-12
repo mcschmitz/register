@@ -650,6 +650,7 @@ a {
 }
 
 .signal-folder-unavailable,
+.signal-folder-missing,
 .signal-add-failed {
   background: var(--danger-soft);
   color: var(--danger);

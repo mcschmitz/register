@@ -73,6 +73,8 @@ interface MockProject {
   name: string;
   versions: VersionRecord[];
   local: { base: number; files: Files } | null;
+  /** The local folder was renamed, moved or deleted; `local` is what it last held. */
+  folderMissing?: boolean;
   activity: { member: Member; since: string }[];
   /** The next share loses the race against another member. */
   loseNextShareTo?: Member;
@@ -84,7 +86,7 @@ interface MockProject {
   existing?: Files;
 }
 
-type MockFolder = NewFolder & {
+type MockFolder = Omit<NewFolder, "missingProject"> & {
   files: Files;
   warnings?: Warning[];
   /** The first attempt to share it loses the connection part way. */
@@ -123,6 +125,8 @@ export interface MockOptions {
   newerVersion?: string;
   /** Others start and share work a few seconds after the start, as the monitor would report. */
   simulateOthers?: boolean;
+  /** A downloaded project's folder was renamed. */
+  missingFolder?: boolean;
 }
 
 const INVITED_REGISTER = "Spring Catalogue";
@@ -152,6 +156,7 @@ export class MockEngine implements Engine {
     const demo = options.scenario !== "empty";
     this.registers = demo ? demoRegisters() : [];
     if (demo && options.simulateOthers) this.simulateOthers();
+    if (demo && options.missingFolder) this.renameAFolder();
     this.unavailable = demo
       ? [
           {
@@ -494,24 +499,47 @@ export class MockEngine implements Engine {
       publishedAt: p.versions[number - 1]?.createdAt ?? now(),
       reason: "it was shared by a newer version of Register",
     }));
-    const localFileChanges = p.local ? diff(versionFiles(p, p.local.base), p.local.files) : [];
+    const seen = p.folderMissing ? null : p.local;
+    const localFileChanges = seen ? diff(versionFiles(p, seen.base), seen.files) : [];
     return this.settle({
       ...projectSummary(register, p),
       versions,
       unreadableVersions,
       localFileChanges,
-      problems: p.local ? problems(p.local.files) : [],
+      problems: seen ? problems(seen.files) : [],
     });
   }
 
   listNewFolders(registerId: string): Promise<NewFolder[]> {
+    const register = this.register(registerId);
+    const missing = register.projects.filter((p) => p.folderMissing && p.local);
     return this.settle(
-      this.register(registerId).newFolders.map(({ name, fileCount, sizeBytes }) => ({
+      register.newFolders.map(({ name, fileCount, sizeBytes, files }) => ({
         name,
         fileCount,
         sizeBytes,
+        missingProject:
+          missing.find((p) => {
+            const recorded = versionFiles(p, p.local?.base ?? 0);
+            return recorded.size > 0 && [...recorded.keys()].every((path) => files.has(path));
+          })?.name ?? null,
       })),
     );
+  }
+
+  /** "Ferry Documentary" was renamed "Ferry Documentary (my edit)" in the register folder. */
+  private renameAFolder() {
+    const studio = this.registers[0];
+    const p = studio?.projects.find((project) => project.name === "Ferry Documentary");
+    if (!studio || !p?.local) return;
+    p.folderMissing = true;
+    const files = new Map(p.local.files);
+    studio.newFolders.unshift({
+      name: "Ferry Documentary (my edit)",
+      fileCount: files.size,
+      sizeBytes: [...files.values()].reduce((total, f) => total + f.size, 0),
+      files,
+    });
   }
 
   previewAddProject(registerId: string, folderName: string): Promise<SharePreview> {
@@ -639,6 +667,7 @@ export class MockEngine implements Engine {
     const latest = latestVersion(p);
     await this.transfer("downloading", diff(new Map(), latest.files), onProgress);
     p.local = { base: latest.number, files: new Map(latest.files) };
+    p.folderMissing = false;
     this.changed(registerId);
     return { version: latest.number, backup: null };
   }
@@ -1287,6 +1316,7 @@ function requireLocal(p: MockProject) {
 function statusOf(p: MockProject): ProjectStatus {
   if (latestVersion(p).deleted) return "in-trash";
   if (!p.local) return "not-downloaded";
+  if (p.folderMissing) return "folder-missing";
   const changed = diff(versionFiles(p, p.local.base), p.local.files).length > 0;
   const behind = p.local.base < latestVersion(p).number;
   if (changed && behind) return "local-changes-and-update";
@@ -1298,7 +1328,8 @@ function statusOf(p: MockProject): ProjectStatus {
 function projectSummary(register: MockRegister, p: MockProject): ProjectSummary {
   const latest = latestVersion(p);
   const status = statusOf(p);
-  const changes = p.local ? diff(versionFiles(p, p.local.base), p.local.files) : [];
+  const changes =
+    p.local && !p.folderMissing ? diff(versionFiles(p, p.local.base), p.local.files) : [];
   return {
     id: p.id,
     name: p.name,

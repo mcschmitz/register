@@ -253,6 +253,6 @@ async fn a_folder_being_added_is_claimed_but_is_no_project_yet() {
 
     assert_eq!(again, project);
     assert_eq!(alex.projects().await.unwrap().projects, []);
-    let folders = state::folders(alex.root()).await.unwrap();
+    let folders = state::folders(alex.root(), None).await.unwrap();
     assert_eq!(folders, ["Song"]);
 }

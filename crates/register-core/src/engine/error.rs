@@ -93,7 +93,10 @@ pub enum Error {
     ProviderFailed,
     #[error("the project does not exist in the register")]
     ProjectNotFound,
-    #[error("there is no folder {0:?} in the register")]
+    #[error(
+        "there is no folder {0:?} in the register; if it was renamed or moved, give it its old \
+         name back inside the register folder"
+    )]
     FolderNotFound(String),
     #[error("{name:?} cannot be used as a project folder: {reason}")]
     InvalidFolderName { name: String, reason: String },

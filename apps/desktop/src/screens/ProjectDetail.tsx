@@ -93,7 +93,8 @@ function Loaded({
   const task = running[project.id];
   const failure = task ? undefined : failed[project.id];
   const action = primaryAction(project, actions);
-  const folder = project.folder;
+  const missing = project.status === "folder-missing";
+  const folder = missing ? null : project.folder;
   const trashed = project.status === "in-trash";
   const timeline: (VersionInfo | UnreadableVersion)[] = [
     ...project.versions,
@@ -188,8 +189,8 @@ function Loaded({
                 register={register}
                 version={version}
                 isLatest={version.number === project.latest.number}
-                isLocal={version.number === project.localVersion}
-                canRestore={!trashed && !task && !version.deleted}
+                isLocal={!missing && version.number === project.localVersion}
+                canRestore={!trashed && !missing && !task && !version.deleted}
                 onRestore={() => {
                   actions.open({ kind: "restore", project, version: version.number });
                 }}
@@ -341,6 +342,8 @@ function Facts({ register, project }: { register: RegisterInfo; project: Detail 
           : { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
       case "folder-unavailable":
         return { value: "Folder unavailable", note: "Register won’t change it" };
+      case "folder-missing":
+        return { value: "Folder missing", note: "Nothing is shared or changed" };
       case "in-trash":
         if (!project.folder) return { value: "Not downloaded", note: undefined };
         return changed > 0
@@ -414,6 +417,25 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
           again.
         </p>
       );
+    case "folder-missing": {
+      const folder = folderName(project);
+      return (
+        <>
+          <p>
+            There’s no folder “{folder}” in the register folder anymore, so Register can’t see your
+            copy of this project.
+          </p>
+          <p>
+            If you renamed or moved it, give it back its old name, “{folder}”, inside the register
+            folder. Register then picks the project up again, with any changes you made.
+          </p>
+          <p>
+            If you deleted it, download the project again: version {latest.number} goes into a new
+            folder “{project.name}”, and nothing else is touched.
+          </p>
+        </>
+      );
+    }
     case "not-downloaded":
       if (project.existingFolder) {
         return (
@@ -444,6 +466,11 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
         </p>
       );
   }
+}
+
+/** The project folder's name as on this computer. */
+function folderName(project: Detail): string {
+  return project.folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
 }
 
 function UnreadableItem({ version }: { version: UnreadableVersion }) {

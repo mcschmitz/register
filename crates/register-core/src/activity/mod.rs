@@ -69,8 +69,8 @@ pub enum Update {
     /// Whether changes in the register folder are noticed as they happen. When not, project
     /// folders are checked every [`Settings::rescan_unwatched`].
     Watching(bool),
-    /// A project on this computer gained or lost unpublished changes, or was checked for the
-    /// first time. `others` are the other members working on it as of the last poll: when it is
+    /// A project on this computer gained or lost unpublished changes, its folder went missing or
+    /// came back, or it was checked for the first time. `others` are the other members working on it as of the last poll: when it is
     /// not empty and `has_changes` just became true, two people are changing the project.
     LocalChanges {
         project: ProjectId,

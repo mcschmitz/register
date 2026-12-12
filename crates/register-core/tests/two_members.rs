@@ -317,6 +317,138 @@ async fn a_project_folder_that_is_a_link_is_listed_as_unavailable_next_to_the_ot
     );
 }
 
+/// Kim's register with the projects "Song" and "Beat", and Beat's folder renamed "Beat 2".
+async fn beat_renamed(bucket: &Path, folder: &Path) -> (Register, ProjectId) {
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.to_owned(),
+    });
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = Engine::new(Arc::new(MemoryKeychain::default()), provider)
+        .create_register(&setup, "Band", "Kim", folder)
+        .await
+        .unwrap();
+    write(folder, "Song/Song.als", "song");
+    write(folder, "Beat/Beat.als", "beat");
+    kim.add("Song", "first", &no_progress).await.unwrap();
+    let beat = kim.add("Beat", "first", &no_progress).await.unwrap().id;
+    std::fs::rename(folder.join("Beat"), folder.join("Beat 2")).unwrap();
+    (kim, beat)
+}
+
+#[tokio::test]
+async fn a_project_whose_folder_is_missing_is_listed_next_to_the_others() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
+
+    let list = kim.projects().await.unwrap();
+
+    let listed: Vec<_> = (list.projects.iter())
+        .map(|p| (p.name.as_str(), p.status, p.local_changes))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Beat", ProjectStatus::FolderMissing, None),
+            ("Song", ProjectStatus::UpToDate, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_project_whose_folder_is_missing_is_not_shared_as_having_no_files() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+
+    let shared = kim.share(beat, "emptied", &no_progress).await;
+
+    assert!(
+        matches!(&shared, Err(Error::FolderNotFound(name)) if name == "Beat"),
+        "{shared:?}"
+    );
+    assert_eq!(kim.project(beat).await.unwrap().versions.len(), 1);
+}
+
+#[tokio::test]
+async fn downloading_a_project_whose_folder_is_missing_makes_a_new_folder_next_to_the_old_one() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    write(folder.path(), "Beat 2/Beat.als", "beat, changed");
+
+    let applied = kim.download(beat, &no_progress).await.unwrap();
+
+    assert_eq!(applied.version, 1);
+    assert_eq!(read(folder.path(), "Beat/Beat.als"), "beat");
+    assert_eq!(read(folder.path(), "Beat 2/Beat.als"), "beat, changed");
+    assert_eq!(status(&kim, beat).await, ProjectStatus::UpToDate);
+}
+
+#[tokio::test]
+async fn downloading_a_version_without_files_again_makes_its_folder() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    std::fs::rename(folder.path().join("Beat 2"), folder.path().join("Beat")).unwrap();
+    std::fs::remove_file(folder.path().join("Beat/Beat.als")).unwrap();
+    kim.share(beat, "emptied", &no_progress).await.unwrap();
+    std::fs::rename(folder.path().join("Beat"), folder.path().join("Beat 2")).unwrap();
+
+    let applied = kim.download(beat, &no_progress).await.unwrap();
+
+    assert_eq!(applied.version, 2);
+    assert!(folder.path().join("Beat").is_dir());
+    assert_eq!(status(&kim, beat).await, ProjectStatus::UpToDate);
+}
+
+#[tokio::test]
+async fn a_new_folder_holding_the_files_of_a_project_whose_folder_is_missing_names_it() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
+    write(folder.path(), "Other/Beat.txt", "notes");
+
+    let folders = kim.new_folders().await.unwrap();
+
+    let offered: Vec<_> = (folders.iter())
+        .map(|f| (f.name.as_str(), f.missing_project.as_deref()))
+        .collect();
+    assert_eq!(offered, [("Beat 2", Some("Beat")), ("Other", None)]);
+}
+
+#[tokio::test]
+async fn files_reached_through_a_link_do_not_make_a_folder_look_like_a_missing_project() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, _) = beat_renamed(bucket.path(), folder.path()).await;
+    std::fs::remove_dir_all(folder.path().join("Beat 2")).unwrap();
+    write(folder.path(), "Song/Samples/Kick.wav", "kick");
+    kim.share(song_id(&kim).await, "kick", &no_progress)
+        .await
+        .unwrap();
+    std::fs::rename(folder.path().join("Song"), folder.path().join("Song 2")).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::rename(
+        folder.path().join("Song 2/Samples"),
+        elsewhere.path().join("Samples"),
+    )
+    .unwrap();
+    link_folder(
+        &elsewhere.path().join("Samples"),
+        &folder.path().join("Song 2/Samples"),
+    );
+
+    let folders = kim.new_folders().await.unwrap();
+
+    let offered: Vec<_> = (folders.iter())
+        .map(|f| (f.name.as_str(), f.missing_project.as_deref()))
+        .collect();
+    assert_eq!(offered, [("Song 2", None)]);
+}
+
+async fn song_id(register: &Register) -> ProjectId {
+    let list = register.projects().await.unwrap();
+    (list.projects.iter())
+        .find(|p| p.name == "Song")
+        .unwrap()
+        .id
+}
+
 #[tokio::test]
 async fn a_folder_being_added_is_listed_apart_until_its_first_version_exists() {
     let bucket = tempfile::tempdir().unwrap();
@@ -517,5 +649,25 @@ async fn a_folder_holding_only_what_blocks_a_scan_is_offered_for_comparison() {
     assert!(matches!(
         alex.compare_folder(song, &no_progress).await,
         Err(Error::BlockedByFiles(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_missing_project_folder_is_never_offered_for_comparison() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    alex.download(song, &no_progress).await.unwrap();
+    std::fs::remove_dir_all(alex.root().join("Song")).unwrap();
+
+    let missing = alex.projects().await.unwrap().projects.remove(0);
+    write(alex.root(), "Song/Song.als", "another copy");
+    let back = alex.projects().await.unwrap().projects.remove(0);
+
+    assert_eq!(missing.status, ProjectStatus::FolderMissing);
+    assert!(!missing.existing_folder);
+    assert_eq!(back.status, ProjectStatus::LocalChanges);
+    assert!(!back.existing_folder);
+    assert!(matches!(
+        alex.compare_folder(song, &no_progress).await,
+        Err(Error::AlreadyDownloaded)
     ));
 }

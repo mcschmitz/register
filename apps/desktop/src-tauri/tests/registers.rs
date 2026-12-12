@@ -273,10 +273,8 @@ async fn saves_an_invite_over_an_existing_file_for_its_owner_only() {
     let mode = std::fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let code = app.created_invite(InvitePart::Code).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        format!("{}\n", code.expose())
-    );
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.strip_suffix('\n') == Some(code.expose()));
 }
 
 #[tokio::test]

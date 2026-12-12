@@ -305,9 +305,9 @@ fn credentials_do_not_show_secrets_in_debug_output() {
 
 #[tokio::test]
 async fn oversized_record_is_refused_before_reading_it() {
-    let store = RemoteStore::in_memory();
+    let store = RemoteStore::in_memory().with_max_json_size(64);
     let key = keys::register();
-    let oversized = vec![b' '; MAX_JSON_SIZE as usize + 1];
+    let oversized = vec![b' '; store.max_json_size() as usize + 1];
     store.inner.put(&key, oversized.into()).await.unwrap();
 
     let error = store.read_json::<String>(&key).await.unwrap_err();

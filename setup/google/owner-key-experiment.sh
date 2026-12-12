@@ -123,8 +123,8 @@ error_class() {
 }
 
 # Google's message for the last error, for finding the cause of a stop: your account's address is
-# blanked out, and lines that could carry a key or a token are left out. The message comes from
-# gcloud's error output, never from a key file.
+# blanked out, anything shaped like a key or a token is hidden, and lines naming a private key are
+# left out. The message comes from gcloud's error output, never from a key file.
 show_error() {
   [[ -s "$work/err" ]] || return 0
   printf '\n%s\n' "Google's own message, to find the cause. It is not part of the block to send back, and it may name the test accounts:"
@@ -132,8 +132,19 @@ show_error() {
 import re, sys
 text = open(sys.argv[1], errors="replace").read()
 text = re.sub(re.escape(sys.argv[2]), "<your account>", text, flags=re.IGNORECASE)
-hidden = re.compile(r"PRIVATE KEY|private_key|ya29\.|Bearer|[A-Za-z0-9+/=_-]{60,}")
-lines = [line for line in text.splitlines() if line.strip() and not hidden.search(line)]
+secrets = [
+    (re.compile(r"ya29\.[A-Za-z0-9._-]+"), "<hidden>"),  # access token
+    (re.compile(r"Bearer\s+\S+"), "Bearer <hidden>"),
+    (re.compile(r"[A-Za-z0-9+/=]{60,}"), "<hidden>"),  # base64, as in a key
+    (re.compile(r"[A-Za-z0-9_-]{40,}"), "<hidden>"),  # URL-safe base64, as in a signed token
+]
+lines = []
+for line in text.splitlines():
+    if not line.strip() or re.search(r"PRIVATE KEY|private_key", line):
+        continue
+    for pattern, replacement in secrets:
+        line = pattern.sub(replacement, line)
+    lines.append(line)
 for line in lines[-20:]:
     print("    " + line)
 PY

@@ -6,7 +6,7 @@ name: Desktop app
 # runs only when its secrets exist (see docs/releasing.md); without them the files are still
 # built and carry "_unsigned" in their names.
 # With UPDATE_BUCKET, UPDATE_IDENTITY_PROVIDER and UPDATE_SERVICE_ACCOUNT set, a tag also uploads
-# the update files to that public Google Cloud bucket, then publishes this repository's release.
+# the update files to that public Google Cloud bucket after publishing the GitHub release.
 # No secret is stored for it: the upload job signs in with the run's own identity token.
 on:
   push:
@@ -37,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          persist-credentials: false
           sparse-checkout: Cargo.toml
           sparse-checkout-cone-mode: false
       - id: version
@@ -142,6 +143,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:

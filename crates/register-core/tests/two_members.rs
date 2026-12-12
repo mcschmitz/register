@@ -432,3 +432,79 @@ async fn a_member_who_joins_with_their_own_copy_compares_it_and_shares_on_top() 
     assert_eq!(read(kims, "Song/idea.wav"), "idea");
     assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
 }
+
+/// Kim shares `files` as the Song project and Alex joins; the folders must outlive the test.
+async fn joined_after_sharing(
+    files: &[(&str, &str)],
+) -> (Vec<tempfile::TempDir>, Register, ProjectId) {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let computer = || Engine::new(Arc::new(MemoryKeychain::default()), provider.clone());
+    let (kims, alexs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = computer()
+        .create_register(&setup, "Band", "Kim", kims.path())
+        .await
+        .unwrap();
+    for (path, content) in files {
+        write(kims.path(), &format!("Song/{path}"), content);
+    }
+    let song = kim.add("Song", "first", &no_progress).await.unwrap().id;
+    let code = kim.invite("Alex", None).await.unwrap();
+    let alex = computer()
+        .join_register(code.expose(), None, alexs.path())
+        .await
+        .unwrap();
+    (vec![bucket, kims, alexs], alex, song)
+}
+
+#[tokio::test]
+async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    write(elsewhere.path(), "take.wav", "ten bytes!");
+    link_folder(elsewhere.path(), &alex.root().join("Song"));
+
+    let totals = Mutex::new(Vec::new());
+    let note = |p: Progress| totals.lock().unwrap().push((p.total_files, p.total_bytes));
+    let compared = alex.compare_folder(song, &note).await;
+    let used = alex.use_folder(song, 1, &BTreeMap::new(), &note).await;
+
+    assert!(matches!(compared, Err(Error::Link(_))), "{compared:?}");
+    assert!(matches!(used, Err(Error::Link(_))), "{used:?}");
+    assert!(totals.into_inner().unwrap().iter().all(|&t| t == (0, 0)));
+}
+
+#[tokio::test]
+async fn a_folder_whose_kind_would_leave_shared_files_out_is_refused() {
+    let shared = [("take.wav", "take"), ("take.wav.asd", "analysis")];
+    let (_dirs, alex, song) = joined_after_sharing(&shared).await;
+    write(alex.root(), "Song/Song.als", "alex 1");
+
+    let compared = alex.compare_folder(song, &no_progress).await;
+
+    let Err(Error::SharedFilesLeftOut(paths)) = compared else {
+        panic!("{compared:?}");
+    };
+    assert_eq!(paths, [RelPath::new("take.wav.asd").unwrap()]);
+    assert!(!alex.root().join("Song/take.wav").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_holding_only_what_blocks_a_scan_is_offered_for_comparison() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    std::fs::create_dir_all(alex.root().join("Song/Empty")).unwrap();
+    let existing = || async { alex.projects().await.unwrap().projects[0].existing_folder };
+    assert!(!existing().await);
+
+    std::os::unix::fs::symlink("/nowhere", alex.root().join("Song/broken")).unwrap();
+
+    assert!(existing().await);
+    assert!(matches!(
+        alex.compare_folder(song, &no_progress).await,
+        Err(Error::BlockedByFiles(_))
+    ));
+}

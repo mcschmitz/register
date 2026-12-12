@@ -24,6 +24,9 @@ pub trait Profile: Send + Sync {
 
     fn detects(&self, folder: &Path) -> bool;
 
+    /// Whether a folder holding `files` would be recognised, judging by their paths alone.
+    fn detects_files(&self, files: &[FileEntry]) -> bool;
+
     /// In the syntax of [`IgnoreRules`], in addition to the built-in patterns.
     fn ignore_patterns(&self) -> &'static [&'static str];
 
@@ -50,6 +53,18 @@ pub fn detect(folder: &Path) -> &'static dyn Profile {
         .iter()
         .copied()
         .find(|profile| profile.detects(folder))
+        .unwrap_or(&Generic)
+}
+
+/// The profile `folder` gets once it also holds `files`, as when a version is written into it.
+pub fn detect_with(folder: &Path, files: &[FileEntry]) -> &'static dyn Profile {
+    if crate::scan::refuse_link(folder).is_err() {
+        return &Generic;
+    }
+    PROFILES
+        .iter()
+        .copied()
+        .find(|profile| profile.detects(folder) || profile.detects_files(files))
         .unwrap_or(&Generic)
 }
 

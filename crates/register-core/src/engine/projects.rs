@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
-use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
@@ -349,7 +348,7 @@ impl Register {
         let latest = (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
         let target = self.versions.read_version(project, latest).await?;
         let folder = self.root().join(&target.name);
-        let profile = profile::detect(&folder);
+        let profile = profile::detect_with(&folder, &target.files);
         let rules = profile.ignore_rules();
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
@@ -406,7 +405,7 @@ impl Register {
         let mut copy = self.versions.working_copy(project).await?;
         let target = self.versions.read_version(project, to).await?;
         let folder = self.root().join(&target.name);
-        let rules = rules_for(&folder);
+        let rules = profile::detect_with(&folder, &target.files).ignore_rules();
         reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
         let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
         let never = Arc::new(AtomicBool::new(false));
@@ -601,7 +600,7 @@ impl Register {
         let existing_folder = status.state == ProjectState::NotDownloaded
             && link.is_none()
             && !latest.deleted
-            && holds_files(&self.root().join(&latest.name)).await?;
+            && holds_anything(&self.root().join(&latest.name)).await?;
         let state = match status.state {
             _ if latest.deleted => ProjectStatus::InTrash,
             _ if link.is_some() => ProjectStatus::FolderUnavailable,
@@ -780,19 +779,55 @@ fn change_preview(
     }
 }
 
+/// Fails, before reading anything, when `folder` is a link.
 async fn sized(folder: &Path, rules: &IgnoreRules) -> Result<(u64, u64)> {
+    scan::refuse_link(folder).map_err(VersionsError::from)?;
     let (folder, rules) = (folder.to_path_buf(), rules.clone());
     let sized = tokio::task::spawn_blocking(move || size_of(&folder, &rules));
     Ok(sized.await.map_err(io::Error::other)?)
 }
 
-/// Whether `folder` is a folder, not a link, with a file a scan would list.
-async fn holds_files(folder: &Path) -> Result<bool> {
+/// Whether `folder` is a folder, not a link, holding anything a scan would list or report: a
+/// file, a link or other entry that is not a folder, a name that cannot be shared, or a folder
+/// that cannot be read. Stops at the first one.
+async fn holds_anything(folder: &Path) -> Result<bool> {
     let folder = folder.to_path_buf();
     let holds = tokio::task::spawn_blocking(move || {
-        let is_folder = fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir());
+        if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
+            return false;
+        }
         let rules = rules_for(&folder);
-        is_folder && each_file(&folder, &rules, |_| ControlFlow::Break(())).is_break()
+        let mut pending = vec![(folder, String::new())];
+        while let Some((dir, prefix)) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                return true;
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return true;
+                };
+                let name = entry.file_name();
+                let path = match prefix.is_empty() {
+                    true => name.to_string_lossy().into_owned(),
+                    false => format!("{prefix}/{}", name.to_string_lossy()),
+                };
+                let Ok(kind) = entry.file_type() else {
+                    return true;
+                };
+                if kind.is_symlink() {
+                    return true;
+                }
+                if rules.is_ignored(&path, kind.is_dir()) {
+                    continue;
+                }
+                let shareable = name.to_str().is_some() && RelPath::new(&path).is_ok();
+                if !shareable || !kind.is_dir() {
+                    return true;
+                }
+                pending.push((entry.path(), path));
+            }
+        }
+        false
     });
     Ok(holds.await.map_err(io::Error::other)?)
 }
@@ -800,21 +835,6 @@ async fn holds_files(folder: &Path) -> Result<bool> {
 /// Bytes and files in `folder` that a scan with `rules` would list, without reading them.
 fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
     let (mut bytes, mut files) = (0, 0);
-    let _ = each_file(folder, rules, |entry| {
-        files += 1;
-        bytes += entry.metadata().map_or(0, |metadata| metadata.len());
-        ControlFlow::Continue(())
-    });
-    (bytes, files)
-}
-
-/// Calls `on_file` for each file in `folder` that a scan with `rules` would list, until it
-/// breaks.
-fn each_file(
-    folder: &Path,
-    rules: &IgnoreRules,
-    mut on_file: impl FnMut(&fs::DirEntry) -> ControlFlow<()>,
-) -> ControlFlow<()> {
     let mut pending = vec![(folder.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = pending.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -835,11 +855,12 @@ fn each_file(
             if kind.is_dir() {
                 pending.push((entry.path(), path));
             } else if kind.is_file() {
-                on_file(&entry)?;
+                files += 1;
+                bytes += entry.metadata().map_or(0, |metadata| metadata.len());
             }
         }
     }
-    ControlFlow::Continue(())
+    (bytes, files)
 }
 
 fn modified_at(path: &Path) -> Option<DateTime<Utc>> {

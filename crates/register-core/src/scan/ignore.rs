@@ -1,6 +1,8 @@
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::model::RelPath;
+
 /// Files the operating system or other apps leave behind, plus Register's own folder.
 const BUILT_IN: &[&str] = &[
     ".register",
@@ -100,6 +102,13 @@ impl IgnoreRules {
             paths: build(paths)?,
             folder_paths: build(folder_paths)?,
         })
+    }
+
+    /// Whether a scan leaves out the file `path`, by its name or a folder it is in.
+    pub fn leaves_out(&self, path: &RelPath) -> bool {
+        let full = path.as_str();
+        (full.match_indices('/')).any(|(end, _)| self.is_ignored(&full[..end], true))
+            || self.is_ignored(full, false)
     }
 
     /// `path` is `/`-separated and relative to the project folder; its last component is the

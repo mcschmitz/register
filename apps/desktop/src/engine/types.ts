@@ -477,6 +477,8 @@ export class EngineError extends Error {
   constructor(
     readonly kind: EngineErrorKind,
     message: string,
+    /** For "blocked-by-files": the files to sort out. */
+    readonly problems: FileProblem[] = [],
   ) {
     super(message);
     this.name = "EngineError";

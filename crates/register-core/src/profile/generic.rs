@@ -17,6 +17,10 @@ impl Profile for Generic {
         true
     }
 
+    fn detects_files(&self, _files: &[FileEntry]) -> bool {
+        true
+    }
+
     fn ignore_patterns(&self) -> &'static [&'static str] {
         &[]
     }

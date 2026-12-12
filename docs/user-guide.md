@@ -113,7 +113,9 @@ what is only yours shows under **Your changes**; share it when you want the othe
 Live Sets change every time they're saved, so a set is usually different even when the music is
 the same: keeping both leaves two sets side by side, and you remove the one you don't need. When
 nothing in the folder is part of the shared version, Register says so: if it's another project
-with the same name, rename your folder and download the shared one instead. On the command line,
+with the same name, rename your folder and download the shared one instead. Files that would
+not share cleanly, such as a shortcut, are listed on the project's page and must be sorted out
+first. On the command line,
 `register compare "Project A"` shows the comparison and `--use` carries it out.
 
 ## Everyday use

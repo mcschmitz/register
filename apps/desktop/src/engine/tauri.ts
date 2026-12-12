@@ -11,6 +11,7 @@ import {
   type Engine,
   type EngineEvent,
   type ErasePreview,
+  type FileProblem,
   type FolderComparison,
   type InviteDetails,
   type InviteMade,
@@ -363,7 +364,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-/** Commands fail with `{ kind, message }`; anything else is a bug or a rejected argument. */
+/** Commands fail with `{ kind, message, problems? }`; anything else is a bug or a rejected argument. */
 function asEngineError(error: unknown): EngineError {
   if (
     typeof error === "object" &&
@@ -373,7 +374,8 @@ function asEngineError(error: unknown): EngineError {
     typeof error.kind === "string" &&
     typeof error.message === "string"
   ) {
-    return new EngineError(error.kind, error.message);
+    const problems = "problems" in error && Array.isArray(error.problems) ? error.problems : [];
+    return new EngineError(error.kind, error.message, problems as FileProblem[]);
   }
   return new EngineError("unknown", "Something went wrong. Try again, or restart Register.");
 }

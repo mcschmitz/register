@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use super::view::FileProblem;
 use crate::access::{AccessError, InviteError};
 use crate::maintenance::MaintenanceError;
+use crate::model::RelPath;
 use crate::provision::{BucketProblem, ProvisionError, SetupCodeError};
 use crate::store::StoreError;
 use crate::versions::VersionsError;
@@ -127,6 +128,14 @@ pub enum Error {
     OlderThanLocal { to: u64, checked_out: u64 },
     #[error("there is already a folder {0:?} with other files in it")]
     FolderNotEmpty(String),
+    /// Files of the shared version that a folder would leave out of its scans, as its kind of
+    /// project ignores them; they would show as removed.
+    #[error(
+        "the shared version has files that are left out of a project like this folder, such as \
+         {:?}; rename the folder and download the shared version instead",
+        .0.first().map(RelPath::as_str).unwrap_or_default()
+    )]
+    SharedFilesLeftOut(Vec<RelPath>),
     #[error("the project has changes that are not shared")]
     UnsharedChanges,
     /// `path` is relative to the register folder.
@@ -253,6 +262,7 @@ impl From<VersionsError> for Error {
             E::AlreadyDownloaded => Self::AlreadyDownloaded,
             E::OlderThanCheckedOut { to, checked_out } => Self::OlderThanLocal { to, checked_out },
             E::FolderInUse(folder) => Self::FolderNotEmpty(folder),
+            E::LeftOut(paths) => Self::SharedFilesLeftOut(paths),
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },
             E::Link(path) => Self::Link(path),

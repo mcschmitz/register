@@ -50,7 +50,9 @@ impl WorkingCopy {
     /// Reads every file of the folder named after version `to` (the latest when `None`) and
     /// compares it with that version, changing nothing. `on_file` gets the size of each file
     /// read; once `stop` is set the comparison ends with [`VersionsError::Cancelled`]. Files a
-    /// scan cannot take block it, as they would block sharing.
+    /// scan cannot take block it, as they would block sharing. `rules` are those of the folder
+    /// once it holds the version; it is refused with [`VersionsError::LeftOut`] when they would
+    /// leave out files of the version.
     pub async fn compare_folder(
         &mut self,
         to: Option<u64>,
@@ -72,6 +74,13 @@ impl WorkingCopy {
         let target = self.register.read_version(self.project, to).await?;
         if target.deleted {
             return Err(VersionsError::InTrash);
+        }
+        let left_out: Vec<RelPath> = (target.files.iter())
+            .filter(|file| rules.leaves_out(&file.path))
+            .map(|file| file.path.clone())
+            .collect();
+        if !left_out.is_empty() {
+            return Err(VersionsError::LeftOut(left_out));
         }
         let name = target.name.clone();
         let path = (self.unclaimed_folder(&name).await?)

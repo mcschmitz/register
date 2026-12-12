@@ -1,4 +1,4 @@
-use register_core::engine::{Error, InviteError, SetupCodeError};
+use register_core::engine::{Error, FileProblem, InviteError, SetupCodeError};
 use serde::Serialize;
 
 /// What the window shows when something fails: a stable `kind` for the interface to react to,
@@ -7,6 +7,9 @@ use serde::Serialize;
 pub struct Problem {
     pub kind: &'static str,
     pub message: String,
+    /// For "blocked-by-files": the files to sort out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<FileProblem>,
 }
 
 impl Problem {
@@ -14,6 +17,7 @@ impl Problem {
         Self {
             kind,
             message: message.into(),
+            problems: Vec::new(),
         }
     }
 
@@ -50,6 +54,10 @@ impl Problem {
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         use Error as E;
+        let problems = match &error {
+            E::BlockedByFiles(problems) => problems.clone(),
+            _ => Vec::new(),
+        };
         let (kind, message) = match error {
             E::NotARegister(_) => (
                 "not-a-register",
@@ -301,6 +309,15 @@ impl From<Error> for Problem {
                      To go back to version {to}, restore it."
                 ),
             ),
+            E::SharedFilesLeftOut(paths) => (
+                "shared-files-left-out",
+                format!(
+                    "The shared version has files Register leaves out of a project like your \
+                     folder, such as “{}”, so they would look removed. Rename your folder, then \
+                     download the shared version.",
+                    paths.first().map(|path| path.as_str()).unwrap_or_default()
+                ),
+            ),
             E::FolderNotEmpty(folder) => (
                 "folder-not-empty",
                 format!(
@@ -375,7 +392,11 @@ impl From<Error> for Problem {
                 ),
             ),
         };
-        Self { kind, message }
+        Self {
+            kind,
+            message,
+            problems,
+        }
     }
 }
 

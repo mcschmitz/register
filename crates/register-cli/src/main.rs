@@ -197,7 +197,15 @@ struct Failure(String);
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Self(error.to_string())
+        let mut lines = vec![error.to_string()];
+        match &error {
+            Error::BlockedByFiles(problems) => lines.extend(problems.iter().map(problem_text)),
+            Error::SharedFilesLeftOut(paths) => {
+                lines.extend(paths.iter().map(|path| format!("left out  {path}")));
+            }
+            _ => {}
+        }
+        Self(lines.join("\n"))
     }
 }
 

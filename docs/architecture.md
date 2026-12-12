@@ -171,7 +171,8 @@ folder swapped for a link in the microseconds between them is still followed
   it that holds other files (someone joining with the copy they already had) is read as the
   shared version plus that person's own changes. Nothing happens to it by itself: the project
   stays *not downloaded*, and its summary says that such a folder is there (`existing_folder`,
-  from file metadata only). Comparing it is an Update from a version with no files: `B` is
+  from folder listings only, stopping at the first entry a scan would list or report, links and
+  names that cannot be shared included; an empty folder still downloads as before). Comparing it is an Update from a version with no files: `B` is
   empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
   By the table above, a path only in `R` is taken (added, never read as removed by the person),
   a path only in `L` stays as an unshared change, the same content on both sides needs nothing,
@@ -179,8 +180,12 @@ folder swapped for a link in the microseconds between them is still followed
   choices and conflict names. The comparison reads every file once, reports each file's size
   as it goes, can be stopped, and changes nothing; it lists the files that are the same, only
   shared, only here and different, what content is downloaded, and whether any file in the
-  folder holds content of that version at all. Any scan problem blocks it, as it blocks
-  publishing, and so do names that differ only by case from the version's (the plan's
+  folder holds content of that version at all. The folder must not be a link, checked before
+  anything in it is listed or counted. It is scanned with the ignore rules of the profile the
+  folder gets once it holds the version (detected from the folder and from the version's
+  paths), and refused, naming them, when those rules would leave out files of the version, which
+  would then read as removed. Any scan problem blocks it, as it blocks publishing, and its
+  problems are shown; so do names that differ only by case from the version's (the plan's
   clash check), on every system. Using the folder runs the comparison again (reusing the
   hashes it read, kept in memory) and carries out its plan like an update: content is staged
   first, copied from any local file with the same hash, so nothing the folder holds under any
@@ -535,7 +540,9 @@ the register's settings, where they can change it later.
 
 Comparing an existing folder runs in the background too, with its progress and a stop button on
 the project's panel; its result opens a dialog that shows the four groups and asks for the
-choices before anything changes. Adding projects, sharing changes, getting the latest version,
+choices before anything changes. A comparison that finishes while another dialog is open waits
+until that one closes, and each starts with no choices made. Files that block a comparison or a
+share are listed on the project's panel with its failure. Adding projects, sharing changes, getting the latest version,
 restoring, downloading and using a compared folder run in the background: their dialog closes when they start, and the project's row and panel show the
 progress, how much is left and, once a transfer has run for 20 seconds, a coarse time left from
 the speed of the last minute, leaving out its first 10 seconds, in which content that was already

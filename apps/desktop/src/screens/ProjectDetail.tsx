@@ -13,11 +13,12 @@ import { href } from "../app/route";
 import { useTasks, type FailedTask, type TaskKind } from "../app/tasks";
 import { useLive } from "../engine/context";
 import { ProblemList } from "../dialogs/ProblemList";
-import type {
-  ProjectDetail as Detail,
-  RegisterInfo,
-  UnreadableVersion,
-  VersionInfo,
+import {
+  EngineError,
+  type ProjectDetail as Detail,
+  type RegisterInfo,
+  type UnreadableVersion,
+  type VersionInfo,
 } from "../engine/types";
 import {
   describeCounts,
@@ -273,35 +274,48 @@ const unfinished: Record<TaskKind, string> = {
 
 function Failure({ projectId, failure }: { projectId: string; failure: FailedTask }) {
   const tasks = useTasks();
+  const files = failure.error instanceof EngineError ? failure.error.problems : [];
   return (
-    <Notice tone="problem" icon={CircleAlert}>
-      <p>
-        <strong>{unfinished[failure.kind]}</strong> {errorMessage(failure.error)}
-      </p>
-      <div className="button-row">
-        {failure.retry && (
+    <>
+      <Notice tone="problem" icon={CircleAlert}>
+        <p>
+          <strong>{unfinished[failure.kind]}</strong> {errorMessage(failure.error)}
+        </p>
+        <div className="button-row">
+          {failure.retry && (
+            <button
+              type="button"
+              className="button button-small"
+              onClick={() => {
+                failure.retry?.();
+              }}
+            >
+              <RotateCw aria-hidden size={16} />
+              Try again
+            </button>
+          )}
           <button
             type="button"
-            className="button button-small"
+            className="button button-quiet button-small"
             onClick={() => {
-              failure.retry?.();
+              tasks.dismissFailure(projectId);
             }}
           >
-            <RotateCw aria-hidden size={16} />
-            Try again
+            Dismiss
           </button>
-        )}
-        <button
-          type="button"
-          className="button button-quiet button-small"
-          onClick={() => {
-            tasks.dismissFailure(projectId);
-          }}
-        >
-          Dismiss
-        </button>
-      </div>
-    </Notice>
+        </div>
+      </Notice>
+      {files.length > 0 && (
+        <ProblemList
+          problems={files}
+          until={
+            failure.kind === "compare" || failure.kind === "use-folder"
+              ? "Your folder can’t be compared until they’re sorted out."
+              : undefined
+          }
+        />
+      )}
+    </>
   );
 }
 

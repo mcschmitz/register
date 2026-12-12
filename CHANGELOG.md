@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+If you use Register 0.1.0, download and install 0.2.0 manually. Version 0.1.0 cannot
+check for updates.
+
 ### Added
 
 - Add several projects at once: tick the folders (or all of them), write one note, and share
@@ -30,7 +35,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   becomes a kind whose extra files Register normally leaves out, for example once a Live Set is
   added to a folder that holds Live's analysis files. Before, such files showed as removed and
   the next version left them out.
-
 - The macOS installer now says it needs macOS 12 or later, the oldest version whose web view
   Register's window is built for. Before, it offered to install on macOS 10.13.
 - Adding projects, sharing changes, getting the latest version and restoring no longer keep a
@@ -96,5 +100,6 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.1.0...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mcschmitz/register/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mcschmitz/register/releases/tag/v0.1.0

@@ -12,7 +12,7 @@ export type Route =
   | { screen: "people"; registerId: string }
   | { screen: "settings"; registerId: string };
 
-export function parseRoute(hash: string): Route {
+function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   const [first, registerId, third, projectId] = parts;
   if (first === "create") return { screen: "create" };

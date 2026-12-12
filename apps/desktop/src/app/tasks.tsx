@@ -34,13 +34,13 @@ export interface FailedTask {
   retry?: () => void;
 }
 
-export interface Toast {
+interface Toast {
   id: number;
   message: string;
   tone: "done" | "problem";
 }
 
-export interface Outcome<T> {
+interface Outcome<T> {
   /** Told in a toast; nothing is told for an empty text. */
   done: (result: T) => string;
   failed: (error: unknown) => string;
@@ -52,7 +52,7 @@ export interface Outcome<T> {
 }
 
 /** A finished comparison waiting to be shown. */
-export interface HeldComparison {
+interface HeldComparison {
   project: ProjectSummary;
   comparison: FolderComparison;
 }

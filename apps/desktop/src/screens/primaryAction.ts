@@ -9,7 +9,7 @@ import {
 import type { ProjectSummary } from "../engine/types";
 import type { Actions } from "./RegisterScreen";
 
-export interface PrimaryAction {
+interface PrimaryAction {
   label: string;
   icon: LucideIcon;
   run: () => void;

@@ -1,17 +1,19 @@
 # Register documentation
 
-| If you want to know | Read |
-| --- | --- |
-| What Register is and whether it suits you | The [README](../README.md) |
-| How to set it up, invite people and use it day to day | The [user guide](user-guide.md) |
-| What happens behind the buttons | [How Register works](how-it-works.md) |
-| Who could do harm, what Register stops, and how to recover | The [threat model](threat-model.md) |
-| What setting up storage at Google creates, and what it costs | [setup/google/README.md](../setup/google/README.md) |
-| Every rule the code follows | The [architecture](architecture.md), which is the specification |
-| How to build, test and send a change | [CONTRIBUTING.md](../CONTRIBUTING.md) |
-| How releases, signing and updates work | [Releasing](releasing.md) |
-| What changed in each version | The [changelog](../CHANGELOG.md) |
-| How to report a security problem | [SECURITY.md](../SECURITY.md) |
+## Using Register
 
-The images in [images/](images/) are taken from the app's browser preview with made-up projects;
-[CONTRIBUTING.md](../CONTRIBUTING.md#screenshots) says how to take them again.
+- [User guide](user-guide.md): setting up a register, inviting people, everyday use, and what to
+  do when something goes wrong.
+- [How Register works](how-it-works.md): what happens behind the buttons.
+- [Threat model](threat-model.md): who could do harm, what Register stops, and how the owner
+  recovers.
+- [Google Cloud setup](../setup/google/README.md): what setting up storage creates, and what it
+  costs.
+
+## Working on Register
+
+- [Contributing](../CONTRIBUTING.md): building, testing and sending a change.
+- [Architecture](architecture.md): the specification; every rule the code follows.
+- [Releasing](releasing.md): versions, installers, signing and updates.
+- [Changelog](../CHANGELOG.md): what changed in each version.
+- [Security](../SECURITY.md): how to report a vulnerability.

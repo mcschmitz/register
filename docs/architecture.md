@@ -322,8 +322,8 @@ credential per member:
 | Provider | Member credential | Allows |
 | --- | --- | --- |
 | Google Cloud Storage | service account key | role `registerMemberFiles` on the bucket: read, list, create, delete |
-| Amazon S3 (planned, #14) | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
-| Azure Blob Storage (planned, #15) | SAS token | permissions read, list, create, delete (not write) |
+| Amazon S3 (planned) | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
+| Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
 
 Only Google Cloud is set up by the app today. The engine reads and writes S3 and Azure
 locations in invite codes, and the emulator suite tests them, but nothing creates their buckets

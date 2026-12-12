@@ -90,25 +90,15 @@ second will be asked what to keep.
 
 ## A project's states on one computer
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> NotDownloaded
-    NotDownloaded --> UpToDate: Download
-    UpToDate --> LocalChanges: You change files
-    UpToDate --> NewerVersion: Someone shares
-    LocalChanges --> UpToDate: Share
-    NewerVersion --> UpToDate: Get latest
-    LocalChanges --> Both: Someone shares
-    NewerVersion --> Both: You change files
-    Both --> LocalChanges: Get latest
-    UpToDate --> NotDownloaded: Free up space
-    NotDownloaded: Not downloaded
-    UpToDate: Up to date
-    LocalChanges: Your changes
-    NewerVersion: New version
-    Both: New version and your changes
-```
+| State | What it means | What changes it |
+| --- | --- | --- |
+| Not downloaded | The project is in the register but not on this computer. | *Download* makes it up to date. |
+| Up to date | The folder matches the latest version. | Changing a file gives *your changes*; someone sharing gives *new version*. |
+| Your changes | Files changed here since the version this computer has. | *Share* makes it up to date again. |
+| New version | Someone shared a newer version. | *Get latest* makes it up to date. |
+| New version and your changes | Both at once. | *Get latest* first; your changes stay, and then you can share them. |
+
+*Free up space* takes a project back to *not downloaded* on this computer only.
 
 Files that cannot be shared as they are (a name some computers do not allow, two names that
 differ only in capital letters, a shortcut pointing outside the project, a file still being
@@ -128,29 +118,37 @@ shortcut out of a project folder.
   erased record stays, so the number cannot be taken again. To judge "has the
   time run out", apps read the storage's clock, not their own: they write a tiny object, read its
   timestamp and delete it again.
-- Google keeps deleted files for 7 days, so the owner can still undo a wrong erase; the
+- Deleting is not the end straight away: the storage keeps deleted files for 7 days (Google
+  calls this soft delete), so within that week the owner can restore an erased project. The
   [threat model](threat-model.md#undo-a-wrong-erase-or-a-deletion) has the steps.
 
 ## Owner, members and keys
 
 ```mermaid
 flowchart TB
-    setup["Setup script in the owner's Google Cloud Shell"] -->|"creates"| bucket[("Bucket")]
-    setup -->|"prints a setup code with"| ownerkey["Owner key"]
-    ownerkey -->|"the owner's app creates one per member"| memberkey["Member key"]
-    memberkey -->|"packed into"| invite["Invite code<br/>optionally protected by a passphrase"]
-    ownerkey -->|"may read, create and delete files,<br/>add and remove members"| bucket
-    memberkey -->|"may read, create and delete files"| bucket
+    setup["Storage setup<br/>run once by the owner"] -->|"creates"| storage[("The owner's storage")]
+    setup -->|"hands over, in a setup code"| ownerkey["Owner key"]
+    ownerkey -->|"the owner's app makes one per member,<br/>handed over in an invite code"| memberkey["Member key"]
+    ownerkey -->|"read, create and delete files,<br/>add and remove members"| storage
+    memberkey -->|"read, create and delete files"| storage
 ```
 
-- The owner runs one setup script in Google Cloud Shell. It makes a Google Cloud project that
-  holds only this register, the bucket with soft delete and an audit log, and an admin service
-  account, and prints a **setup code** that carries that account's key.
-- Inviting someone creates a service account for them with a narrow role on the bucket. The
-  **invite code** carries its key, the bucket's name and the register's id, and is encrypted with
-  a passphrase the app makes up unless the owner turns that off. Removing someone deletes their
-  service account at Google.
+- Setting up storage happens once, outside Register, at the storage provider. It creates the
+  storage and an owner key, and hands the key to the app in a **setup code**.
+- Inviting someone makes a key for them that can only work with files. The **invite code**
+  carries that key, where the storage is and the register's id, and is encrypted with a
+  passphrase the app makes up unless the owner turns that off. Removing someone deletes their key
+  at the provider.
 - Keys live in the system's password storage (Keychain on macOS, Credential Manager on Windows).
+
+### On Google Cloud
+
+Google Cloud is the only provider Register sets up so far.
+
+- The owner runs one setup script in Google Cloud Shell. It makes a Google Cloud project that
+  holds only this register, a bucket with soft delete and an audit log, and an admin service
+  account whose key goes into the setup code.
+- Each member is a service account with a narrow role on the bucket.
 - The exact permissions and why each one is needed are in
   [architecture.md](architecture.md#google-cloud).
 
@@ -162,13 +160,3 @@ leaves out the files Live makes again by itself (`.asd` analysis files and Live'
 backups), warns before sharing about samples that are missing or lie outside the project, and
 shows which Live version saved each set, since Live cannot open a set saved by a newer version.
 Other folders use the generic profile, which adds nothing.
-
-## Where the code is
-
-| Path | What it is |
-| --- | --- |
-| `crates/register-core` | The engine: versions, scanning, storage, access, erasing. Its `engine` module is the facade every application uses. |
-| `crates/register-cli` | The `register` command line, a thin wrapper over the engine. |
-| `apps/desktop` | The desktop app: Tauri 2 with a React and TypeScript window. `src/engine/mock.ts` is the made-up register the browser preview shows. |
-| `setup/google` | The Cloud Shell script that creates the owner's storage. |
-| `setup/releases` | Scripts for publishing updates. |

@@ -5,8 +5,8 @@ app with made-up projects.
 
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
-- [Setting up a register](#setting-up-a-register) (the owner)
-- [Inviting people](#inviting-people) (the owner)
+- [Setting up a register](#setting-up-a-register)
+- [Inviting people](#inviting-people)
 - [Joining a register](#joining-a-register)
 - [Everyday use](#everyday-use)
 - [When two people change the same project](#when-two-people-change-the-same-project)
@@ -125,6 +125,12 @@ stays before it changes anything.
 
 **Downloading a project** that is not on this computer: choose it and **Download**.
 
+**Renaming and moving.** Renaming or moving files inside a project is an ordinary change: share
+it like any other, and files Register already has are not sent again. Don't rename a project's
+own folder or move it out of the register's folder: Register finds each project by its folder
+name, so if you did, give the folder its old name back. Renaming the register's folder itself is
+fine; see [When access stops working](#when-access-stops-working).
+
 **Freeing up space.** **Free up space** removes a project's files from this computer. They stay
 in the register, and you can download them again. Changes you haven't shared are kept under
 [Backups](#backups).
@@ -209,8 +215,9 @@ it again uses them; removing them only means they're downloaded again.
 
 ## When access stops working
 
-**You moved the register's folder or the drive is not connected.** The list of registers shows
-it as not found. Connect the drive, or choose **Find it…** and pick the folder where it is now.
+**You moved or renamed the register's folder, or the drive is not connected.** The list of
+registers shows it as not found. Connect the drive, or choose **Find it…** and pick the folder
+where it is now.
 
 **You are a member and Register says this computer no longer has access** (the owner removed
 it, or the system lost the saved key): ask the owner for a new invite code and choose **Join
@@ -224,14 +231,11 @@ Paste the code into Register. Your projects and members stay as they are. This n
 register's folder on your computer. The [threat model](threat-model.md#replace-the-owner-key)
 explains what else to check afterwards.
 
-Opening a register as its owner on a second computer is not possible yet
-([#48](https://github.com/mcschmitz/register/issues/48)).
+Opening a register as its owner on a second computer is not possible yet.
 
 ## Updating Register
 
-**Settings → About Register** shows your version. Copies of Register that were built to look
-for updates check when they start and every 12 hours, say so in a bar at the top of the window
-and install only when you agree. Version 0.1.0 does not look for updates: to update it, download
-the new version and install it over the old one. Your registers and keys are kept outside the
-app, in your user folder and the system's password storage. Installing an update has not been
-tried on real computers yet.
+**Settings → About Register** shows your version. When a newer one is out, Register says so at
+the top of its window and installs it only when you agree. Version 0.1.0 does not look for newer
+versions yet: download the new version and install it over the old one. Your registers and
+projects are not part of the app, so they stay as they are.

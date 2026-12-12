@@ -23,8 +23,6 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-![Register showing a shared Ableton project: a newer version from Alex is waiting, and Sam is working on it right now](docs/images/hero.png)
-
 Register is a desktop app for macOS and Windows. One person, the owner, sets up storage in
 their own Google account once. Everyone else joins with an invite code and needs no account
 anywhere. Each project folder gets a history: who shared what, when, and with which note, and any
@@ -32,73 +30,27 @@ earlier version can be brought back. There is no Register server in between, and
 
 > [!NOTE]
 > Register is early software (version 0.1). Use it with people you trust and with projects you
-> also keep a copy of elsewhere. See [Status](#status-and-roadmap) for what has and has not been
-> tried yet.
+> also keep a copy of elsewhere.
 
 ## What it does
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Share a version with a note</strong><br>
-      Register lists what changed in your folder. Share it, and everyone gets it as the next
-      version, with your note next to it.<br><br>
-      <img src="docs/images/share.png" alt="Sharing two changed files as version 4 with a note">
-    </td>
-    <td width="50%" valign="top">
-      <strong>Add several projects at once</strong><br>
-      Tick the folders, write one note, and keep working: each project shows how far it got and
-      about how long is left. <em>New since 0.1.0; arrives with the next version.</em><br><br>
-      <img src="docs/images/progress.png" alt="One project being sent with 777 MB to go, two more waiting their turn">
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <strong>See who is working on what</strong><br>
-      The list shows who has changes they have not shared yet, and tells you when you start
-      changing a project someone else is changing too.<br><br>
-      <img src="docs/images/activity.png" alt="A notice that Sam is also changing Midnight Drive, and a list of new versions">
-    </td>
-    <td valign="top">
-      <strong>Go back to any earlier version</strong><br>
-      Restoring makes your folder match an old version and shares that as a new one. Nothing is
-      removed from the history.<br><br>
-      <img src="docs/images/restore.png" alt="Restoring version 4, with the files that will change">
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <strong>Two people changed the same file</strong><br>
-      Files like Live Sets cannot be combined, so Register asks what to keep. The safe choice
-      keeps both, side by side.<br><br>
-      <img src="docs/images/clash.png" alt="Choosing between keeping both, keeping mine or using the other person's file">
-    </td>
-    <td valign="top">
-      <strong>A trash for everyone</strong><br>
-      A project in the trash can be put back by anyone until it is erased for good, 30 days
-      later unless the owner chooses otherwise.<br><br>
-      <img src="docs/images/trash.png" alt="A project in the trash, with the date it will be erased and a Put back button">
-    </td>
-  </tr>
-</table>
-
-For Ableton Live projects, Register leaves out the analysis and backup files Live makes again by
-itself, and warns before sharing when a set uses samples that are missing or lie outside the
-project folder, so the others would not get them.
-
-The screenshots show the app's preview with made-up projects.
+- **Share a version with a note.** Register lists what changed in your folder. Share it, and
+  everyone gets it as the next version, with your note next to it.
+- **Keep the whole history.** Every version stays, with who shared it and when. Going back to an
+  earlier one shares it again as a new version, so nothing is lost.
+- **See who is working on what.** The project list shows who has changes they have not shared
+  yet, and Register tells you when you start changing a project someone else is changing too.
+- **Two people changed the same file.** Files like Live Sets cannot be combined, so Register
+  asks what to keep. The safe choice keeps both, side by side.
+- **Add many projects at once** and keep working while they are sent; each project shows how far
+  it got. *(Coming with the next version; 0.1.0 adds one project at a time.)*
+- **A shared trash.** A project in the trash can be put back by anyone until it is erased for
+  good, 30 days later unless the owner chooses otherwise.
+- **Made for Ableton Live.** Register leaves out the analysis and backup files Live makes again
+  by itself, and warns before sharing when a set uses samples that are missing or lie outside the
+  project folder, so the others would not get them.
 
 ## How it works
-
-```mermaid
-flowchart LR
-    subgraph owner_google["The owner's Google account"]
-        storage[("Online storage<br/>every version of every project")]
-    end
-    owner["Owner's computer<br/>Register"] <-- "files and versions" --> storage
-    alex["Alex's computer<br/>Register"] <-- "files and versions" --> storage
-    sam["Sam's computer<br/>Register"] <-- "files and versions" --> storage
-```
 
 Each person's copy of Register talks straight to the owner's storage at Google, with its own
 key. There is no Register server and no Register account: the owner pays Google for the space,
@@ -159,8 +111,9 @@ And where its limits are:
 
 - Files are not encrypted on your computer before they are sent. Google, and anyone holding the
   owner's access, can read them.
-- Everyone in a register can read every project in it. Someone who turns against the others can
-  delete things; Google keeps deleted files for 7 days, so the owner can bring them back.
+- Everyone in a register can read every project in it, and could delete files even without the
+  app. Deleted files can be brought back for 7 days afterwards: Google keeps them that long, and
+  the owner can restore them.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
 - Empty folders, and some file properties such as the executable flag, are not kept in a version.
@@ -182,27 +135,6 @@ A register of 50 GB that people download 50 GB from each month costs about $7 a 
 register stored in North America stays within Google's free allowance of 5 GB of space and
 100 GB of downloads a month. Members pay nothing. The details are in
 [setup/google/README.md](setup/google/README.md#what-it-costs).
-
-## Status and roadmap
-
-Register 0.1.0 is the first version. Its owner has set up storage at Google, added projects and
-shared work with it for real. Not tried yet on real computers:
-
-- a second person joining from another computer and working alongside,
-- installing an update (0.1.0 does not look for newer versions; install the next one by hand),
-- Windows with a register inside a OneDrive folder.
-
-Google Cloud is the only storage so far, and the installers are not signed. Planned:
-
-- Amazon S3 ([#14](https://github.com/mcschmitz/register/issues/14)) and Azure
-  ([#15](https://github.com/mcschmitz/register/issues/15)) as storage
-- registers kept in a synced folder such as Dropbox, Google Drive or iCloud Drive
-  ([#51](https://github.com/mcschmitz/register/issues/51))
-- opening an existing register as its owner on a second computer
-  ([#48](https://github.com/mcschmitz/register/issues/48))
-
-All open plans are in the [issues](https://github.com/mcschmitz/register/issues). What changed in
-each version is in the [changelog](CHANGELOG.md).
 
 ## Building from source and contributing
 

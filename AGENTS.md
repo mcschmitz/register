@@ -28,6 +28,8 @@ moon toolchain plugins.
   file or function name.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
 - User-facing text avoids Git vocabulary and cloud jargon.
+- Documentation does not refer to issue or pull request numbers unless nothing else can say it:
+  describe the thing instead.
 - Never log, print or serialize credentials or invite codes.
 - Every pull request runs the core and UI unit tests on Ubuntu when opened, reopened or
   updated with new commits. Pull requests targeting `main` also run full Linux, macOS and

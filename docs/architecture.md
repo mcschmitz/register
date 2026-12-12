@@ -63,9 +63,8 @@ clock/<ulid>.json                     written and deleted again to read the stor
   version record stays one request per 1,000 versions.
 - A version lists each file with its path, size and content hash, and nothing else. Empty
   folders, the executable flag and other permission or attribute flags, extended attributes
-  (Finder tags, resource forks) and creation and modification dates are not recorded, and
-  Register does not read them. This is a decision, not a gap in the record: it needs no
-  format change and the app shows no notice.
+  (Finder tags, resource forks) and creation and modification dates are not recorded.
+  The scan reads a file's modification time only to reuse hashes, never to share it.
 - Wire types are in `crates/register-core/src/model.rs`.
 
 ## Local layout
@@ -225,8 +224,9 @@ Download, update and restore write every file as a new one with the system's def
 permissions, so after them there are no empty folders from the version, no executable flag and
 no extended attributes, and the modification time is the one above. A file an update replaces is
 a new file too: the person's copy loses its own flags and extended attributes in the project
-folder (the old copy goes to a backup as it was). A folder left empty because an update removed
-its last file is removed; a person's other empty folders stay, and the folder of the person who
+folder (the old copy is moved aside and removed again once the update finishes if its content
+is in a shared version; only content that was never shared stays in Backups). A folder left
+empty because an update removed its last file is removed; a person's other empty folders stay, and the folder of the person who
 shares is never changed. A change to only a file's flags or dates is not a change: the project
 stays up to date and there is nothing to share.
 

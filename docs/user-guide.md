@@ -225,7 +225,7 @@ notice.
 
 **What a version does not keep.** A version holds each file's name and content, nothing around
 it. Empty folders, a file's *runnable* setting, tags and other extra information your system
-attaches to a file, and creation dates do not travel. So after a download:
+attaches to a file, and dates do not travel. So after a download:
 
 - An empty folder you want the others to get needs a file in it.
 - A script you run from a terminal needs to be made runnable again.

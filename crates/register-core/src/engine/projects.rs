@@ -130,7 +130,7 @@ impl Register {
             let name = folder.as_deref().and_then(Path::file_name);
             taken.extend(name.and_then(|name| name.to_str()).map(str::to_owned));
         }
-        self.folders_apart_from(taken).await
+        self.folders_apart_from(taken, None).await
     }
 
     /// Folders directly inside the register that `project`, whose folder is missing, could use
@@ -143,13 +143,20 @@ impl Register {
             .map(|other| other.name.clone())
             .collect();
         taken.extend(self.versions.claimed_folders(Some(project)).await?);
-        let mut folders = self.folders_apart_from(taken).await?;
+        let mut folders = self.folders_apart_from(taken, Some(project)).await?;
         folders.sort_by_key(|folder| folder.missing_project_id != Some(project));
         Ok(folders)
     }
 
-    async fn folders_apart_from(&self, taken: Vec<String>) -> Result<Vec<NewFolder>> {
-        let missing = self.versions.missing_folders().await?;
+    /// Folders not named like any of `taken`, each marked with the first project whose folder
+    /// is missing whose files it holds, `prefer` before the others.
+    async fn folders_apart_from(
+        &self,
+        taken: Vec<String>,
+        prefer: Option<ProjectId>,
+    ) -> Result<Vec<NewFolder>> {
+        let mut missing = self.versions.missing_folders().await?;
+        missing.sort_by_key(|version| Some(version.project) != prefer);
         let root = self.root().to_path_buf();
         let found = tokio::task::spawn_blocking(move || -> io::Result<Vec<NewFolder>> {
             let built_in = IgnoreRules::default();

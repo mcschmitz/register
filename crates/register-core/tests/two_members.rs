@@ -822,3 +822,21 @@ async fn a_project_named_like_a_folder_another_project_uses_is_not_offered_that_
         "{downloaded:?}"
     );
 }
+
+#[tokio::test]
+async fn a_folder_holding_a_projects_files_comes_first_for_it_even_if_another_has_them_too() {
+    let (bucket, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kim, beat) = beat_renamed(bucket.path(), folder.path()).await;
+    write(folder.path(), "Drums/Beat.als", "beat");
+    let drums = kim.add("Drums", "first", &no_progress).await.unwrap().id;
+    std::fs::remove_dir_all(folder.path().join("Drums")).unwrap();
+    write(folder.path(), "A sketch/idea.als", "idea");
+
+    let for_beat = kim.folders_for(beat).await.unwrap();
+    let for_drums = kim.folders_for(drums).await.unwrap();
+
+    for (offered, project) in [(&for_beat, beat), (&for_drums, drums)] {
+        assert_eq!(offered[0].name, "Beat 2");
+        assert_eq!(offered[0].missing_project_id, Some(project));
+    }
+}

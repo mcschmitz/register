@@ -9,11 +9,12 @@
 //! whether they come back or stay removed.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use super::operations::{Applied, Prepared, hashes};
 use super::plan::{Choices, UpdatePlan};
+use super::state::StateFile;
 use super::working_copy::{listing, scan_folder_watched};
 use super::{
     Register, Result, VersionsError, WorkingCopy, local_dir_name, project_name, same_name, state,
@@ -195,13 +196,7 @@ impl WorkingCopy {
         if !(tokio::fs::symlink_metadata(&path).await).is_ok_and(|m| m.is_dir()) {
             return Err(VersionsError::FolderNotFound(folder.to_owned()));
         }
-        let claimed = state::folders(root, Some(self.project)).await?;
-        if claimed.iter().any(|claimed| same_name(claimed, folder)) {
-            return Err(VersionsError::AlreadyAProject(folder.to_owned()));
-        }
-        self.register
-            .refuse_taken_name(&name, Some(self.project))
-            .await?;
+        self.refuse_claimed(&name).await?;
         let place = Place::own(base, folder.to_owned());
         let answers = Answers { choices, absent };
         self.compare_at(place, answers, rules, on_file, stop).await
@@ -223,6 +218,7 @@ impl WorkingCopy {
             own,
         } = place;
         let path = self.register.root.join(&folder);
+        let stopped = stop.clone();
         let kept = self.kept();
         let rules = (rules.keeping(target.files.iter().map(|file| &file.path))).keeping(&kept);
         let known = match own {
@@ -236,11 +232,11 @@ impl WorkingCopy {
                 cache: self.cache(),
             },
             None => {
-                let cache = self.register.compared_cache(self.project);
+                let cache = self.register.compared_cache(self.project, &folder);
                 let scan = scan_folder_watched(path, &folder, &rules, cache, on_file, stop);
                 let scan = scan.await?;
-                self.register
-                    .keep_compared_cache(self.project, Some(scan.cache.clone()));
+                (self.register)
+                    .keep_compared_cache(self.project, Some((&folder, scan.cache.clone())));
                 scan
             }
         };
@@ -248,13 +244,6 @@ impl WorkingCopy {
             return Err(VersionsError::Blocked(scan.problems));
         }
         let reconnected = own && self.as_it_was(&scan.files);
-        if reconnected {
-            if let Some(state) = self.state.as_mut() {
-                state.cache = scan.cache.clone();
-                state.seen = Some(listing(&scan.files));
-            }
-            self.reconnect(&folder).await;
-        }
         let here: HashSet<&RelPath> = scan.files.iter().map(|file| &file.path).collect();
         let lacking: BTreeSet<RelPath> = (target.files.iter())
             .filter(|file| !here.contains(&file.path))
@@ -282,6 +271,25 @@ impl WorkingCopy {
         let conflicts: Vec<&RelPath> = plan.conflicts.iter().map(|c| &c.path).collect();
         if let Some(stray) = choices.keys().find(|path| !conflicts.contains(path)) {
             return Err(VersionsError::NotCompared(stray.clone()));
+        }
+        if stopped.load(Ordering::Relaxed) {
+            return Err(VersionsError::Cancelled);
+        }
+        if reconnected {
+            let (cache, seen) = (scan.cache.clone(), Some(listing(&scan.files)));
+            if self.renames_to(&folder) {
+                self.take_folder_name(&folder, |state| {
+                    state.gone = false;
+                    (state.cache, state.seen) = (cache, seen);
+                })
+                .await?;
+                self.register.keep_compared_cache(self.project, None);
+            } else {
+                if let Some(state) = self.state.as_mut() {
+                    (state.cache, state.seen) = (cache, seen);
+                }
+                self.reconnect().await;
+            }
         }
         let prepared = Prepared {
             from: None,
@@ -326,6 +334,15 @@ impl WorkingCopy {
         if comparison.returned && !comparison.only_shared.is_empty() && folder.absent.is_none() {
             return Err(VersionsError::AbsentNotChosen);
         }
+        let name = folder.prepared.folder.clone();
+        if self.renames_to(&name) {
+            // Claimed before anything in it changes; an interruption leaves it to be compared.
+            self.take_folder_name(&name, |state| {
+                state.gone = true;
+                (state.cache, state.seen) = (ScanCache::default(), None);
+            })
+            .await?;
+        }
         let version = folder.prepared.target.clone();
         let applied = self.finish(folder.prepared, version, progress).await?;
         self.register.keep_compared_cache(self.project, None);
@@ -333,16 +350,63 @@ impl WorkingCopy {
     }
 }
 
-impl Register {
-    pub(super) fn compared_cache(&self, project: ProjectId) -> ScanCache {
-        let compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
-        compared.get(&project).cloned().unwrap_or_default()
+impl WorkingCopy {
+    /// Whether `folder` is another folder than the one the project's record names.
+    fn renames_to(&self, folder: &str) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.folder != folder)
     }
 
-    pub(super) fn keep_compared_cache(&self, project: ProjectId, cache: Option<ScanCache>) {
+    /// Refuses `folder` when another project's record or an add claims it, or another project
+    /// has its name.
+    async fn refuse_claimed(&self, folder: &str) -> Result<()> {
+        let claimed = state::folders(&self.register.root, Some(self.project)).await?;
+        if claimed.iter().any(|claimed| same_name(claimed, folder)) {
+            return Err(VersionsError::AlreadyAProject(folder.to_owned()));
+        }
+        (self.register)
+            .refuse_taken_name(folder, Some(self.project))
+            .await
+    }
+
+    /// Points the project's record at `folder`, changed by `update`, while no other project or
+    /// add can claim it, and only once nothing claims it by then. The record stays as it was
+    /// unless it is saved.
+    async fn take_folder_name(
+        &mut self,
+        folder: &str,
+        update: impl FnOnce(&mut StateFile),
+    ) -> Result<()> {
+        let _claims = self.register.lock_claims().await;
+        self.refuse_claimed(folder).await?;
+        let before = self.state.clone();
+        if let Some(state) = self.state.as_mut() {
+            state.folder = folder.to_owned();
+            update(state);
+        }
+        if let Err(e) = self.save().await {
+            self.state = before;
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
+impl Register {
+    /// Hashes a comparison of `folder` for the project read, if it was the last one compared.
+    pub(super) fn compared_cache(&self, project: ProjectId, folder: &str) -> ScanCache {
+        let compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
+        (compared.get(&project))
+            .filter(|(compared, _)| compared == folder)
+            .map(|(_, cache)| cache.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn keep_compared_cache(&self, project: ProjectId, kept: Option<(&str, ScanCache)>) {
         let mut compared = self.compared.lock().unwrap_or_else(PoisonError::into_inner);
-        match cache {
-            Some(cache) => compared.insert(project, cache),
+        match kept {
+            Some((folder, cache)) => compared.insert(project, (folder.to_owned(), cache)),
             None => compared.remove(&project),
         };
     }

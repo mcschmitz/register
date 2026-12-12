@@ -107,11 +107,19 @@ A project whose folder is missing can take another folder directly in the regist
 folder on this computer: the folder under its new name. Offered are folders that no other
 project's record and no add claims and that are not named like another project, ignoring case
 (the project's own name in another case is offered, as it can only be a different folder where
-names are compared exactly); one holding the project's files comes first. Under the project's
-lock the chosen folder is compared with the checked-out version like a folder that came back
-(see Use an existing folder): when metadata alone, or else reading it, shows it as it was, the
-record points at it at once; otherwise the person settles the comparison, and the record points
-at it once the folder holds what they chose. Nothing in it is uploaded or deleted. Only the
+names are compared exactly); one holding the project's files comes first, tested against that
+project before any other whose folder is missing. Under the project's lock the chosen folder is
+compared with the checked-out version like a folder that came back (see Use an existing
+folder): when metadata alone, or else reading it, shows it as it was, the record points at it
+at once; otherwise the person settles the comparison. Hashes a comparison read are kept for
+that folder only, so another folder compared next is read afresh. Every answer is checked and a
+stop is honoured before the record changes. The record then points at the new name only while
+the register's claim lock is held (`.register/locks/claims`, which adds take as well, in this
+app and other processes on the register folder), after checking again that no other project's
+record or add claims the folder, and only once that is saved; a record that cannot be written
+leaves the project missing. Using a compared folder claims it that way before anything in it
+changes, marked as come back, so an interruption leaves it to be compared again. Nothing in it
+is uploaded or deleted. Only the
 record's folder changes: versions keep the project's name, so the name others see stays, and the
 project list and page show the folder's name where it differs. Everything that works on the
 project afterwards uses the record's folder: scans, operations, backups (named after it) and the

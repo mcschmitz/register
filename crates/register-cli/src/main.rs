@@ -94,7 +94,8 @@ enum Command {
     /// this computer, with the shared version. A project's folder that is back with other
     /// files after it was missing is compared with the version on this computer instead, and
     /// so is --folder for a project whose folder is missing. Changes nothing unless --use is
-    /// given.
+    /// given, except that a project's own folder found just as it was, also one named with
+    /// --folder, becomes its folder at once.
     Compare {
         project: String,
         /// For a project whose folder is missing: another folder directly in the register,

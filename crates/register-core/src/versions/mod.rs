@@ -62,9 +62,12 @@ pub struct Register {
     /// Projects seen erased, which stays so for good; listing projects skips them unread.
     erased: Arc<Mutex<HashSet<ProjectId>>>,
     adds: Arc<adding::AddQueue>,
+    /// Held while a folder name is claimed for a project, by an add or by a project taking a
+    /// folder under a new name, so that two never claim the same folder.
+    claims: Arc<tokio::sync::Mutex<()>>,
     /// Hashes from comparing a folder with a project that is not on this computer, so that
     /// using the folder afterwards does not read every file again.
-    compared: Arc<Mutex<HashMap<ProjectId, ScanCache>>>,
+    compared: Arc<Mutex<HashMap<ProjectId, (String, ScanCache)>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -196,6 +199,7 @@ impl Register {
             locks: Arc::default(),
             erased: Arc::default(),
             adds: Arc::default(),
+            claims: Arc::default(),
             compared: Arc::default(),
         }
     }
@@ -302,6 +306,22 @@ impl Register {
     pub(super) async fn lock_project(&self, project: ProjectId) -> ProjectLock {
         let here = self.project_lock(project).lock_owned().await;
         let path = lock_path(&self.root, project);
+        let elsewhere = tokio::task::spawn_blocking(move || {
+            let file = open_lock_file(&path)?;
+            file.lock().ok()?;
+            Some(file)
+        });
+        ProjectLock {
+            _here: here,
+            _elsewhere: elsewhere.await.ok().flatten(),
+        }
+    }
+
+    /// Waits until no folder name is being claimed for a project, in this app or in another
+    /// process on this register folder.
+    pub(super) async fn lock_claims(&self) -> ProjectLock {
+        let here = self.claims.clone().lock_owned().await;
+        let path = self.root.join(LOCAL_DIR).join("locks").join("claims");
         let elsewhere = tokio::task::spawn_blocking(move || {
             let file = open_lock_file(&path)?;
             file.lock().ok()?;

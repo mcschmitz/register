@@ -241,7 +241,7 @@ impl WorkingCopy {
             .ok_or(VersionsError::NotDownloaded)?;
         match self.known_as_it_was(path, &folder, rules).await? {
             Some(_) => {
-                self.reconnect(&folder).await;
+                self.reconnect().await;
                 Ok(())
             }
             None => Err(VersionsError::FolderReturned(folder)),
@@ -285,12 +285,11 @@ impl WorkingCopy {
         })
     }
 
-    /// Takes `folder` as the project's folder again. Where the record cannot be written, as on a
-    /// read-only drive, the next check decides again.
-    pub(super) async fn reconnect(&mut self, folder: &str) {
+    /// Takes the folder the record names as the project's again. Where the record cannot be
+    /// written, as on a read-only drive, the next check decides again.
+    pub(super) async fn reconnect(&mut self) {
         if let Some(state) = self.state.as_mut() {
             state.gone = false;
-            state.folder = folder.to_owned();
         }
         let _ = self.save().await;
         self.register.keep_compared_cache(self.project, None);

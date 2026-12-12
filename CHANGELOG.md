@@ -12,9 +12,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 - Add several projects at once: tick the folders (or all of them), write one note, and share
   them. Folders whose files need attention first are marked and left out.
+- A user guide with screenshots, an explanation of how Register works, and pages on contributing
+  and on reporting security problems privately.
 
 ### Changed
 
+- The macOS installer now says it needs macOS 12 or later, the oldest version whose web view
+  Register's window is built for. Before, it offered to install on macOS 10.13.
 - Adding projects, sharing changes, getting the latest version and restoring no longer keep a
   window open. Each project shows its progress in the list and on its page, with what is left
   and, once known, about how long it takes. New projects are sent one after another, each can be

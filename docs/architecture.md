@@ -203,7 +203,9 @@ folder swapped for a link in the microseconds between them is still followed
   read and on a project that is not on this computer. When the latest version already has that
   content, nothing is published. A preview reports what it would replace and whether it would
   publish, from the same plan.
-- **Open a copy**: write an old version into a separate folder that is not a project.
+- **Open a copy**: write an old version into a separate folder that is not a project. The
+  `versions` module implements it (`open_copy`); neither the `engine` facade, the app nor the
+  command line offers it yet.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes. The folder is moved into a backup and the files whose content is
   confirmed as stored are deleted from it; unpublished changes and ignored files stay there.
@@ -320,8 +322,12 @@ credential per member:
 | Provider | Member credential | Allows |
 | --- | --- | --- |
 | Google Cloud Storage | service account key | role `registerMemberFiles` on the bucket: read, list, create, delete |
-| Amazon S3 | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
-| Azure Blob Storage | SAS token | permissions read, list, create, delete (not write) |
+| Amazon S3 (planned) | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
+| Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
+
+Only Google Cloud is set up by the app today. The engine reads and writes S3 and Azure
+locations in invite codes, and the emulator suite tests them, but nothing creates their buckets
+or member credentials yet.
 
 Members need delete because any member's app erases expired trash. With it a key can also
 replace an object by deleting and creating it, which apps never do (invariant 1). Only the
@@ -575,8 +581,9 @@ the bucket (`engine::local`), swap them out. The `two_members` test runs two mem
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
-CI starts them on Linux for pull requests targeting `main`. Every pull request runs the core
-and UI unit tests on Ubuntu before merge. A plain `cargo test` skips the emulator suite.
+CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
+for pushes to `development` and `main`. Every pull request and every push to those branches runs
+the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
 The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
 It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).

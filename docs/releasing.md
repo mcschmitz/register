@@ -63,7 +63,7 @@ look, announcing nothing (see "Rehearsal").
 
 | System | File | Notes |
 | --- | --- | --- |
-| macOS 10.13 or later, Apple silicon and Intel | `Register_<version>_universal.dmg` | One app for both kinds of Mac. |
+| macOS 12 or later, Apple silicon and Intel | `Register_<version>_universal.dmg` | One app for both kinds of Mac. |
 | Windows 10 and 11, 64-bit | `Register_<version>_x64-setup.exe` | Installs for the current user; no administrator rights. |
 
 Files built without a signing certificate have `_unsigned` before the extension.

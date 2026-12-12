@@ -7,3 +7,6 @@
   pushing commits to it runs the Rust core and UI unit tests on Ubuntu.
 - Open a pull request from `development` into `main` to promote a release batch. Every pull
   request targeting `main` also runs full checks on all three platforms and the emulators.
+- After a merge, the push to `development` or `main` runs the unit tests again, and the full
+  checks too while the repository is public; the README's CI badge shows the full checks on
+  `development`.

@@ -1,0 +1,241 @@
+# Register user guide
+
+How to set Register up, invite people, and work with it day to day. The screenshots show the
+app with made-up projects.
+
+- [The words Register uses](#the-words-register-uses)
+- [Installing](#installing)
+- [Setting up a register](#setting-up-a-register)
+- [Inviting people](#inviting-people)
+- [Joining a register](#joining-a-register)
+- [Everyday use](#everyday-use)
+- [When two people change the same project](#when-two-people-change-the-same-project)
+- [Going back to an earlier version](#going-back-to-an-earlier-version)
+- [The trash](#the-trash)
+- [Backups](#backups)
+- [When access stops working](#when-access-stops-working)
+- [Updating Register](#updating-register)
+
+## The words Register uses
+
+- A **register** is a set of projects you share with the same people. On your computer it is one
+  folder.
+- A **project** is a folder inside it, such as one Ableton Live project. Everything in that folder
+  is versioned together.
+- A **version** is the project as someone shared it, with a number, their name and a note.
+- The **owner** set the register up and keeps its storage in their Google account. Everyone
+  else is a **member**.
+
+## Installing
+
+Download Register from the [releases page](https://github.com/mcschmitz/register/releases):
+the `.dmg` for macOS 12 or later (one app for Apple silicon and Intel), or the `-setup.exe` for
+Windows 10 and 11, 64-bit. The Windows installer needs no administrator rights.
+
+The installers are not signed yet, so your system asks once before the first start:
+
+- **macOS** says Apple could not verify Register. Choose *Done*, open *System Settings → Privacy
+  & Security*, scroll down and choose *Open Anyway* next to the message about Register, then
+  confirm with your password.
+- **Windows** may say the file isn't commonly downloaded, then shows "Windows protected your PC".
+  Choose *More info*, then *Run anyway*. Windows 11 with Smart App Control turned on blocks
+  unsigned apps completely.
+
+## Setting up a register
+
+You need a Google account and a payment method such as a card: Google asks for one even when
+you stay within its free allowance. Some company Google accounts are not allowed to create the
+key Register needs; the setup tells you if yours is one of them.
+
+<img src="images/setup.png" width="560" alt="The first step of Create a register: what you need and what it costs">
+
+Choose **Create a register**. Register walks you through five steps:
+
+1. **Before you start** shows what you need and what it costs (see below).
+2. **Open Google Cloud** opens a Google page called Cloud Shell in your browser. Sign in if it
+   asks. If you have never used Google Cloud, Google first asks you to accept its terms.
+3. **Run the setup**: copy the command Register shows, click into the dark panel at the bottom
+   of the Google page, paste it and press Enter. It asks where to keep your files: type the
+   number of the place closest to you and the people you share with. If Google needs a payment
+   method, it shows a link; add one and paste the command again. After a minute or two it shows
+   a long setup code.
+4. **Paste the setup code** into Register. Keep this code to yourself: anyone who has it can
+   reach everything in your storage.
+5. **Name it and choose a folder**: the register's name, your name as the others will see it,
+   a folder on this computer, and how long projects stay in the trash.
+
+**What it costs.** Google bills you directly, at Google's prices. In December 2026 that was about
+$0.02 per GB each month for the space your projects take and $0.12 per GB that people download.
+50 GB of projects that people download 50 GB of each month costs about $7 a month. If you keep
+your files in North America, a small register stays within Google's free allowance of 5 GB of
+space and 100 GB of downloads a month. Members pay nothing.
+
+## Inviting people
+
+Open **People** and choose **Invite someone**. Enter the person's name, as the others will see
+it, and leave **Protect it with a passphrase** on.
+
+<img src="images/invite.png" width="480" alt="An invite for Robin, with buttons to copy the code or save it as a file, and its passphrase">
+
+Send the invite code by message or as a file, and the passphrase a different way, for example
+by reading it out on the phone. The passphrase is shown only once. Whoever has both can join as
+that person and see everything in the register, until you remove their access.
+
+To take someone's access away, choose **Remove access** next to their name in **People**. Google
+applies it within a few minutes. Files they already have stay on their computer.
+
+## Joining a register
+
+Choose **Join with an invite code**, paste the code and the passphrase, and choose **Check the
+code**. Register shows which register the code leads to and where its files are kept. Join only
+if you expected an invite to that register from someone you know.
+
+<img src="images/join.png" width="560" alt="An invite code checked: it joins Spring Catalogue as Mia">
+
+Then choose a folder on this computer for the register. You don't need an account anywhere.
+
+## Everyday use
+
+![The project list with a project selected: a newer version is waiting and someone is working on it](images/hero.png)
+
+Open a register to see its projects, sorted by what needs you:
+
+| The list says | What it means |
+| --- | --- |
+| **Your changes** | You changed files since your version. Nobody else has these yet. |
+| **New version** | Someone shared a newer version than the one in your folder. |
+| **New version + your changes** | Both. Get the latest first; your changes stay. |
+| **Up to date** | Your folder matches the latest version. |
+| **Not downloaded** | The project is not on this computer. |
+
+A dot under a project means someone else is working on it and hasn't shared yet.
+
+**Adding projects.** Put the folder inside the register's folder, then choose **Add project**,
+tick the folders and write a note for their first version. Folders whose files need attention
+first, such as a file with a name some computers do not allow, are marked and left out until
+that is sorted out.
+
+**Sharing your changes.** Choose the project, then **Share changes**. Register lists what
+changed; write what you did, so the others know what's new.
+
+<img src="images/share.png" width="480" alt="Sharing two changed files as version 4 with a note">
+
+**Getting the latest version.** Choose **Get latest**. Register shows what comes in and what
+stays before it changes anything.
+
+**Downloading a project** that is not on this computer: choose it and **Download**.
+
+**Renaming and moving.** Renaming or moving files inside a project is an ordinary change: share
+it like any other, and files Register already has are not sent again. Don't rename a project's
+own folder or move it out of the register's folder: Register finds each project by its folder
+name, so if you did, give the folder its old name back. Renaming the register's folder itself is
+fine; see [When access stops working](#when-access-stops-working).
+
+**Freeing up space.** **Free up space** removes a project's files from this computer. They stay
+in the register, and you can download them again. Changes you haven't shared are kept under
+[Backups](#backups).
+
+**While Register works.** Adding, sharing, getting the latest version and downloading run in the
+background: you can keep working, and each project shows how far it got. When something fails,
+the project says so and offers to try again. *(New since 0.1.0: version 0.1.0 shows a window
+while it works.)*
+
+<img src="images/progress.png" alt="One project being sent with 777 MB to go and about 2 minutes left, two more waiting their turn">
+
+**Notifications.** Register tells you when someone shares a new version of a project you have,
+and when you start changing a project someone else is already changing. While its window is in
+the background it uses your system's notifications too; you can turn those off in **Settings**.
+Register checks for news about once a minute while open, so it can take a minute or two to
+notice.
+
+**Ableton Live projects.** Register leaves out the files Live makes again by itself (`.asd`
+analysis files and Live's own backups) and warns before sharing when a set uses samples that are
+missing or lie outside the project folder, because the others would not get them. Use *Collect
+All and Save* in Live to copy them into the project. The project also shows which Live version
+saved each set: Live cannot open a set saved by a newer version.
+
+## When two people change the same project
+
+<img src="images/activity.png" alt="A notice that Sam is also changing Midnight Drive, and the project list">
+
+If you start changing a project that someone else is changing too, Register tells you. Whoever
+shares second is asked to get the other version first. Files only one of you changed are simply
+combined. For a file you both changed, you choose:
+
+<img src="images/clash.png" width="480" alt="Choosing between keeping both, keeping mine or using the other person's file">
+
+- **Keep both** (the safest): their file keeps the name, yours stays next to it with
+  "(conflict, their name, date)" in its name.
+- **Keep mine**: your file stays; theirs is still in the version history.
+- **Use theirs**: their file replaces yours; yours is put aside under [Backups](#backups).
+
+Then share again. To avoid this, tell each other who is working on what; the dot in the project
+list helps.
+
+## Going back to an earlier version
+
+Every version is listed under the project with who shared it, when, and their note. Choose
+**Restore** next to one. Register shows what will change in your folder, then makes it match that
+version and shares the result as a new version, so everyone gets it. Nothing is lost: all
+versions stay in the history.
+
+<img src="images/restore.png" width="480" alt="Restoring version 4, with the files that will change">
+
+Restoring replaces changes you haven't shared. Share them first if you want to keep them in the
+history; otherwise you'll find them under [Backups](#backups).
+
+## The trash
+
+**Move to trash** takes a project out of everyone's list. It is not deleted yet: anyone in the
+register can open the trash and choose **Put back**. Files on each computer stay until that
+person frees up the space.
+
+<img src="images/trash.png" alt="A project in the trash, with the date it will be erased and a Put back button">
+
+A project is erased for good when its time in the trash runs out: 30 days, unless the owner
+chose another time, from a week to a year, or **Never erase automatically**, in the register's
+**Settings**. A change
+applies to projects moved to the trash from then on. The owner can also erase a project at once
+with **Erase now…**.
+
+If a project was erased by mistake, the owner has 7 days to bring it back; the
+[threat model](threat-model.md#undo-a-wrong-erase-or-a-deletion) has the steps.
+
+## Backups
+
+Register never throws away work that exists only on your computer. When it replaces or removes a
+file whose changes nobody else has, it puts the file under **Backups** first. Open **Backups** at
+the bottom of the project list to find them, show them in your files, or remove them once you
+are sure you don't need them.
+
+<img src="images/backups.png" width="560" alt="Backups: two files from Glasshouse Rebrand and an unfinished download">
+
+**Unfinished downloads** are files a download or update fetched before it was interrupted. Doing
+it again uses them; removing them only means they're downloaded again.
+
+## When access stops working
+
+**You moved or renamed the register's folder, or the drive is not connected.** The list of
+registers shows it as not found. Connect the drive, or choose **Find it…** and pick the folder
+where it is now.
+
+**You are a member and Register says this computer no longer has access** (the owner removed
+it, or the system lost the saved key): ask the owner for a new invite code and choose **Join
+again with a new invite code…** next to the register. You keep your folder and its files.
+
+**You are the owner and your owner access may be in someone else's hands** (a lost computer,
+a leaked setup code) or Register says it stopped working: open the register's **Settings** and
+choose **Replace owner access…**, or choose it next to the register in the list. Register opens
+Google Cloud Shell with one command; it makes a new setup code and turns off every older one.
+Paste the code into Register. Your projects and members stay as they are. This needs the
+register's folder on your computer. The [threat model](threat-model.md#replace-the-owner-key)
+explains what else to check afterwards.
+
+Opening a register as its owner on a second computer is not possible yet.
+
+## Updating Register
+
+**Settings → About Register** shows your version. When a newer one is out, Register says so at
+the top of its window and installs it only when you agree. Version 0.1.0 does not look for newer
+versions yet: download the new version and install it over the old one. Your registers and
+projects are not part of the app, so they stay as they are.

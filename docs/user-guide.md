@@ -3,6 +3,10 @@
 How to set Register up, invite people, and work with it day to day. The screenshots show the
 app with made-up projects.
 
+> **Using version 0.1.0?** This guide also covers the next release. In 0.1.0, add one project
+> at a time, wait for each transfer to finish and download into an empty folder. Comparing
+> existing folders and reconnecting missing or renamed folders are coming in the next release.
+
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
 - [Setting up a register](#setting-up-a-register)
@@ -29,7 +33,7 @@ app with made-up projects.
 ## Installing
 
 Download Register from the [releases page](https://github.com/mcschmitz/register/releases):
-the `.dmg` for macOS 12 or later (one app for Apple silicon and Intel), or the `-setup.exe` for
+the `.dmg` for macOS 12 or later (one app for Apple silicon and Intel), or the `-setup_unsigned.exe` for
 Windows 10 and 11, 64-bit. The Windows installer needs no administrator rights.
 
 The installers are not signed yet, so your system asks once before the first start:
@@ -66,9 +70,9 @@ Choose **Create a register**. Register walks you through five steps:
 
 **What it costs.** Google bills you directly, at Google's prices. In December 2026 that was about
 $0.02 per GB each month for the space your projects take and $0.12 per GB that people download.
-50 GB of projects that people download 50 GB of each month costs about $7 a month. If you keep
-your files in North America, a small register stays within Google's free allowance of 5 GB of
-space and 100 GB of downloads a month. Members pay nothing.
+Before free allowances, storing 50 GB and downloading 50 GB in one month costs about $7 plus
+request charges. The [free allowance](../setup/google/README.md#what-it-costs) depends on the
+region and where people download the files. Members pay nothing.
 
 ## Inviting people
 
@@ -79,7 +83,8 @@ it, and leave **Protect it with a passphrase** on.
 
 Send the invite code by message or as a file, and the passphrase a different way, for example
 by reading it out on the phone. The passphrase is shown only once. Whoever has both can join as
-that person and see everything in the register, until you remove their access.
+that person and see everything in the register, until you remove their access. A saved invite
+contains the same access code. Keep it outside shared folders, including the register itself.
 
 To take someone's access away, choose **Remove access** next to their name in **People**. Google
 applies it within a few minutes. Files they already have stay on their computer.
@@ -94,7 +99,7 @@ if you expected an invite to that register from someone you know.
 
 Then choose a folder on this computer for the register. You don't need an account anywhere.
 
-**If you already have the project.** When you have been passing copies around, you may already
+**If you already have the project (next release).** When you have been passing copies around, you may already
 have a folder with a shared project's name, say "Project A". Put it inside the register's folder
 (or choose the folder that holds it as the register's folder). Register never takes it over on
 its own: the project shows as not downloaded, and its page says that a folder of that name is
@@ -132,7 +137,10 @@ Open a register to see its projects, sorted by what needs you:
 | **New version** | Someone shared a newer version than the one in your folder. |
 | **New version + your changes** | Both. Get the latest first; your changes stay. |
 | **Up to date** | Your folder matches the latest version. |
-| **Not downloaded** | The project is not on this computer. If a folder of its name is already here, its page offers to compare it with the shared version. |
+| **Not downloaded** | Use **Download** to get the project. In the next release, you can compare a folder you already have first. |
+| **Folder unavailable** | A link is in the way. Put the real folder back before continuing. |
+| **Folder missing** (next release) | Register can no longer find the folder under its previous name. |
+| **Folder is back** (next release) | Compare the folder with the version you had before using it again. |
 
 A dot under a project means someone else is working on it and hasn't shared yet.
 
@@ -154,8 +162,13 @@ stays before it changes anything.
 **Renaming and moving.** Renaming or moving files inside a project is an ordinary change: share
 it like any other, and files Register already has are not sent again. Don't rename a project's
 own folder or move it out of the register's folder: Register finds each project by its folder
-name. If you did, the project shows **Folder missing** under *Needs a look*, and nothing is shared
-or changed for it until you choose what to do:
+name. In **0.1.0**, put it back under its original name before opening Register again. A
+different folder with that name can look like changes to the project.
+
+In **the next release**, if Register notices the folder is gone, it shows **Folder missing**
+under *Needs a look* and pauses work on the project. If you replace the folder between checks,
+Register can still treat the replacement as your edits. Always check the list of removed files
+before sharing. When Register reports a missing folder, you have several choices.
 
 - If you renamed or moved the folder, give it its old name back inside the register's folder.
   When it is just as it was, Register picks the project up again, with any changes you had made
@@ -227,9 +240,11 @@ combined. For a file you both changed, you choose:
 <img src="images/clash.png" width="480" alt="Choosing between keeping both, keeping mine or using the other person's file">
 
 - **Keep both** (the safest): their file keeps the name, yours stays next to it with
-  "(conflict, their name, date)" in its name.
-- **Keep mine**: your file stays; theirs is still in the version history.
-- **Use theirs**: their file replaces yours; yours is put aside under [Backups](#backups).
+  "(conflict, your name, date)" in its name. If one of you removed the file, the other
+  person's file keeps its original name.
+- **Keep mine** keeps your change, including a removal.
+- **Use theirs** applies their change, including a removal. Register saves any unshared
+  file it replaces or removes under [Backups](#backups).
 
 Then share again. To avoid this, tell each other who is working on what; the dot in the project
 list helps.
@@ -238,8 +253,8 @@ list helps.
 
 Every version is listed under the project with who shared it, when, and their note. Choose
 **Restore** next to one. Register shows what will change in your folder, then makes it match that
-version and shares the result as a new version, so everyone gets it. Nothing is lost: all
-versions stay in the history.
+version. If the result differs from the latest shared version, Register shares it as a new
+version. Earlier versions stay in the history until the project is erased.
 
 <img src="images/restore.png" width="480" alt="Restoring version 4, with the files that will change">
 
@@ -297,7 +312,8 @@ Opening a register as its owner on a second computer is not possible yet.
 
 ## Updating Register
 
-**Settings → About Register** shows your version. When a newer one is out, Register says so at
-the top of its window and installs it only when you agree. Version 0.1.0 does not look for newer
-versions yet: download the new version and install it over the old one. Your registers and
+**Settings → About Register** shows your version and whether your copy checks for updates.
+Copies that check announce new versions at the top of the window and install them only when
+you agree. For 0.1.0 and other copies without update checks, download the new version and
+install it over the old one. Your registers and
 projects are not part of the app, so they stay as they are.

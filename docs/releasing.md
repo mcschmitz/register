@@ -51,10 +51,10 @@ To release:
    section of `CHANGELOG.md` as its notes. When update publishing is set up (below) it also
    uploads the update files and the download page. Nothing else is done by hand.
 
-A published release reaches installed copies at once, so push the tag only for a commit on
-`main` whose full checks passed. The workflow stops a tag whose commit is not on `main` (delete
-the tag, merge to `main`, tag the merged commit); that the checks passed is up to the owner. To
-take a bad release back, see "Taking a release back".
+Push the tag only for a commit on `main` whose full checks passed. Copies configured for
+updates see a release on their next check after the update files are published. The workflow checks
+that the tag points to a commit on `main`. The owner checks that the tests passed. To take a
+bad release back, see "Taking a release back".
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
 the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With
@@ -231,8 +231,7 @@ being able to download the app is harmless.
 
 The owner's one-time steps, in order:
 
-1. Open Google Cloud Shell (the repository is private, so the file cannot be fetched there by
-   address). Use its *⋮* menu, *Upload*, to upload `setup/releases/setup.sh` from this computer,
+1. Open Google Cloud Shell. Use its *⋮* menu, *Upload*, to upload `setup/releases/setup.sh` from this computer,
    or open its editor, make a file `setup.sh` and paste the content. Run `bash setup.sh`. It makes a
    project and a bucket that anyone can download from, an identity for this repository's builds
    and its restriction to this repository, then prints the settings. It stops with a message if
@@ -275,9 +274,11 @@ part way can be started again ("Re-run failed jobs") and writes the same files a
 whose `latest.json` is already live is not written a second time, so a changed build needs a new
 version number.
 
-The workflow also publishes this repository's release at the end of its first job, with the
-version's section of `CHANGELOG.md` as notes. Re-running replaces a draft left by a failed
-attempt and leaves a published release alone.
+On a tag, the `publish` job publishes the GitHub release before `upload-updates` starts.
+A failed upload can therefore leave a release available for manual download while installed
+copies still see the previous version. The notes come from the version's section of
+`CHANGELOG.md`. Re-running replaces a draft left by a failed attempt and leaves a published
+release alone.
 
 #### Rehearsal
 
@@ -285,8 +286,9 @@ attempt and leaves a published release alone.
 builds like a release and uploads under `rehearsal/<version>/` in the bucket. It does not touch
 `latest.json` or `index.html` and publishes no release. Look at the files at
 `https://storage.googleapis.com/<bucket>/rehearsal/<version>/`; they delete themselves after a
-week. It does not show that an installed copy updates; that needs a real update, for example 0.1.0
-to 0.1.1 on the owner's own machines.
+week. To test an actual update, install a build configured for updates and publish a higher
+version signed with the same key at the configured address. Version 0.1.0 cannot be the
+starting build because it has no update check.
 
 #### Taking a release back
 

@@ -38,9 +38,11 @@ Billed by Google to the owner's billing account (list prices for `us-central1`, 
   30 days at no charge, and a register's few thousand entries a month stay far inside the
   50 GiB of logs a month that every project gets free.
 
-A 50 GB register that members download 50 GB from each month costs about $7 a month. Google's
-free allowance (5 GB of storage and 100 GB of downloads a month) applies only in `us-central1`,
-`us-east1` and `us-west1`, so the North America choice is cheapest for small registers.
+Before free allowances, 50 GB stored for a month plus 50 GB of downloads costs about $7,
+plus requests. Google's [monthly free allowance](https://cloud.google.com/storage/pricing)
+is shared across `us-central1`, `us-east1` and `us-west1`. It includes 5 GB-months of standard
+storage, 5,000 Class A and 50,000 Class B operations, and 100 GB of qualifying transfers from
+North America per destination. Transfers to Australia and China are excluded.
 Cloud Shell itself is free.
 
 ## Erased files
@@ -55,9 +57,10 @@ costs only for deleted files: 30 days would make it about $0.02 per GB erased. T
 
 Deleted files can be brought back within the window: the bucket's page in the console shows them
 under "Show deleted data", and in Cloud Shell `gcloud storage ls --soft-deleted` lists them and
-`gcloud storage restore` brings them back. To undo an erase, bring back everything deleted under
-`projects/<project id>/` and `blobs/<project id>/`, then delete the newest version record there
-(the one that erased the project) with the owner's key; the project is back in the trash.
+`gcloud storage restore` brings them back. To undo an erase, follow the
+[recovery steps](../../docs/threat-model.md#undo-a-wrong-erase-or-a-deletion). Have everyone
+quit Register, wait for restoration to finish before removing the erased record, then put the
+project back from the trash immediately. Otherwise the next automatic pass can erase it again.
 
 ## Who changed what
 

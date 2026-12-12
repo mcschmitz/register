@@ -174,7 +174,7 @@ function UpdateSummary({ preview }: { preview: ChangePreview }) {
   );
 }
 
-export function names(conflicts: Conflict[]) {
+function names(conflicts: Conflict[]) {
   const unique = [...new Set(conflicts.map((c) => c.theirs.name))];
   return new Intl.ListFormat(undefined, { type: "conjunction" }).format(unique);
 }
@@ -201,11 +201,18 @@ function choiceText(
 ): string {
   const theirs = side.file(conflict);
   const copy = conflict.copy ? splitPath(conflict.copy)[0] : null;
+  if (conflict.mineModifiedAt === null) {
+    return choice === "keep-mine"
+      ? `“${file}” stays removed on this computer.`
+      : `${theirs} comes back as “${file}”.`;
+  }
+  if (conflict.theirsSizeBytes === null) {
+    return choice === "take-theirs"
+      ? `“${file}” is removed. Your version goes to Backups.`
+      : `Your version keeps the name “${file}”.`;
+  }
   switch (choice) {
     case "keep-both":
-      if (conflict.mineModifiedAt === null) return `${theirs} comes back as “${file}”.`;
-      if (conflict.theirsSizeBytes === null)
-        return `Your version stays, renamed${copy ? ` to “${copy}”` : ""}.`;
       return `${theirs} takes the name “${file}”. Yours stays next to it${copy ? ` as “${copy}”` : ""}.`;
     case "keep-mine":
       return `Your version stays. ${side.short(conflict)} is still in the version history.`;
@@ -287,7 +294,7 @@ export function ConflictChoices({
           </fieldset>
         );
       })}
-      {conflicts.some((c) => choices[c.path] === "take-theirs") && (
+      {conflicts.some((c) => c.mineModifiedAt !== null && choices[c.path] === "take-theirs") && (
         <p className="muted small">
           You can find your replaced version under Backups in the project list later.
         </p>

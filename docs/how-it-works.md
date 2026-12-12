@@ -2,7 +2,8 @@
 
 For curious users and for contributors. This page explains; the specification, with every rule
 and edge case, is [architecture.md](architecture.md), and the security side is the
-[threat model](threat-model.md).
+[threat model](threat-model.md). This page describes the development version. Folder comparison
+and recovery after a rename are coming after 0.1.0.
 
 Register is a version store built from two small ideas: files named by their content, and an
 ordered list of versions per project. Both live in one storage bucket the owner controls. Every
@@ -23,13 +24,15 @@ flowchart LR
   when, the note, and the list of files with each file's size and [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) hash.
 - **File content** is stored once per project under its hash. A version that changes one sample
   in a project of a hundred files uploads just that sample; the other 99 are already there.
-- **Nothing is overwritten.** Apps only create objects. They delete only when a project is
-  erased from the trash, and their own clock objects (below).
+- **Version records cannot overwrite one another.** File uploads over 32 MiB have a
+  [separate limitation](threat-model.md#decisions-on-items-left-open-earlier). Apps delete only erased projects'
+  data and their own clock objects (below).
 - **`activity/`** holds small notes that say who has changes they have not shared yet, and
   **`settings/`** the register's trash setting. `register.json` names the register.
 - **The local folder** holds the project folders as ordinary files, plus `.register/`: which
   version each project has, files moved aside (*Backups*) and content an interrupted download
-  already fetched. No key is ever written to a file.
+  already fetched. Register stores keys in the system's password storage. A saved invite
+  file contains a member key, so keep it out of this folder.
 
 ## Sharing a version
 
@@ -76,7 +79,7 @@ folder now (*local*) and the newest shared version (*remote*).
 | Only the remote side changed the file | The remote file is taken. |
 | Only the local side changed it | The local file stays, as a change to share. |
 | Both sides ended up the same | Nothing to do. |
-| Both changed it differently | A clash. By default both are kept: the remote file takes the name, the local one is renamed `name (conflict, Alex, 2026-12-10).ext`. Sam can instead keep theirs or take the other. |
+| Both changed it differently | A clash. By default both are kept: the remote file takes the name, Sam's local copy becomes `name (conflict, Sam, 2026-12-10).ext`. If one side removed the file, the remaining file keeps its name. Sam can also choose either person's change. |
 
 Files such as Live Sets are binary, so there is no merging of their content. A local file that
 is replaced or removed and holds work that is not stored anywhere else is moved to
@@ -110,8 +113,8 @@ shortcut out of a project folder.
 
 ## Going back, the trash and erasing
 
-- **Restoring** an old version makes the folder match it and shares the result as a new version
-  that records where it came from. History only grows.
+- **Restoring** an old version makes the folder match it. If the content differs from the
+  latest version, Register shares a new version that records where it came from.
 - **Moving to the trash** is a version too, marked as deleted, so every member's list drops the
   project at their next check. Anyone can put it back, which shares the last real version again.
 - **Erasing** happens when the project's time in the trash runs out (30 days unless the owner

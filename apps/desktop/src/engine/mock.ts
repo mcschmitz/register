@@ -123,7 +123,7 @@ interface MockRegister {
   trashDays: number | null;
 }
 
-export interface MockOptions {
+interface MockOptions {
   scenario?: "demo" | "empty";
   /** Multiplies simulated transfer time; 0 finishes at once. */
   delayScale?: number;
@@ -718,7 +718,8 @@ export class MockEngine implements Engine {
       onProgress({ phase: "reading", doneBytes, totalBytes, doneFiles, totalFiles });
       await this.wait(120);
     }
-    const comparison = folderPlan(p, existing, {}, null, folder).comparison;
+    const me = this.register(registerId).info.me;
+    const comparison = folderPlan(p, existing, {}, null, folder, me).comparison;
     if (comparison.folderReturned && p.local && diff(p.local.files, existing).length === 0) {
       this.connect(registerId, p, folder);
       return { ...comparison, reconnected: true };
@@ -769,7 +770,7 @@ export class MockEngine implements Engine {
       throw new EngineError("already-downloaded", "This project is already on this computer.");
     }
     const absent = answer?.choice ?? null;
-    const plan = folderPlan(p, existing, choices, absent, folder);
+    const plan = folderPlan(p, existing, choices, absent, folder, register.info.me);
     if (plan.comparison.shown !== shown) {
       throw new EngineError(
         "changed-since-compared",
@@ -866,7 +867,9 @@ export class MockEngine implements Engine {
     choices: Record<string, ConflictChoice>,
   ): Promise<ChangePreview> {
     const p = this.project(registerId, projectId);
-    return this.settle(updatePlan(p, latestVersion(p).number, choices).preview);
+    return this.settle(
+      updatePlan(p, latestVersion(p).number, choices, this.register(registerId).info.me).preview,
+    );
   }
 
   async update(
@@ -878,7 +881,7 @@ export class MockEngine implements Engine {
   ): Promise<Applied> {
     const register = this.register(registerId);
     const p = this.project(registerId, projectId);
-    const plan = updatePlan(p, targetVersion, choices);
+    const plan = updatePlan(p, targetVersion, choices, register.info.me);
     await this.transfer(
       "downloading",
       plan.preview.changes.filter((c) => c.kind !== "removed"),
@@ -1509,7 +1512,12 @@ function liveSets(files: Files): LiveSetInfo[] {
 }
 
 /** The per-path rules for Update in docs/architecture.md. */
-function updatePlan(p: MockProject, target: number, choices: Record<string, ConflictChoice>) {
+function updatePlan(
+  p: MockProject,
+  target: number,
+  choices: Record<string, ConflictChoice>,
+  me: Member,
+) {
   const local = requireLocal(p);
   const base = versionFiles(p, local.base);
   const targetVersion = p.versions.find((v) => v.number === target) ?? latestVersion(p);
@@ -1536,8 +1544,7 @@ function updatePlan(p: MockProject, target: number, choices: Record<string, Conf
       preview.keptLocal.push(path);
     } else {
       const choice = choices[path] ?? "keep-both";
-      const copy =
-        choice === "keep-both" && l ? conflictName(path, targetVersion.author.name) : null;
+      const copy = choice === "keep-both" && l && r ? conflictName(path, me.name) : null;
       preview.conflicts.push({
         path,
         theirs: targetVersion.author,
@@ -1547,17 +1554,11 @@ function updatePlan(p: MockProject, target: number, choices: Record<string, Conf
         copy,
       });
       if (choice === "take-theirs") {
-        preview.backedUp.push(path);
+        if (l) preview.backedUp.push(path);
         applyRemote(path, l, r, result, preview);
-      } else if (choice === "keep-both" && l) {
-        result.set(copy ?? path, l);
-        if (r) {
-          result.set(path, r);
-          preview.changes.push({ path, kind: "changed", sizeBytes: r.size });
-          preview.downloadBytes += r.size;
-        } else {
-          result.delete(path);
-        }
+      } else if (choice === "keep-both" && r) {
+        if (copy && l) result.set(copy, l);
+        applyRemote(path, l, r, result, preview);
       }
     }
   }
@@ -1572,6 +1573,7 @@ function folderPlan(
   choices: Record<string, ConflictChoice>,
   absent: AbsentFiles | null,
   folder: string | null,
+  me: Member,
 ) {
   const returned = Boolean((p.returned || folder !== null) && p.local);
   const target =
@@ -1614,7 +1616,7 @@ function folderPlan(
       if (!returned || absent !== "keep-removed") take();
     } else {
       const choice = choices[path] ?? "keep-both";
-      const copy = choice === "keep-both" ? conflictName(path, target.author.name) : null;
+      const copy = choice === "keep-both" ? conflictName(path, me.name) : null;
       comparison.conflicts.push({
         path,
         theirs: target.author,

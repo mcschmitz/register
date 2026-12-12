@@ -278,8 +278,10 @@ folder swapped for a link in the microseconds between them is still followed
   above), or they were removed on purpose and stay out (not written; afterwards they read as the
   person's removals). The answer names the files it was given for, the ones the comparison
   showed; if the folder lacks others by the time it is used, nothing changes and it is compared
-  again. Names that differ only by case from a file kept removed block as they would if the file
-  came back. A file at one of the version's paths counts as something in common
+  again. The command line prints a short code for those files with the comparison and takes it
+  back with the answer (`--missing`), and refuses the answer for a folder that did not come back.
+  Files kept removed are planned as if they came back and only their writes are left out, so
+  names that differ only by case from them block, and conflict copies never take their names. A file at one of the version's paths counts as something in common
   with it, whatever its content: the folder held this project. The project stays at the
   checked-out version; a newer one then shows as
   available as usual. Nothing is uploaded or deleted; files that make way go to a backup unless

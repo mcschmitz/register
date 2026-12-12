@@ -154,24 +154,20 @@ impl WorkingCopy {
         {
             return Err(VersionsError::AbsentChanged);
         }
-        let keep_removed = returned
-            && (absent.as_ref()).is_some_and(|absent| absent.choice == Absent::KeepRemoved);
-        if keep_removed {
-            // Names that clash with a file kept removed block as they would if it came back.
-            self.plan(
-                &folder,
-                &[],
-                &scan.files,
-                Vec::new(),
-                &target.files,
-                choices,
-            )?;
+        let mut plan = self.plan(
+            &folder,
+            &[],
+            &scan.files,
+            Vec::new(),
+            &target.files,
+            choices,
+        )?;
+        if returned && (absent.as_ref()).is_some_and(|absent| absent.choice == Absent::KeepRemoved)
+        {
+            // Planned as if they came back, so that their names stay taken for conflict copies
+            // and block names that clash with them.
+            plan.leave_out(&lacking);
         }
-        let written: Vec<FileEntry> = (target.files.iter())
-            .filter(|file| !keep_removed || here.contains(&file.path))
-            .cloned()
-            .collect();
-        let plan = self.plan(&folder, &[], &scan.files, Vec::new(), &written, choices)?;
         let conflicts: Vec<&RelPath> = plan.conflicts.iter().map(|c| &c.path).collect();
         if let Some(stray) = choices.keys().find(|path| !conflicts.contains(path)) {
             return Err(VersionsError::NotCompared(stray.clone()));

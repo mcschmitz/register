@@ -417,3 +417,64 @@ async fn a_name_differing_only_by_case_from_a_file_kept_removed_still_blocks() {
         compared.err()
     );
 }
+
+#[tokio::test]
+async fn a_file_kept_removed_keeps_its_name_from_conflict_copies() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let copy_name = format!(
+        "Song (conflict, Alex, {}).als",
+        super::operation_tests::today()
+    );
+    write(&alex, "Song/Song.als", "set 1");
+    write(&alex, &format!("Song/{copy_name}"), "an older copy");
+    let rules = IgnoreRules::default();
+    let v1 = (alex.add_project("Song", "first", &rules, &no_progress))
+        .await
+        .unwrap();
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    drop(alex.working_copy(v1.project).await.unwrap());
+    another_song(&alex, &[("Song.als", "mine")]);
+
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let absent = Some(Absent::KeepRemoved);
+    let folder = compare_back(&mut copy, &Choices::new(), absent)
+        .await
+        .unwrap();
+    copy.use_folder(folder, &no_progress).await.unwrap();
+    drop(copy);
+
+    let numbered = copy_name.replace(").als", ", 2).als");
+    let expected = expect(&[("Song.als", "set 1"), (&numbered, "mine")]);
+    assert_eq!(project_files(&alex), expected);
+    let status = status(&alex, v1.project).await.unwrap();
+    assert_eq!(status.changes.removed, [entry(&copy_name, "an older copy")]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_is_still_read_where_only_its_digest_cannot_be_recorded() {
+    use std::os::unix::fs::PermissionsExt;
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    for path in ["Song/Song.als", "Song/Samples/kick.wav"] {
+        age(&alex, path);
+    }
+    status(&alex, v1.project).await.unwrap();
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    copy.state.as_mut().unwrap().seen = None;
+    copy.save().await.unwrap();
+    drop(copy);
+    let records = alex.root().join(".register/projects");
+    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if tempfile::tempfile_in(&records).is_ok() {
+        // Permissions do not bind this user (root), so there is nothing to show.
+        return;
+    }
+
+    let checked = status(&alex, v1.project).await;
+    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(checked.unwrap().state, ProjectState::UpToDate);
+}

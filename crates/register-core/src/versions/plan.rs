@@ -58,6 +58,13 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    /// Leaves out writing `paths`, files only the version has, keeping every other decision
+    /// as planned with them.
+    pub(super) fn leave_out(&mut self, paths: &BTreeSet<RelPath>) {
+        self.writes.retain(|write| !paths.contains(&write.path));
+        (self.changes.added).retain(|added| !paths.contains(&added.path));
+    }
+
     fn keep(&mut self, mine: Option<&FileEntry>) {
         if let Some(mine) = mine {
             self.result.insert(mine.path.clone());

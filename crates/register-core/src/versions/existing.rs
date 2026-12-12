@@ -79,7 +79,8 @@ impl WorkingCopy {
         let path = (self.unclaimed_folder(&name).await?)
             .ok_or_else(|| VersionsError::FolderNotFound(name.clone()))?;
         let cache = self.register.compared_cache(self.project);
-        let rules = rules.keeping(target.files.iter().map(|file| &file.path));
+        let kept = self.kept();
+        let rules = (rules.keeping(target.files.iter().map(|file| &file.path))).keeping(&kept);
         let scan = scan_folder_watched(path, &name, &rules, cache, on_file, stop).await?;
         self.register
             .keep_compared_cache(self.project, Some(scan.cache.clone()));

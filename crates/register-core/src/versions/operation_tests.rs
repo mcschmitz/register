@@ -1003,3 +1003,35 @@ async fn a_folder_renamed_while_an_update_finishes_stays_missing_and_is_not_shar
     );
     assert_eq!(bo.latest(project).await.unwrap(), Some(2));
 }
+
+#[tokio::test]
+async fn a_changed_file_kept_where_the_newer_version_removed_it_stays_listed_and_is_shared() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(
+        &alex,
+        project,
+        1,
+        &[("Song.als", "set"), ("take.wav.asd", "a")],
+    )
+    .await;
+    publish_files(&alex, project, 2, &[("Song.als", "set")]).await;
+    let mut copy = check_out(&bo, &v1, &[("Song.als", "set"), ("take.wav.asd", "Bo's")]).await;
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+
+    copy.update(2, &Choices::new(), &live, &no_progress)
+        .await
+        .unwrap();
+    drop(copy);
+    let mut copy = bo.working_copy(project).await.unwrap();
+    let status = copy.status(&live).await.unwrap();
+    let published = copy.publish("", None, &live, &no_progress).await.unwrap();
+
+    assert_eq!(status.changes.added, [entry("take.wav.asd", "Bo's")]);
+    let PublishOutcome::Published(v3) = published else {
+        panic!("{published:?}");
+    };
+    assert!(v3.files.contains(&entry("take.wav.asd", "Bo's")));
+}

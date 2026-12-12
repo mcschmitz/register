@@ -261,7 +261,7 @@ impl Register {
         let mut copy = self.versions.working_copy(project).await?;
         let latest = (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
         let version = self.versions.read_version(project, latest).await?;
-        let rules = rules_for(&self.root().join(&version.name));
+        let (_, rules) = holding(&self.root().join(&version.name), &version.files);
         reporter.expect(Phase::Downloading, totals(&version.files));
         let progress = |moved| reporter.transferred(moved);
         let applied = copy.download(&rules, &progress).await?;
@@ -698,7 +698,7 @@ impl Register {
             return Ok(rules_for(&folder));
         }
         let source = self.versions.read_version(copy.project(), number).await?;
-        Ok(rules_for(&self.root().join(&source.name)))
+        Ok(holding(&self.root().join(&source.name), &source.files).1)
     }
 
     fn new_folder_path(&self, folder: &str) -> Result<std::path::PathBuf> {

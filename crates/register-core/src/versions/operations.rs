@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,8 @@ use chrono::Local;
 
 use super::apply::{Target, step};
 use super::backups::{Backup, BackupDir, remove_staging};
-use super::plan::{self, Choices, ConflictNames, Plan, UpdatePlan};
+use super::plan::{self, Choice, Choices, ConflictNames, Plan, UpdatePlan};
+use super::state::StateFile;
 use super::working_copy::{scan_folder, unpublished_changes};
 use super::{
     PARALLEL_TRANSFERS, PublishOutcome, Result, VersionsError, WorkingCopy, same_name, state,
@@ -452,13 +453,34 @@ impl WorkingCopy {
         plan::plan(base, local, problems, target, choices, &names).map_err(VersionsError::Blocked)
     }
 
-    /// Carries out the plan, then records `version` as checked out.
+    /// Carries out the plan, then records `version` as checked out. Local files the plan keeps
+    /// at paths the version lacks are recorded as kept before anything moves, so that they stay
+    /// listed whatever the ignore rules say, also after an interruption.
     pub(super) async fn finish(
         &mut self,
         mut prepared: Prepared,
         version: Version,
         progress: Progress<'_>,
     ) -> Result<Applied> {
+        let kept: Vec<RelPath> = (prepared.plan.copies.iter().map(|(_, copy)| copy.clone()))
+            .chain(
+                (prepared.plan.conflicts.iter())
+                    .filter(|c| c.mine.is_some() && c.theirs.is_none())
+                    .filter(|c| c.choice != Choice::TakeTheirs)
+                    .map(|c| c.path.clone()),
+            )
+            .collect();
+        if !kept.is_empty() {
+            let state = self.state.get_or_insert_with(|| StateFile {
+                folder: prepared.folder.clone(),
+                checked_out: None,
+                publishing: None,
+                cache: ScanCache::default(),
+                kept: BTreeSet::new(),
+            });
+            state.kept.extend(kept);
+            self.save().await?;
+        }
         let target = Target {
             register: &self.register,
             project: self.project,
@@ -480,13 +502,6 @@ impl WorkingCopy {
         cache.extend(placed);
         self.record_checked_out(&prepared.folder, version.clone(), cache)
             .await?;
-        let copies = prepared.plan.copies.iter().map(|(_, copy)| copy.clone());
-        if let Some(state) = self.state.as_mut()
-            && !prepared.plan.copies.is_empty()
-        {
-            state.kept.extend(copies);
-            self.save().await?;
-        }
         remove_staging(&self.register.root, self.project).await?;
         Ok(Applied {
             version,

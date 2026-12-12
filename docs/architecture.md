@@ -119,9 +119,12 @@ paths are listed whatever the profile's patterns say, and so are the folders on 
 file that is already shared never reads as removed when the folder's profile changes, for
 example once a Live Set is added to a project that had none; only the built-in patterns always
 apply. Tracked are the checked-out version's paths, the local files the app kept next to a
-version's file under a conflict name (recorded with the project's local state), and, while an
-operation plans, the paths of the version it brings: an update or restore, a download claiming
-a folder, and comparing, sizing or offering an existing folder. They match ignoring case, as
+version's file under a conflict name or in place of a file that version removed (recorded with
+the project's local state before anything moves, so an interruption cannot lose them), and,
+while an operation plans, the paths of the version it brings: an update or restore, a download
+claiming a folder, and comparing, sizing or offering an existing folder. A folder for a project
+not on this computer is judged with the profile it gets once it holds that version, the same
+for offering a comparison and for a download's claim. They match ignoring case, as
 the update plan compares paths, so a local name that differs only by case from a tracked one
 is listed and reported as a clash instead of being hidden. Links
 (symbolic links, and junctions on Windows) are not followed and are reported even where an

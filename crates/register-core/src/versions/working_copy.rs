@@ -136,13 +136,17 @@ impl WorkingCopy {
     /// The paths scans list whatever the ignore rules say: the checked-out version's files and
     /// the local files kept next to them under conflict names.
     pub(crate) fn tracked(&self) -> Result<Vec<RelPath>> {
-        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
-        let base = state
-            .checked_out
-            .as_ref()
-            .ok_or(VersionsError::NotDownloaded)?;
+        let base = self.checked_out().ok_or(VersionsError::NotDownloaded)?;
         let files = base.files.iter().map(|file| file.path.clone());
-        Ok(files.chain(state.kept.iter().cloned()).collect())
+        Ok(files.chain(self.kept()).collect())
+    }
+
+    /// Local files an operation kept next to a version's files or in place of a file the
+    /// version removed, also for one that was interrupted before recording its version.
+    pub(super) fn kept(&self) -> Vec<RelPath> {
+        (self.state.iter())
+            .flat_map(|state| state.kept.iter().cloned())
+            .collect()
     }
 
     /// Hashes from the last scan of the folder and of the files operations placed since.

@@ -716,3 +716,17 @@ async fn a_folder_differing_only_in_a_shared_file_its_kind_ignores_is_compared_n
     assert!(totals.into_inner().unwrap().contains(&(Phase::Reading, 1)));
     assert_eq!(compared.conflicts.len(), 1);
 }
+
+#[tokio::test]
+async fn a_folder_holding_only_what_the_project_ignores_downloads_as_offered() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    write(alex.root(), "Song/take.wav.asd", "alex's analysis");
+
+    let listed = alex.projects().await.unwrap().projects.remove(0);
+    alex.download(song, &no_progress).await.unwrap();
+
+    assert!(!listed.existing_folder);
+    assert_eq!(read(alex.root(), "Song/Song.als"), "kim 1");
+    assert_eq!(read(alex.root(), "Song/take.wav.asd"), "alex's analysis");
+    assert_eq!(status(&alex, song).await, ProjectStatus::UpToDate);
+}

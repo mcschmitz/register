@@ -408,3 +408,52 @@ async fn a_name_that_differs_only_by_case_from_a_shared_file_a_rule_ignores_bloc
     );
     assert_eq!(project_files(&bo), before);
 }
+
+#[tokio::test]
+async fn a_copy_kept_under_a_name_a_rule_ignores_stays_listed_after_an_interruption() {
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+    let copy_name = format!("take.wav (conflict, Bo, {}).asd", today());
+    let mut crash_after = 0;
+    loop {
+        let store = RemoteStore::in_memory();
+        let (_alex_dir, alex) = member("Alex", &store);
+        let (_bo_dir, bo) = member("Bo", &store);
+        let project = ProjectId(Ulid::new());
+        publish_files(&alex, project, 1, &[("take.wav.asd", "Alex's analysis")]).await;
+        put(
+            &bo,
+            &[("Song.als", "set by Bo"), ("take.wav.asd", "Bo's analysis")],
+        );
+        let use_folder = async |copy: &mut WorkingCopy| {
+            let stop = Arc::new(AtomicBool::new(false));
+            let plan = (copy.compare_folder(None, &Choices::new(), &live, &|_| {}, stop)).await;
+            copy.use_folder(plan.unwrap(), &no_progress).await
+        };
+
+        let mut copy = bo.working_copy(project).await.unwrap();
+        CRASH_AFTER.set(Some(crash_after));
+        let first = AssertUnwindSafe(use_folder(&mut copy)).catch_unwind().await;
+        CRASH_AFTER.set(None);
+        let finished = first.is_ok();
+        drop(copy);
+        let mut copy = bo.working_copy(project).await.unwrap();
+        if !finished {
+            use_folder(&mut copy).await.unwrap();
+        }
+
+        let added = copy.status(&live).await.unwrap().changes.added;
+        assert_eq!(
+            added,
+            [
+                entry("Song.als", "set by Bo"),
+                entry(&copy_name, "Bo's analysis")
+            ],
+            "after step {crash_after}"
+        );
+        if finished {
+            break;
+        }
+        crash_after += 1;
+    }
+    assert!(crash_after >= 3, "only {crash_after} steps");
+}

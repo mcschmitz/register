@@ -34,7 +34,7 @@ pub(super) struct StateFile {
 
 impl StateFile {
     pub fn is_empty(&self) -> bool {
-        self.checked_out.is_none() && self.publishing.is_none()
+        self.checked_out.is_none() && self.publishing.is_none() && self.kept.is_empty()
     }
 }
 

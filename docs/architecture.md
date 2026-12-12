@@ -114,7 +114,20 @@ version.
 
 Scanning a project folder skips operating-system junk, temporary files, `.register/`, partial
 downloads and the profile's ignore patterns (globs, case-insensitive; no `/` matches a name at
-any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links
+any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Tracked
+paths are listed whatever the profile's patterns say, and so are the folders on their way, so a
+file that is already shared never reads as removed when the folder's profile changes, for
+example once a Live Set is added to a project that had none; only the built-in patterns always
+apply. Tracked are the checked-out version's paths, the local files the app kept next to a
+version's file under a conflict name or in place of a file that version removed (recorded with
+the project's local state before anything moves, so an interruption cannot lose them, and
+dropped once a version recorded on this computer lists that path), and,
+while an operation plans, the paths of the version it brings: an update or restore, a download
+claiming a folder, and comparing, sizing or offering an existing folder. A folder for a project
+not on this computer is judged with the profile it gets once it holds that version, the same
+for offering a comparison and for a download's claim. They match ignoring case, as
+the update plan compares paths, so a local name that differs only by case from a tracked one
+is listed and reported as a clash instead of being hidden. Links
 (symbolic links, and junctions on Windows) are not followed and are reported even where an
 ignore rule matches their name. Invalid names, links, unreadable files and files that change
 while being read are reported and left out of `L`; names that clash by case are reported and
@@ -197,6 +210,36 @@ folder swapped for a link in the microseconds between them is still followed
   without files moves nothing in, so download, update and restore make its folder; for any other
   version a folder that is gone once the files are in place was renamed or moved meanwhile, and
   stays missing.
+- **Use an existing folder**: for a project that is not on this computer, a folder named after
+  it that holds other files (someone joining with the copy they already had) is read as the
+  shared version plus that person's own changes. Nothing happens to it by itself: the project
+  stays *not downloaded*, and its summary says that such a folder is there (`existing_folder`,
+  from folder listings only, stopping at the first entry a scan would list or report, links and
+  names that cannot be shared included; an empty folder still downloads as before). Comparing it is an Update from a version with no files: `B` is
+  empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
+  By the table above, a path only in `R` is taken (added, never read as removed by the person),
+  a path only in `L` stays as an unshared change, the same content on both sides needs nothing,
+  and a path both have with different content is a conflict, settled per path with the same
+  choices and conflict names. The comparison reads every file once, reports each file's size
+  as it goes, can be stopped, and changes nothing; it lists the files that are the same, only
+  shared, only here and different, what content is downloaded, and whether any file in the
+  folder holds content of that version at all. The folder must not be a link, checked before
+  anything in it is listed or counted. It is scanned with the ignore rules of the profile the
+  folder gets once it holds the version (detected from the folder and from the version's
+  paths); the version's own paths stay listed, as for any scan. A choice for a path that is not
+  one of the differing ones is refused, so choices made for another comparison cannot apply.
+  Any scan problem blocks it, as it blocks publishing, and its
+  problems are shown; so do names that differ only by case from the version's (the plan's
+  clash check), on every system. Using the folder runs the comparison again (reusing the
+  hashes it read, kept in memory) and carries out its plan like an update: content is staged
+  first, copied from any local file with the same hash, so nothing the folder holds under any
+  name is downloaded; files that make way go to a backup unless their content is stored; and
+  the version is recorded as checked out only after every file is in place, with the scan's
+  hashes. An interruption before that records no checked-out version: the project stays *not
+  downloaded*, with at most the names of the files it was keeping saved in its local record,
+  which claims no folder name; comparing again finds the files placed so far as the same,
+  keeps those saved names listed, and finishes. Afterwards the person's own files are local changes, shared
+  with the normal publish on top of that version.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
@@ -546,8 +589,12 @@ are invited and their access removed. The trash retention chosen when creating a
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.
 
-Adding projects, sharing changes, getting the latest version, restoring and downloading run in
-the background: their dialog closes when they start, and the project's row and panel show the
+Comparing an existing folder runs in the background too, with its progress and a stop button on
+the project's panel; its result opens a dialog that shows the four groups and asks for the
+choices before anything changes. A comparison that finishes while another dialog is open waits
+until that one closes, and each starts with no choices made. Files that block a comparison or a
+share are listed on the project's panel with its failure. Adding projects, sharing changes, getting the latest version,
+restoring, downloading and using a compared folder run in the background: their dialog closes when they start, and the project's row and panel show the
 progress, how much is left and, once a transfer has run for 20 seconds, a coarse time left from
 the speed of the last minute, leaving out its first 10 seconds, in which content that was already
 stored counts as sent at once. Several folders can be added at once with one note; those

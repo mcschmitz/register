@@ -121,6 +121,9 @@ export interface ProjectSummary {
   folder: string | null;
   /** For "folder-unavailable": the shortcut in the way, relative to the register folder. */
   link: string | null;
+  /** For "not-downloaded": a folder of the project's name with files in it is already in the
+   * register. It is compared with the shared version before it becomes the project's folder. */
+  existingFolder: boolean;
   /** Other members with unshared changes. */
   activity: Activity[];
 }
@@ -227,6 +230,30 @@ export interface Conflict {
 }
 
 /** What "get latest" or "restore" would do to the local folder. */
+export interface ComparedFile {
+  path: string;
+  sizeBytes: number;
+}
+
+/** A folder of a project's name compared with the shared version. Nothing in it changed. */
+export interface FolderComparison {
+  /** Using the folder makes it this version. */
+  targetVersion: number;
+  same: ComparedFile[];
+  /** Added to the folder. */
+  onlyShared: ComparedFile[];
+  /** Stay as they are and become your changes. */
+  onlyHere: ComparedFile[];
+  /** Different on both sides; `theirs` is who shared the compared version. */
+  conflicts: Conflict[];
+  /** At most this much; content found in the folder under any name is copied instead. */
+  downloadBytes: number;
+  /** False when no file in the folder holds anything of the shared version. */
+  inCommon: boolean;
+  /** The kind of project, such as "ableton-live" or "generic". */
+  profile: string;
+}
+
 export interface ChangePreview {
   /** Version the folder will match afterwards. */
   targetVersion: number;
@@ -356,7 +383,7 @@ export interface OwnerAccessReplaced {
 }
 
 export interface Progress {
-  phase: "waiting" | "preparing" | "uploading" | "downloading" | "finishing";
+  phase: "waiting" | "preparing" | "reading" | "uploading" | "downloading" | "finishing";
   doneBytes: number;
   totalBytes: number;
   doneFiles: number;
@@ -455,6 +482,8 @@ export class EngineError extends Error {
   constructor(
     readonly kind: EngineErrorKind,
     message: string,
+    /** For "blocked-by-files": the files to sort out. */
+    readonly problems: FileProblem[] = [],
   ) {
     super(message);
     this.name = "EngineError";
@@ -520,6 +549,25 @@ export interface Engine {
   cancelAdd(register: RegisterId, project: ProjectId): Promise<boolean>;
 
   download(register: RegisterId, project: ProjectId, onProgress: OnProgress): Promise<Applied>;
+  /** For a project not on this computer whose name a folder in the register has: reads every
+   * file and compares the folder with the latest version, changing nothing. Rejects with
+   * "cancelled" when `cancelCompare` stopped it. */
+  compareFolder(
+    register: RegisterId,
+    project: ProjectId,
+    onProgress: OnProgress,
+  ): Promise<FolderComparison>;
+  cancelCompare(register: RegisterId, project: ProjectId): Promise<void>;
+  /** Makes the compared folder the project's folder at `targetVersion`: adds what only the
+   * shared version has and settles the files that differ by `choices` (keep both without an
+   * entry). Its other files stay as your changes. */
+  useFolder(
+    register: RegisterId,
+    project: ProjectId,
+    targetVersion: number,
+    choices: Record<string, ConflictChoice>,
+    onProgress: OnProgress,
+  ): Promise<Applied>;
 
   previewShare(register: RegisterId, project: ProjectId): Promise<SharePreview>;
   /** Rejects with "newer-version-exists" if someone shared first. */

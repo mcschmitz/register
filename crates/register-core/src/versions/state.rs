@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use ulid::Ulid;
 
 use super::{Result, VersionsError, project_name};
 use crate::access::{LOCAL_DIR, resolves_into_local_dir};
-use crate::model::{ProjectId, Version};
+use crate::model::{ProjectId, RelPath, Version};
 use crate::scan::ScanCache;
 
 /// `projects/<id>.json` in the register's local folder.
@@ -25,11 +26,29 @@ pub(super) struct StateFile {
     pub publishing: Option<Version>,
     #[serde(default)]
     pub cache: ScanCache,
+    /// Local files the app renamed to keep them next to a version's file. Scans list them
+    /// whatever the ignore rules say, like the checked-out version's files.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub kept: BTreeSet<RelPath>,
 }
 
 impl StateFile {
     pub fn is_empty(&self) -> bool {
-        self.checked_out.is_none() && self.publishing.is_none()
+        self.checked_out.is_none() && self.publishing.is_none() && self.kept.is_empty()
+    }
+
+    /// Whether the record holds a version, so that its folder is the project's. A record with
+    /// only kept paths, left by an interrupted operation, claims no folder.
+    pub fn holds_a_version(&self) -> bool {
+        self.checked_out.is_some() || self.publishing.is_some()
+    }
+
+    /// Records `version` as on this computer. Kept paths it lists are its files now, so they
+    /// need no exemption of their own any more.
+    pub fn check_out(&mut self, version: Version) {
+        let listed = |path: &RelPath| version.files.iter().any(|file| file.path == *path);
+        self.kept.retain(|path| !listed(path));
+        self.checked_out = Some(version);
     }
 }
 
@@ -149,7 +168,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// being added.
 pub(super) async fn folders(root: &Path, except: Option<ProjectId>) -> Result<Vec<String>> {
     let mut folders: Vec<String> = (all::<StateFile>(root).await?.into_iter())
-        .filter(|(project, _)| Some(*project) != except)
+        .filter(|(project, state)| Some(*project) != except && state.holds_a_version())
         .map(|(_, state)| state.folder)
         .collect();
     folders.extend(

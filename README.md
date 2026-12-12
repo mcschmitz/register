@@ -44,6 +44,9 @@ earlier version can be brought back. There is no Register server in between, and
   asks what to keep. The safe choice keeps both, side by side.
 - **Add many projects at once** and keep working while they are sent; each project shows how far
   it got. *(Coming with the next version; 0.1.0 adds one project at a time.)*
+- **Join with the copy you already have.** Register compares your folder with the shared version
+  and keeps what differs: what you lack is added, what is only yours stays as your changes.
+  *(Coming with the next version.)*
 - **A shared trash.** A project in the trash can be put back by anyone until it is erased for
   good, 30 days later unless the owner chooses otherwise.
 - **Made for Ableton Live.** Register leaves out the analysis and backup files Live makes again

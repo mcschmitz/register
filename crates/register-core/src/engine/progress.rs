@@ -11,6 +11,8 @@ pub enum Phase {
     Waiting,
     /// Reading the folder and the register; totals are not known yet.
     Preparing,
+    /// Reading every file of a folder, to compare it with a version.
+    Reading,
     Uploading,
     Downloading,
     Finishing,
@@ -59,10 +61,14 @@ impl<'a> Reporter<'a> {
         }
     }
 
-    /// `totals` are bytes and files; transfers never push the done counts past them.
+    /// `totals` are bytes and files; transfers never push the done counts past them. The done
+    /// counts start again from zero, preparing until the first transfer.
     pub fn expect(&self, transfer: Phase, (total_bytes, total_files): (u64, u64)) {
         self.update(|state| {
             state.transfer = transfer;
+            state.progress.phase = Phase::Preparing;
+            state.progress.done_bytes = 0;
+            state.progress.done_files = 0;
             state.progress.total_bytes = total_bytes;
             state.progress.total_files = total_files;
         });

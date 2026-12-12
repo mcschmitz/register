@@ -1,4 +1,4 @@
-use register_core::engine::{Error, InviteError, SetupCodeError};
+use register_core::engine::{Error, FileProblem, InviteError, SetupCodeError};
 use serde::Serialize;
 
 /// What the window shows when something fails: a stable `kind` for the interface to react to,
@@ -7,6 +7,9 @@ use serde::Serialize;
 pub struct Problem {
     pub kind: &'static str,
     pub message: String,
+    /// For "blocked-by-files": the files to sort out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<FileProblem>,
 }
 
 impl Problem {
@@ -14,6 +17,7 @@ impl Problem {
         Self {
             kind,
             message: message.into(),
+            problems: Vec::new(),
         }
     }
 
@@ -50,6 +54,10 @@ impl Problem {
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         use Error as E;
+        let problems = match &error {
+            E::BlockedByFiles(problems) => problems.clone(),
+            _ => Vec::new(),
+        };
         let (kind, message) = match error {
             E::NotARegister(_) => (
                 "not-a-register",
@@ -301,11 +309,16 @@ impl From<Error> for Problem {
                      To go back to version {to}, restore it."
                 ),
             ),
+            E::ChoiceNotCompared(_) => (
+                "choice-not-compared",
+                "Your choices don’t match this folder any more. Compare it again.".to_owned(),
+            ),
             E::FolderNotEmpty(folder) => (
                 "folder-not-empty",
                 format!(
-                    "There’s already a folder “{folder}” with other files in it. Rename or move \
-                     that folder, then try again."
+                    "There’s already a folder “{folder}” with other files in it. Compare it with \
+                     the shared version on the project’s page, or rename that folder and try \
+                     again."
                 ),
             ),
             E::UnsharedChanges => (
@@ -358,7 +371,7 @@ impl From<Error> for Problem {
             ),
             E::Cancelled => (
                 "cancelled",
-                "Sharing this project was stopped. Its folder is as it was.".to_owned(),
+                "This was stopped before anything changed. The folder is as it was.".to_owned(),
             ),
             E::LocalRecordDamaged => (
                 "damaged",
@@ -374,7 +387,11 @@ impl From<Error> for Problem {
                 ),
             ),
         };
-        Self { kind, message }
+        Self {
+            kind,
+            message,
+            problems,
+        }
     }
 }
 

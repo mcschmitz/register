@@ -52,9 +52,10 @@ pub(super) async fn inspect(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let tracked = copy.tracked()?;
     let (rules, glance) = tokio::task::spawn_blocking(move || {
         scan::refuse_link(&path)?;
-        let rules = profile::detect(&path).ignore_rules();
+        let rules = profile::detect(&path).ignore_rules().keeping(&tracked);
         let glance = scan::glance(&path, &rules, &cache);
         Ok::<_, io::Error>((rules, glance))
     })

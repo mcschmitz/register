@@ -506,6 +506,28 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
 }
 
 #[tokio::test]
+async fn a_shared_file_its_profile_ignores_still_counts_as_a_change_in_the_project() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    write_at(&alex, "Song/take.wav.asd", "analysis", an_hour_ago());
+    let project = add_song(&alex).await.project;
+
+    let inspection = (inspect(&alex, project, SystemTime::now(), Duration::ZERO).await)
+        .unwrap()
+        .unwrap();
+    let mut folders = FolderMap::new(alex.root());
+    folders.set(project, Some(&inspection));
+
+    assert!(!inspection.has_changes);
+    let at = |path: &str| {
+        path.split('/')
+            .fold(alex.root().to_path_buf(), |p, c| p.join(c))
+    };
+    assert_eq!(folders.project_of(&at("Song/take.wav.asd")), Some(project));
+    assert_eq!(folders.project_of(&at("Song/other.wav.asd")), None);
+}
+
+#[tokio::test]
 async fn the_monitor_reports_changes_made_in_a_project_folder() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);

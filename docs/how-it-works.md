@@ -92,7 +92,7 @@ second will be asked what to keep.
 
 | State | What it means | What changes it |
 | --- | --- | --- |
-| Not downloaded | The project is in the register but not on this computer. | *Download* makes it up to date. |
+| Not downloaded | The project is in the register but not on this computer. | *Download* makes it up to date. When a folder of its name with other files is already there, *Compare with the shared version* makes it the shared version plus your changes, once you confirm. |
 | Up to date | The folder matches the latest version. | Changing a file gives *your changes*; someone sharing gives *new version*. |
 | Your changes | Files changed here since the version this computer has. | *Share* makes it up to date again. |
 | New version | Someone shared a newer version. | *Get latest* makes it up to date. |

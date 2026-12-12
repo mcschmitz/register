@@ -1,6 +1,6 @@
 import { Archive, CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
 import { useTasks } from "../app/tasks";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useEngine, useLive } from "../engine/context";
 import type {
   ChangePreview,
@@ -174,7 +174,7 @@ function UpdateSummary({ preview }: { preview: ChangePreview }) {
   );
 }
 
-function names(conflicts: Conflict[]) {
+export function names(conflicts: Conflict[]) {
   const unique = [...new Set(conflicts.map((c) => c.theirs.name))];
   return new Intl.ListFormat(undefined, { type: "conjunction" }).format(unique);
 }
@@ -203,22 +203,29 @@ function whatHappened(conflict: Conflict): string {
   return `${mine}; ${theirs} shared a different change.`;
 }
 
-function ConflictChoices({
+/** One choice per file that differs on both sides; "keep-both" when there is none. */
+export function ConflictChoices({
   conflicts,
   choices,
   onChange,
+  intro,
+  explain = whatHappened,
 }: {
   conflicts: Conflict[];
   choices: Record<string, ConflictChoice>;
   onChange: (path: string, choice: ConflictChoice) => void;
+  intro?: ReactNode;
+  explain?: (conflict: Conflict) => string;
 }) {
   return (
     <>
-      <p>
-        You and {names(conflicts)} both changed{" "}
-        {conflicts.length === 1 ? "this file" : "these files"}. Files like these can’t be combined,
-        so choose what to keep.
-      </p>
+      {intro ?? (
+        <p>
+          You and {names(conflicts)} both changed{" "}
+          {conflicts.length === 1 ? "this file" : "these files"}. Files like these can’t be
+          combined, so choose what to keep.
+        </p>
+      )}
       {conflicts.map((conflict) => {
         const [name, folder] = splitPath(conflict.path);
         const selected = choices[conflict.path] ?? "keep-both";
@@ -234,7 +241,7 @@ function ConflictChoices({
               <span className="conflict-file">{name}</span>
               {folder && <span className="muted small"> in {folder}</span>}
             </legend>
-            <p className="muted small">{whatHappened(conflict)}</p>
+            <p className="muted small">{explain(conflict)}</p>
             <div className="choice-list">
               {options.map(([value, label]) => (
                 <label key={value} className={selected === value ? "option selected" : "option"}>

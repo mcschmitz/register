@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
 import { MockEngine } from "../engine/mock";
+import { EngineError, type FolderComparison } from "../engine/types";
 import { statusText } from "../ui/ui";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
@@ -20,6 +21,14 @@ function renderApp(hash: string, engine = new MockEngine({ delayScale: 0 })) {
 }
 
 const studio = "#/r/reg-harbour-lane";
+
+async function joinSpringCatalogue(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(await screen.findByLabelText("Invite code"), "register1-abcdefghijklmnop");
+  await user.click(screen.getByRole("button", { name: "Check the code" }));
+  await user.click(await screen.findByRole("button", { name: "Choose folder…" }));
+  await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
+  await screen.findByRole("heading", { name: "Spring Catalogue" });
+}
 
 async function projectPane() {
   return within(await screen.findByRole("region", { name: "Project" }));
@@ -210,7 +219,9 @@ describe("App", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: /Choir Takes/ }));
     await user.click(await within(dialog).findByRole("button", { name: "Share 2 projects" }));
 
-    expect(dialog).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
     const list = within(await screen.findByRole("main", { name: "Projects" }));
     const row = async (name: string) => (await list.findByRole("link", { name })).closest("li");
     expect(await row("Choir Takes")).toHaveTextContent("Waiting its turn");
@@ -314,6 +325,141 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Choose folder…" }));
     await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
+  });
+
+  it("compares a folder that is already there and uses it with the choices made", async () => {
+    const { engine, user } = renderApp("#/join");
+    const useFolder = vi.spyOn(engine, "useFolder");
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    expect(await pane.findByText(/already a folder called “Tour Jingle”/)).toBeInTheDocument();
+    expect(pane.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+
+    await user.click(pane.getByRole("button", { name: "Compare with the shared version" }));
+    const dialog = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    expect(dialog).toHaveTextContent("Only in the shared version1 fileAdded");
+    expect(dialog).toHaveTextContent("Only in your folder1 fileStay as they are");
+    expect(dialog).toHaveTextContent("Live Sets change every time they’re saved");
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+
+    expect(useFolder).toHaveBeenCalledWith(
+      "reg-tour",
+      expect.any(String),
+      2,
+      { "Tour Jingle.als": "keep-mine" },
+      expect.any(Function),
+    );
+    expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
+    expect(pane.getByText("Hum take 3.wav")).toBeInTheDocument();
+  });
+
+  it("shows which files stop a folder from being compared", async () => {
+    const { engine, user } = renderApp("#/join");
+    vi.spyOn(engine, "compareFolder").mockRejectedValue(
+      new EngineError("blocked-by-files", "Some files need your attention first.", [
+        { path: "Samples/Hum.wav", reason: "link", otherPath: null },
+      ]),
+    );
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+
+    expect(await pane.findByText("Samples/Hum.wav")).toBeInTheDocument();
+    expect(pane.getByText(/can’t be compared until they’re sorted out/)).toBeInTheDocument();
+  });
+
+  it("shows a comparison that finishes while another is open only once that one closes", async () => {
+    const { engine, user } = renderApp("#/join");
+    const finish: Record<string, (c: FolderComparison) => void> = {};
+    const original = engine.compareFolder.bind(engine);
+    const results: Record<string, FolderComparison> = {};
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
+      results[project] = await original(register, project, () => undefined);
+      return new Promise((resolve) => {
+        finish[project] = resolve;
+      });
+    });
+    const useFolder = vi.spyOn(engine, "useFolder");
+    await joinSpringCatalogue(user);
+    for (const name of ["Tour Jingle", "Press Photos"]) {
+      await user.click(await screen.findByRole("link", { name }));
+      const pane = await projectPane();
+      await user.click(
+        await pane.findByRole("button", { name: "Compare with the shared version" }),
+      );
+    }
+    const [jingle = "", photos = ""] = await waitFor(() => {
+      const ids = Object.keys(results);
+      expect(ids).toHaveLength(2);
+      return ids;
+    });
+    const release = (project: string) => {
+      const done = finish[project];
+      const result = results[project];
+      if (!done || !result) throw new Error(`no comparison of ${project}`);
+      act(() => {
+        done(result);
+      });
+    };
+
+    release(jingle);
+    const first = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    await user.click(within(first).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(first).getByRole("radio", { name: /Use Alex’s/ }));
+    release(photos);
+    expect(within(first).getByRole("radio", { name: /Use Alex’s/ })).toBeChecked();
+    await user.click(within(first).getByRole("button", { name: "Use this folder" }));
+    expect(useFolder).toHaveBeenLastCalledWith(
+      "reg-tour",
+      jingle,
+      2,
+      { "Tour Jingle.als": "take-theirs" },
+      expect.any(Function),
+    );
+
+    const second = await screen.findByRole("dialog", { name: "Your folder and version 1" });
+    await user.click(within(second).getByRole("button", { name: "Use this folder anyway" }));
+    expect(useFolder).toHaveBeenLastCalledWith("reg-tour", photos, 1, {}, expect.any(Function));
+  });
+
+  it("shows a comparison that finished while the person was on another screen", async () => {
+    const { engine, user } = renderApp("#/join");
+    const original = engine.compareFolder.bind(engine);
+    let release: (() => void) | undefined;
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
+      const result = await original(register, project, () => undefined);
+      return new Promise((resolve) => {
+        release = () => {
+          resolve(result);
+        };
+      });
+    });
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+    await waitFor(() => {
+      expect(release).toBeDefined();
+    });
+
+    act(() => {
+      window.location.hash = "#/";
+    });
+    await screen.findByRole("heading", { name: "Your registers" });
+    act(() => {
+      release?.();
+    });
+    act(() => {
+      window.location.hash = "#/r/reg-tour";
+    });
+
+    expect(
+      await screen.findByRole("dialog", { name: "Your folder and version 2" }),
+    ).toBeInTheDocument();
   });
 
   it("walks the owner through creating a register and lets go of the setup code", async () => {

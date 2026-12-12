@@ -495,3 +495,238 @@ async fn a_folder_being_added_is_listed_apart_until_its_first_version_exists() {
     let list = kim.projects().await.unwrap();
     assert_eq!((list.projects[0].id, list.adding.len()), (shared.id, 0));
 }
+
+#[tokio::test]
+async fn a_member_who_joins_with_their_own_copy_compares_it_and_shares_on_top() {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let computer = || Engine::new(Arc::new(MemoryKeychain::default()), provider.clone());
+    let (kims_folder, alexs_folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (kims, alexs) = (kims_folder.path(), alexs_folder.path());
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = computer()
+        .create_register(&setup, "Band", "Kim", kims)
+        .await
+        .unwrap();
+    write(kims, "Song/Song.als", "kim 1");
+    write(kims, "Song/Samples/kick.wav", "kick");
+    write(kims, "Song/Samples/snare.wav", "snare");
+    let song = kim.add("Song", "first", &no_progress).await.unwrap().id;
+    let code = kim.invite("Alex", None).await.unwrap();
+    let alex = computer()
+        .join_register(code.expose(), None, alexs)
+        .await
+        .unwrap();
+    write(alexs, "Song/Song.als", "alex 1");
+    write(alexs, "Song/Samples/kick.wav", "kick");
+    write(alexs, "Song/idea.wav", "idea");
+
+    let listed = alex.projects().await.unwrap().projects.remove(0);
+    assert_eq!(listed.status, ProjectStatus::NotDownloaded);
+    assert!(listed.existing_folder);
+    let phases = Mutex::new(Vec::new());
+    let compared = alex
+        .compare_folder(song, &|p| phases.lock().unwrap().push(p.phase))
+        .await
+        .unwrap();
+    let paths = |files: &[ComparedFile]| -> Vec<String> {
+        files.iter().map(|f| f.path.to_string()).collect()
+    };
+    assert_eq!(paths(&compared.same), ["Samples/kick.wav"]);
+    assert_eq!(paths(&compared.only_shared), ["Samples/snare.wav"]);
+    assert_eq!(paths(&compared.only_here), ["idea.wav"]);
+    assert_eq!(compared.conflicts.len(), 1);
+    assert_eq!(compared.conflicts[0].theirs.name, "Kim");
+    assert_eq!(compared.target_version, 1);
+    assert_eq!(compared.profile, "ableton-live");
+    assert_eq!(read(alexs, "Song/Song.als"), "alex 1");
+    let mut phases = phases.into_inner().unwrap();
+    phases.dedup();
+    assert_eq!(phases, [Phase::Preparing, Phase::Reading]);
+
+    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    let detail = alex.project(song).await.unwrap();
+    assert_eq!(detail.summary.status, ProjectStatus::LocalChanges);
+    assert!(!detail.summary.existing_folder);
+    let local = detail.summary.local_changes.unwrap();
+    assert_eq!((local.added, local.changed, local.removed), (2, 0, 0));
+    alex.share(song, "my copy", &no_progress).await.unwrap();
+
+    kim.update(song, 2, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    assert_eq!(read(kims, "Song/Song.als"), "kim 1");
+    assert_eq!(read(kims, "Song/Samples/snare.wav"), "snare");
+    assert_eq!(read(kims, "Song/idea.wav"), "idea");
+    assert_eq!(status(&kim, song).await, ProjectStatus::UpToDate);
+}
+
+/// Kim shares `files` as the Song project and Alex joins; the folders must outlive the test.
+async fn joined_after_sharing(
+    files: &[(&str, &str)],
+) -> (Vec<tempfile::TempDir>, Register, ProjectId) {
+    let bucket = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn Provider> = Arc::new(LocalBucket {
+        bucket: bucket.path().to_owned(),
+    });
+    let computer = || Engine::new(Arc::new(MemoryKeychain::default()), provider.clone());
+    let (kims, alexs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
+    let kim = computer()
+        .create_register(&setup, "Band", "Kim", kims.path())
+        .await
+        .unwrap();
+    for (path, content) in files {
+        write(kims.path(), &format!("Song/{path}"), content);
+    }
+    let song = kim.add("Song", "first", &no_progress).await.unwrap().id;
+    let code = kim.invite("Alex", None).await.unwrap();
+    let alex = computer()
+        .join_register(code.expose(), None, alexs.path())
+        .await
+        .unwrap();
+    (vec![bucket, kims, alexs], alex, song)
+}
+
+#[tokio::test]
+async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    write(elsewhere.path(), "take.wav", "ten bytes!");
+    link_folder(elsewhere.path(), &alex.root().join("Song"));
+
+    let totals = Mutex::new(Vec::new());
+    let note = |p: Progress| totals.lock().unwrap().push((p.total_files, p.total_bytes));
+    let compared = alex.compare_folder(song, &note).await;
+    let used = alex.use_folder(song, 1, &BTreeMap::new(), &note).await;
+
+    assert!(matches!(compared, Err(Error::Link(_))), "{compared:?}");
+    assert!(matches!(used, Err(Error::Link(_))), "{used:?}");
+    assert!(totals.into_inner().unwrap().iter().all(|&t| t == (0, 0)));
+}
+
+#[tokio::test]
+async fn shared_files_a_folders_kind_would_ignore_are_added_and_stay_shared() {
+    let shared = [("take.wav", "take"), ("take.wav.asd", "analysis")];
+    let (_dirs, alex, song) = joined_after_sharing(&shared).await;
+    write(alex.root(), "Song/Song.als", "alex 1");
+
+    let compared = alex.compare_folder(song, &no_progress).await.unwrap();
+    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+
+    let only_shared: Vec<&str> = compared
+        .only_shared
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(only_shared, ["take.wav", "take.wav.asd"]);
+    let detail = alex.project(song).await.unwrap();
+    let changes: Vec<_> = (detail.local_file_changes.iter())
+        .map(|c| (c.path.as_str(), c.kind))
+        .collect();
+    assert_eq!(changes, [("Song.als", FileChangeKind::Added)]);
+    let shared = alex.share(song, "my set", &no_progress).await.unwrap();
+    assert_eq!(shared.changes.removed, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_holding_only_what_blocks_a_scan_is_offered_for_comparison() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    std::fs::create_dir_all(alex.root().join("Song/Empty")).unwrap();
+    let existing = || async { alex.projects().await.unwrap().projects[0].existing_folder };
+    assert!(!existing().await);
+
+    std::os::unix::fs::symlink("/nowhere", alex.root().join("Song/broken")).unwrap();
+
+    assert!(existing().await);
+    assert!(matches!(
+        alex.compare_folder(song, &no_progress).await,
+        Err(Error::BlockedByFiles(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_missing_project_folder_is_never_offered_for_comparison() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    alex.download(song, &no_progress).await.unwrap();
+    std::fs::remove_dir_all(alex.root().join("Song")).unwrap();
+
+    let missing = alex.projects().await.unwrap().projects.remove(0);
+    write(alex.root(), "Song/Song.als", "another copy");
+    let back = alex.projects().await.unwrap().projects.remove(0);
+
+    assert_eq!(missing.status, ProjectStatus::FolderMissing);
+    assert!(!missing.existing_folder);
+    assert_eq!(back.status, ProjectStatus::LocalChanges);
+    assert!(!back.existing_folder);
+    assert!(matches!(
+        alex.compare_folder(song, &no_progress).await,
+        Err(Error::AlreadyDownloaded)
+    ));
+}
+
+#[tokio::test]
+async fn a_kept_copy_of_a_kind_the_folder_ignores_stays_one_of_the_changes_and_is_shared() {
+    let shared = [("take.wav", "take"), ("take.wav.asd", "kim's analysis")];
+    let (_dirs, alex, song) = joined_after_sharing(&shared).await;
+    write(alex.root(), "Song/Song.als", "alex 1");
+    write(alex.root(), "Song/take.wav.asd", "alex's analysis");
+
+    let compared = alex.compare_folder(song, &no_progress).await.unwrap();
+    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+        .await
+        .unwrap();
+    let detail = alex.project(song).await.unwrap();
+    let shared = alex.share(song, "mine", &no_progress).await.unwrap();
+
+    let copy = compared.conflicts[0].copy.clone().unwrap();
+    assert!(copy.as_str().ends_with(".asd"), "{copy}");
+    let changes: Vec<&str> = (detail.local_file_changes.iter())
+        .map(|c| c.path.as_str())
+        .collect();
+    assert_eq!(changes, ["Song.als", copy.as_str()]);
+    assert_eq!((shared.changes.added, shared.changes.removed), (2, 0));
+}
+
+#[tokio::test]
+async fn a_folder_differing_only_in_a_shared_file_its_kind_ignores_is_compared_not_replaced() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("take.wav.asd", "kim's analysis")]).await;
+    std::fs::create_dir_all(alex.root().join("Song/Ableton Project Info")).unwrap();
+    write(alex.root(), "Song/take.wav.asd", "alex's analysis");
+
+    let listed = alex.projects().await.unwrap().projects.remove(0);
+    let downloaded = alex.download(song, &no_progress).await;
+    let totals = Mutex::new(Vec::new());
+    let note = |p: Progress| totals.lock().unwrap().push((p.phase, p.total_files));
+    let compared = alex.compare_folder(song, &note).await.unwrap();
+
+    assert!(listed.existing_folder);
+    assert!(
+        matches!(downloaded, Err(Error::FolderNotEmpty(_))),
+        "{downloaded:?}"
+    );
+    assert_eq!(read(alex.root(), "Song/take.wav.asd"), "alex's analysis");
+    assert!(totals.into_inner().unwrap().contains(&(Phase::Reading, 1)));
+    assert_eq!(compared.conflicts.len(), 1);
+}
+
+#[tokio::test]
+async fn a_folder_holding_only_what_the_project_ignores_downloads_as_offered() {
+    let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
+    write(alex.root(), "Song/take.wav.asd", "alex's analysis");
+
+    let listed = alex.projects().await.unwrap().projects.remove(0);
+    alex.download(song, &no_progress).await.unwrap();
+
+    assert!(!listed.existing_folder);
+    assert_eq!(read(alex.root(), "Song/Song.als"), "kim 1");
+    assert_eq!(read(alex.root(), "Song/take.wav.asd"), "alex's analysis");
+    assert_eq!(status(&alex, song).await, ProjectStatus::UpToDate);
+}

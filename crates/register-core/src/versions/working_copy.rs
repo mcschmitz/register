@@ -1,11 +1,14 @@
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use super::state::{self, StateFile};
 use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, diff};
+use crate::scan::{self, Diff, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
 use crate::store::{Progress, StoreError, keys};
 
 /// Exclusive use of one project's local copy, until dropped.
@@ -107,7 +110,7 @@ impl WorkingCopy {
                     state.cache = ScanCache::default();
                 }
                 state.cache.extend(placed);
-                state.checked_out = Some(version);
+                state.check_out(version);
                 state.publishing = None;
             }
             None => {
@@ -116,6 +119,7 @@ impl WorkingCopy {
                     checked_out: Some(version),
                     publishing: None,
                     cache: placed,
+                    kept: BTreeSet::new(),
                 });
             }
         }
@@ -129,6 +133,22 @@ impl WorkingCopy {
         self.save().await
     }
 
+    /// The paths scans list whatever the ignore rules say: the checked-out version's files and
+    /// the local files kept next to them under conflict names.
+    pub(crate) fn tracked(&self) -> Result<Vec<RelPath>> {
+        let base = self.checked_out().ok_or(VersionsError::NotDownloaded)?;
+        let files = base.files.iter().map(|file| file.path.clone());
+        Ok(files.chain(self.kept()).collect())
+    }
+
+    /// Local files an operation kept next to a version's files or in place of a file the
+    /// version removed, also for one that was interrupted before recording its version.
+    pub(super) fn kept(&self) -> Vec<RelPath> {
+        (self.state.iter())
+            .flat_map(|state| state.kept.iter().cloned())
+            .collect()
+    }
+
     /// Hashes from the last scan of the folder and of the files operations placed since.
     pub(crate) fn cache(&self) -> ScanCache {
         (self.state.as_ref())
@@ -136,15 +156,13 @@ impl WorkingCopy {
             .unwrap_or_default()
     }
 
-    /// Scans the project folder away from the async runtime and keeps the new scan cache.
+    /// Scans the project folder away from the async runtime and keeps the new scan cache. The
+    /// [tracked](Self::tracked) files are listed even where `rules` would ignore them.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
-        let state = self
-            .state
-            .as_ref()
-            .filter(|state| state.checked_out.is_some())
-            .ok_or(VersionsError::NotDownloaded)?;
+        let rules = rules.keeping(&self.tracked()?);
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
         let path = self.register.root.join(&state.folder);
-        let scan = scan_folder(path, &state.folder, rules, state.cache.clone()).await?;
+        let scan = scan_folder(path, &state.folder, &rules, state.cache.clone()).await?;
         if let Some(state) = self.state.as_mut()
             && state.cache != scan.cache
         {
@@ -261,7 +279,7 @@ impl WorkingCopy {
         let state = self.state_mut()?;
         state.publishing = None;
         if created {
-            state.checked_out = Some(version.clone());
+            state.check_out(version.clone());
         }
         self.save().await?;
         Ok(if created {
@@ -292,6 +310,7 @@ impl WorkingCopy {
             checked_out: None,
             publishing: None,
             cache,
+            kept: BTreeSet::new(),
         });
         match self.commit(version).await? {
             PublishOutcome::Published(version) => Ok(version),
@@ -331,7 +350,7 @@ impl WorkingCopy {
         let state = self.state_mut()?;
         state.publishing = None;
         if stored {
-            state.checked_out = Some(publishing);
+            state.check_out(publishing);
         }
         self.save().await
     }
@@ -392,6 +411,43 @@ pub(super) async fn scan_folder(
     })
     .await
     .map_err(io::Error::other)?;
+    folder_scanned(scanned, folder)
+}
+
+/// Like [`scan_folder`], calling `on_file` with the size of each file read. Once `stop` is
+/// set, it stops reading and fails with [`VersionsError::Cancelled`].
+pub(super) async fn scan_folder_watched(
+    path: PathBuf,
+    folder: &str,
+    rules: &IgnoreRules,
+    cache: ScanCache,
+    on_file: &(dyn Fn(u64) + Sync),
+    stop: Arc<AtomicBool>,
+) -> Result<Scan> {
+    let rules = rules.clone();
+    let (sender, mut sizes) = tokio::sync::mpsc::unbounded_channel();
+    let scanning = tokio::task::spawn_blocking(move || {
+        scan::refuse_link(&path)?;
+        let send = move |size| {
+            let _ = sender.send(size);
+        };
+        let watch = Watch {
+            on_file: &send,
+            stop: &stop,
+        };
+        scan::scan_watched(&path, &rules, &cache, &watch)
+    });
+    while let Some(size) = sizes.recv().await {
+        on_file(size);
+    }
+    let scanned = scanning.await.map_err(io::Error::other)?;
+    match scanned {
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(VersionsError::Cancelled),
+        scanned => folder_scanned(scanned, folder),
+    }
+}
+
+fn folder_scanned(scanned: io::Result<Scan>, folder: &str) -> Result<Scan> {
     match scanned {
         Ok(scan) => Ok(scan),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

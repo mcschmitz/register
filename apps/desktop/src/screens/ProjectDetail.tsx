@@ -13,11 +13,12 @@ import { href } from "../app/route";
 import { useTasks, type FailedTask, type TaskKind } from "../app/tasks";
 import { useLive } from "../engine/context";
 import { ProblemList } from "../dialogs/ProblemList";
-import type {
-  ProjectDetail as Detail,
-  RegisterInfo,
-  UnreadableVersion,
-  VersionInfo,
+import {
+  EngineError,
+  type ProjectDetail as Detail,
+  type RegisterInfo,
+  type UnreadableVersion,
+  type VersionInfo,
 } from "../engine/types";
 import {
   describeCounts,
@@ -132,6 +133,19 @@ function Loaded({
               secondsLeft={task.secondsLeft}
               showLeft
             />
+          )}
+          {task?.kind === "compare" && (
+            <div className="button-row">
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => {
+                  actions.cancelCompare(project);
+                }}
+              >
+                Stop comparing
+              </button>
+            </div>
           )}
         </div>
         {!task && action && (
@@ -250,6 +264,8 @@ function Loaded({
 
 const unfinished: Record<TaskKind, string> = {
   download: "Downloading didn’t finish.",
+  compare: "Comparing didn’t finish.",
+  "use-folder": "Using your folder didn’t finish.",
   share: "Sharing didn’t finish.",
   update: "Getting the latest version didn’t finish.",
   restore: "Restoring didn’t finish.",
@@ -259,35 +275,48 @@ const unfinished: Record<TaskKind, string> = {
 
 function Failure({ projectId, failure }: { projectId: string; failure: FailedTask }) {
   const tasks = useTasks();
+  const files = failure.error instanceof EngineError ? failure.error.problems : [];
   return (
-    <Notice tone="problem" icon={CircleAlert}>
-      <p>
-        <strong>{unfinished[failure.kind]}</strong> {errorMessage(failure.error)}
-      </p>
-      <div className="button-row">
-        {failure.retry && (
+    <>
+      <Notice tone="problem" icon={CircleAlert}>
+        <p>
+          <strong>{unfinished[failure.kind]}</strong> {errorMessage(failure.error)}
+        </p>
+        <div className="button-row">
+          {failure.retry && (
+            <button
+              type="button"
+              className="button button-small"
+              onClick={() => {
+                failure.retry?.();
+              }}
+            >
+              <RotateCw aria-hidden size={16} />
+              Try again
+            </button>
+          )}
           <button
             type="button"
-            className="button button-small"
+            className="button button-quiet button-small"
             onClick={() => {
-              failure.retry?.();
+              tasks.dismissFailure(projectId);
             }}
           >
-            <RotateCw aria-hidden size={16} />
-            Try again
+            Dismiss
           </button>
-        )}
-        <button
-          type="button"
-          className="button button-quiet button-small"
-          onClick={() => {
-            tasks.dismissFailure(projectId);
-          }}
-        >
-          Dismiss
-        </button>
-      </div>
-    </Notice>
+        </div>
+      </Notice>
+      {files.length > 0 && (
+        <ProblemList
+          problems={files}
+          until={
+            failure.kind === "compare" || failure.kind === "use-folder"
+              ? "Your folder can’t be compared until they’re sorted out."
+              : undefined
+          }
+        />
+      )}
+    </>
   );
 }
 
@@ -308,7 +337,9 @@ function Facts({ register, project }: { register: RegisterInfo; project: Detail 
           note: plural(changed, "changed file"),
         };
       case "not-downloaded":
-        return { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
+        return project.existingFolder
+          ? { value: "A folder of this name", note: "Not compared with the shared version yet" }
+          : { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
       case "folder-unavailable":
         return { value: "Folder unavailable", note: "Register won’t change it" };
       case "folder-missing":
@@ -406,6 +437,15 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
       );
     }
     case "not-downloaded":
+      if (project.existingFolder) {
+        return (
+          <p>
+            There’s already a folder called “{project.name}” in your register folder, maybe your own
+            copy. Compare it with the shared version to see what’s the same and what’s different.
+            Nothing in it changes until you confirm.
+          </p>
+        );
+      }
       return (
         <p>
           This project isn’t on this computer yet. It needs {formatSize(latest.sizeBytes)} of space.

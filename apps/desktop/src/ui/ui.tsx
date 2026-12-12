@@ -138,6 +138,7 @@ export function StatusSymbol({ status }: { status: ProjectStatus | AddingStatus 
 const phaseText: Record<Progress["phase"], string> = {
   waiting: "Waiting its turn",
   preparing: "Getting ready",
+  reading: "Reading your folder",
   uploading: "Sending",
   downloading: "Downloading",
   finishing: "Finishing up",
@@ -158,7 +159,10 @@ export function ProgressBar({
   const fraction =
     progress && progress.totalBytes > 0 ? progress.doneBytes / progress.totalBytes : undefined;
   const transferring =
-    progress && (progress.phase === "uploading" || progress.phase === "downloading");
+    progress &&
+    (progress.phase === "reading" ||
+      progress.phase === "uploading" ||
+      progress.phase === "downloading");
   const detail = transferring
     ? `${formatSize(progress.doneBytes)} of ${formatSize(progress.totalBytes)} · ${progress.doneFiles} of ${plural(progress.totalFiles, "file")}`
     : undefined;

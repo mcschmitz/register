@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use super::view::FileProblem;
 use crate::access::{AccessError, InviteError};
 use crate::maintenance::MaintenanceError;
+use crate::model::RelPath;
 use crate::provision::{BucketProblem, ProvisionError, SetupCodeError};
 use crate::store::StoreError;
 use crate::versions::VersionsError;
@@ -130,6 +131,9 @@ pub enum Error {
     OlderThanLocal { to: u64, checked_out: u64 },
     #[error("there is already a folder {0:?} with other files in it")]
     FolderNotEmpty(String),
+    /// A choice names a path that is not different in the compared folder.
+    #[error("{0:?} is not one of the files that differ; compare the folder again")]
+    ChoiceNotCompared(RelPath),
     #[error("the project has changes that are not shared")]
     UnsharedChanges,
     /// `path` is relative to the register folder.
@@ -159,7 +163,7 @@ pub enum Error {
     NewerVersionFormat { number: u64 },
     #[error("the project's record on this computer could not be read")]
     LocalRecordDamaged,
-    #[error("adding the project was cancelled")]
+    #[error("it was cancelled before anything on this computer changed")]
     Cancelled,
     #[error("a file on this computer could not be read or written: {0}")]
     Io(#[from] io::Error),
@@ -256,6 +260,7 @@ impl From<VersionsError> for Error {
             E::AlreadyDownloaded => Self::AlreadyDownloaded,
             E::OlderThanCheckedOut { to, checked_out } => Self::OlderThanLocal { to, checked_out },
             E::FolderInUse(folder) => Self::FolderNotEmpty(folder),
+            E::NotCompared(path) => Self::ChoiceNotCompared(path),
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },
             E::Link(path) => Self::Link(path),

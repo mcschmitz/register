@@ -11,6 +11,8 @@ import {
   type Engine,
   type EngineEvent,
   type ErasePreview,
+  type FileProblem,
+  type FolderComparison,
   type InviteDetails,
   type InviteMade,
   type InvitePart,
@@ -154,6 +156,34 @@ export class TauriEngine implements Engine {
     return this.change<Applied>(register, "download", {
       register,
       project,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  compareFolder(register: RegisterId, project: string, onProgress: OnProgress) {
+    return call<FolderComparison>("compare_folder", {
+      register,
+      project,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  cancelCompare(register: RegisterId, project: string) {
+    return call<undefined>("cancel_compare", { register, project });
+  }
+
+  useFolder(
+    register: RegisterId,
+    project: string,
+    to: number,
+    choices: Record<string, ConflictChoice>,
+    onProgress: OnProgress,
+  ) {
+    return this.change<Applied>(register, "use_folder", {
+      register,
+      project,
+      to,
+      choices,
       onProgress: progress(onProgress),
     });
   }
@@ -334,7 +364,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-/** Commands fail with `{ kind, message }`; anything else is a bug or a rejected argument. */
+/** Commands fail with `{ kind, message, problems? }`; anything else is a bug or a rejected argument. */
 function asEngineError(error: unknown): EngineError {
   if (
     typeof error === "object" &&
@@ -344,7 +374,8 @@ function asEngineError(error: unknown): EngineError {
     typeof error.kind === "string" &&
     typeof error.message === "string"
   ) {
-    return new EngineError(error.kind, error.message);
+    const problems = "problems" in error && Array.isArray(error.problems) ? error.problems : [];
+    return new EngineError(error.kind, error.message, problems as FileProblem[]);
   }
   return new EngineError("unknown", "Something went wrong. Try again, or restart Register.");
 }

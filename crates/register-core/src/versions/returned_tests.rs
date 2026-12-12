@@ -1,0 +1,279 @@
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime};
+
+use futures::FutureExt;
+
+use super::apply::CRASH_AFTER;
+use super::operation_tests::{backed_up, expect, project_files};
+use super::tests::{add_song, entry, member, no_progress, rel, write};
+use super::*;
+use crate::scan::IgnoreRules;
+
+/// Song with version 1 on this computer, whose folder was renamed to "Song 2" while Register
+/// looked.
+async fn song_gone(register: &Register) -> Version {
+    let v1 = add_song(register).await;
+    std::fs::rename(register.root().join("Song"), register.root().join("Song 2")).unwrap();
+    drop(register.working_copy(v1.project).await.unwrap());
+    v1
+}
+
+/// A new folder "Song" holding `files`, as when another copy is put in its place.
+fn another_song(register: &Register, files: &[(&str, &str)]) {
+    for (path, content) in files {
+        write(register, &format!("Song/{path}"), content);
+    }
+}
+
+fn age(register: &Register, path: &str) {
+    let file = std::fs::File::options()
+        .write(true)
+        .open(register.root().join(path))
+        .unwrap();
+    let an_hour_ago = SystemTime::now() - Duration::from_secs(3600);
+    file.set_modified(an_hour_ago).unwrap();
+}
+
+async fn status(register: &Register, project: ProjectId) -> Result<Status> {
+    let mut copy = register.working_copy(project).await?;
+    copy.status(&IgnoreRules::default()).await
+}
+
+async fn compare_back(
+    copy: &mut WorkingCopy,
+    choices: &Choices,
+    absent: Option<Absent>,
+) -> Result<FolderPlan> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let rules = IgnoreRules::default();
+    (copy.compare_folder(None, choices, absent, &rules, &|_| {}, stop)).await
+}
+
+#[tokio::test]
+async fn a_folder_given_its_name_back_unchanged_is_the_project_again() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+
+    std::fs::rename(alex.root().join("Song 2"), alex.root().join("Song")).unwrap();
+
+    let status = status(&alex, v1.project).await.unwrap();
+    assert_eq!(status.state, ProjectState::UpToDate);
+    let copy = alex.working_copy(v1.project).await.unwrap();
+    assert!(!copy.folder_returned().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_folder_back_as_it_was_last_read_keeps_its_unshared_changes() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+    write(&alex, "Song/Song.als", "set 2");
+    write(&alex, "Song/take.wav", "take");
+    for path in ["Song/Song.als", "Song/Samples/kick.wav", "Song/take.wav"] {
+        age(&alex, path);
+    }
+    status(&alex, v1.project).await.unwrap();
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    drop(alex.working_copy(v1.project).await.unwrap());
+
+    std::fs::rename(alex.root().join("Song 2"), alex.root().join("Song")).unwrap();
+
+    let status = status(&alex, v1.project).await.unwrap();
+    assert_eq!(status.state, ProjectState::LocalChanges);
+    assert_eq!(status.changes.added, [entry("take.wav", "take")]);
+    assert_eq!(status.changes.modified, [entry("Song.als", "set 2")]);
+}
+
+#[tokio::test]
+async fn a_differing_folder_that_comes_back_is_not_used_until_compared_even_after_a_restart() {
+    let store = RemoteStore::in_memory();
+    let (dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    another_song(&alex, &[("Song.als", "someone else's")]);
+    age(&alex, "Song/Song.als");
+
+    let refused = status(&alex, v1.project).await;
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let rules = IgnoreRules::default();
+    let shared = copy.publish("emptied", None, &rules, &no_progress).await;
+    drop(copy);
+    let restarted = Register::new(dir.path(), store.clone(), alex.author().clone());
+    let after_restart = status(&restarted, v1.project).await;
+    let checked_again = status(&restarted, v1.project).await;
+
+    for result in [refused.map(|_| ()), shared.map(|_| ())] {
+        assert!(matches!(result, Err(VersionsError::FolderReturned(ref f)) if f == "Song"));
+    }
+    for result in [after_restart, checked_again] {
+        assert!(
+            matches!(result, Err(VersionsError::FolderReturned(_))),
+            "{result:?}"
+        );
+    }
+    assert_eq!(alex.latest(v1.project).await.unwrap(), Some(1));
+}
+
+#[tokio::test]
+async fn a_folder_replaced_while_register_never_saw_it_missing_holds_ordinary_changes() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = add_song(&alex).await;
+
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    another_song(&alex, &[("Song.als", "set 2")]);
+
+    let status = status(&alex, v1.project).await.unwrap();
+    assert_eq!(status.state, ProjectState::LocalChanges);
+    assert_eq!(
+        status.changes.removed,
+        [entry("Samples/kick.wav", "kick 1")]
+    );
+}
+
+#[tokio::test]
+async fn files_a_returned_folder_lacks_need_an_answer_before_it_is_used() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    another_song(&alex, &[("Song.als", "set 2")]);
+    let before = project_files(&alex);
+
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let folder = compare_back(&mut copy, &Choices::new(), None)
+        .await
+        .unwrap();
+    let comparison = folder.comparison().clone();
+    let used = copy.use_folder(folder, &no_progress).await;
+
+    assert!(comparison.returned);
+    assert_eq!(comparison.to, 1);
+    assert_eq!(
+        comparison.only_shared,
+        [entry("Samples/kick.wav", "kick 1")]
+    );
+    let conflicts: Vec<_> = comparison.plan.conflicts.iter().map(|c| &c.path).collect();
+    assert_eq!(conflicts, [&rel("Song.als")]);
+    assert!(
+        matches!(used, Err(VersionsError::AbsentNotChosen)),
+        "{used:?}"
+    );
+    assert_eq!(project_files(&alex), before);
+    assert!(copy.folder_returned().await.unwrap());
+}
+
+#[tokio::test]
+async fn files_brought_back_join_the_folder_at_the_version_on_this_computer() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    another_song(&alex, &[("Song.als", "set 2"), ("take.wav", "take")]);
+    let choices = Choices::from([(rel("Song.als"), Choice::KeepMine)]);
+
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let absent = Some(Absent::BringBack);
+    let folder = compare_back(&mut copy, &choices, absent).await.unwrap();
+    copy.use_folder(folder, &no_progress).await.unwrap();
+    drop(copy);
+
+    let expected = expect(&[
+        ("Samples/kick.wav", "kick 1"),
+        ("Song.als", "set 2"),
+        ("take.wav", "take"),
+    ]);
+    assert_eq!(project_files(&alex), expected);
+    let status = status(&alex, v1.project).await.unwrap();
+    assert_eq!(status.checked_out, Some(1));
+    assert_eq!(status.changes.added, [entry("take.wav", "take")]);
+    assert_eq!(status.changes.modified, [entry("Song.als", "set 2")]);
+    assert!(status.changes.removed.is_empty());
+    assert_eq!(alex.latest(v1.project).await.unwrap(), Some(1));
+}
+
+#[tokio::test]
+async fn files_kept_removed_stay_out_of_the_folder_as_its_removals() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    let v1 = song_gone(&alex).await;
+    another_song(&alex, &[("Song.als", "set 1")]);
+
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let absent = Some(Absent::KeepRemoved);
+    let folder = compare_back(&mut copy, &Choices::new(), absent)
+        .await
+        .unwrap();
+    copy.use_folder(folder, &no_progress).await.unwrap();
+    drop(copy);
+
+    assert_eq!(project_files(&alex), expect(&[("Song.als", "set 1")]));
+    let status = status(&alex, v1.project).await.unwrap();
+    assert_eq!(status.state, ProjectState::LocalChanges);
+    assert_eq!(
+        status.changes.removed,
+        [entry("Samples/kick.wav", "kick 1")]
+    );
+}
+
+#[tokio::test]
+async fn an_interrupted_use_of_a_returned_folder_leaves_it_to_be_compared_again() {
+    let mine = [("Song.als", "set 2"), ("take.wav", "take")];
+    let copy_name = format!(
+        "Song (conflict, Alex, {}).als",
+        super::operation_tests::today()
+    );
+    let expected = expect(&[
+        ("Samples/kick.wav", "kick 1"),
+        ("Song.als", "set 1"),
+        (&copy_name, "set 2"),
+        ("take.wav", "take"),
+    ]);
+    let absent = Some(Absent::BringBack);
+
+    let mut crash_after = 0;
+    loop {
+        let store = RemoteStore::in_memory();
+        let (_dir, alex) = member("Alex", &store);
+        let v1 = song_gone(&alex).await;
+        another_song(&alex, &mine);
+
+        let mut copy = alex.working_copy(v1.project).await.unwrap();
+        let folder = compare_back(&mut copy, &Choices::new(), absent)
+            .await
+            .unwrap();
+        CRASH_AFTER.set(Some(crash_after));
+        let first = AssertUnwindSafe(copy.use_folder(folder, &no_progress))
+            .catch_unwind()
+            .await;
+        CRASH_AFTER.set(None);
+        if let Ok(done) = first {
+            done.unwrap();
+            assert_eq!(project_files(&alex), expected);
+            break;
+        }
+        drop(copy);
+        let mut copy = alex.working_copy(v1.project).await.unwrap();
+        assert!(
+            copy.folder_returned().await.unwrap(),
+            "after step {crash_after}"
+        );
+        let all: Vec<_> = (project_files(&alex).into_values())
+            .chain(backed_up(&alex))
+            .collect();
+        for (_, content) in mine {
+            assert!(
+                all.contains(&content.to_owned()),
+                "after step {crash_after}"
+            );
+        }
+        let folder = compare_back(&mut copy, &Choices::new(), absent)
+            .await
+            .unwrap();
+        copy.use_folder(folder, &no_progress).await.unwrap();
+        assert_eq!(project_files(&alex), expected, "after step {crash_after}");
+        assert!(!copy.folder_returned().await.unwrap());
+        crash_after += 1;
+    }
+    assert!(crash_after >= 3, "only {crash_after} steps");
+}

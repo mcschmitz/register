@@ -350,10 +350,43 @@ describe("App", () => {
       expect.any(String),
       2,
       { "Tour Jingle.als": "keep-mine" },
+      null,
       expect.any(Function),
     );
     expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
     expect(pane.getByText("Hum take 3.wav")).toBeInTheDocument();
+  });
+
+  it("compares a folder that came back with the version this computer had and asks about missing files", async () => {
+    const engine = new MockEngine({ delayScale: 0, returnedFolder: true });
+    const { user } = renderApp(studio, engine);
+    const useFolder = vi.spyOn(engine, "useFolder");
+    const list = await screen.findByRole("main", { name: "Projects" });
+    await user.click(await within(list).findByRole("link", { name: /Northern Lights/ }));
+    const pane = await projectPane();
+    expect(await pane.findByText(/isn’t what this computer had/)).toBeInTheDocument();
+    expect(pane.queryByRole("button", { name: /Free up space/ })).not.toBeInTheDocument();
+    expect(pane.queryByText("Your changes", { selector: "h3" })).not.toBeInTheDocument();
+
+    await user.click(pane.getByRole("button", { name: /^Compare with version \d+$/ }));
+    const dialog = await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ });
+    expect(dialog).toHaveTextContent("Missing from your folder1 fileYou choose");
+    const next = within(dialog).getByRole("button", { name: "Next: choose what to keep" });
+    expect(next).toBeDisabled();
+    await user.click(within(dialog).getByRole("radio", { name: /I removed it on purpose/ }));
+    await user.click(next);
+    expect(within(dialog).getByRole("radio", { name: /^Use version \d+’s/ })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+
+    expect(useFolder).toHaveBeenCalledWith(
+      "reg-harbour-lane",
+      expect.any(String),
+      expect.any(Number),
+      {},
+      "keep-removed",
+      expect.any(Function),
+    );
+    expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
   });
 
   it("shows which files stop a folder from being compared", async () => {
@@ -418,12 +451,20 @@ describe("App", () => {
       jingle,
       2,
       { "Tour Jingle.als": "take-theirs" },
+      null,
       expect.any(Function),
     );
 
     const second = await screen.findByRole("dialog", { name: "Your folder and version 1" });
     await user.click(within(second).getByRole("button", { name: "Use this folder anyway" }));
-    expect(useFolder).toHaveBeenLastCalledWith("reg-tour", photos, 1, {}, expect.any(Function));
+    expect(useFolder).toHaveBeenLastCalledWith(
+      "reg-tour",
+      photos,
+      1,
+      {},
+      null,
+      expect.any(Function),
+    );
   });
 
   it("shows a comparison that finished while the person was on another screen", async () => {

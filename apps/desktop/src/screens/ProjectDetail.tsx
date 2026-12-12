@@ -94,6 +94,7 @@ function Loaded({
   const failure = task ? undefined : failed[project.id];
   const action = primaryAction(project, actions);
   const missing = project.status === "folder-missing";
+  const returned = project.status === "folder-returned";
   const folder = missing ? null : project.folder;
   const trashed = project.status === "in-trash";
   const timeline: (VersionInfo | UnreadableVersion)[] = [
@@ -190,7 +191,7 @@ function Loaded({
                 version={version}
                 isLatest={version.number === project.latest.number}
                 isLocal={!missing && version.number === project.localVersion}
-                canRestore={!trashed && !missing && !task && !version.deleted}
+                canRestore={!trashed && !missing && !returned && !task && !version.deleted}
                 onRestore={() => {
                   actions.open({ kind: "restore", project, version: version.number });
                 }}
@@ -216,7 +217,7 @@ function Loaded({
                 Show in {fileManagerName}
               </button>
             )}
-            {folder && (
+            {folder && !returned && (
               <button
                 type="button"
                 className="button button-quiet"
@@ -344,6 +345,11 @@ function Facts({ register, project }: { register: RegisterInfo; project: Detail 
         return { value: "Folder unavailable", note: "Register won’t change it" };
       case "folder-missing":
         return { value: "Folder missing", note: "Nothing is shared or changed" };
+      case "folder-returned":
+        return {
+          value: "A folder of this name",
+          note: `Not compared with version ${project.localVersion} yet`,
+        };
       case "in-trash":
         if (!project.folder) return { value: "Not downloaded", note: undefined };
         return changed > 0
@@ -432,6 +438,23 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
           <p>
             If you deleted it, download the project again: version {latest.number} goes into a new
             folder “{project.name}”, and nothing else is touched.
+          </p>
+        </>
+      );
+    }
+    case "folder-returned": {
+      const folder = folderName(project);
+      return (
+        <>
+          <p>
+            There’s a folder “{folder}” in the register folder again, but it isn’t what this
+            computer had when the folder went missing. It could be your own copy with changes, or
+            someone else’s.
+          </p>
+          <p>
+            Compare it with version {project.localVersion}, the version you had, to see what’s the
+            same and what’s different, and choose what to keep. Until then nothing in it is shared
+            or changed.
           </p>
         </>
       );

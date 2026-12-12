@@ -30,6 +30,10 @@ pub(super) struct StateFile {
     /// whatever the ignore rules say, like the checked-out version's files.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub kept: BTreeSet<RelPath>,
+    /// The folder was found missing. Until a check finds a folder at its name as it was, that
+    /// folder is compared with the checked-out version before anything uses it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 impl StateFile {

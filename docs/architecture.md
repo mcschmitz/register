@@ -67,7 +67,8 @@ clock/<ulid>.json                     written and deleted again to read the stor
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     pending.json            a config not confirmed yet: a register being created or a member joining again
-    projects/<id>.json      checked-out version, version being published, scan cache
+    projects/<id>.json      checked-out version, version being published, scan cache, whether
+                            the folder was found missing
     adding/<id>.json        a folder being shared for the first time and the note for its version 1
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
@@ -84,9 +85,9 @@ process on the same register folder (the command line next to the app) waits for
 file system cannot lock files, processes are not kept apart.
 
 A project is in one of these local states: not downloaded, up to date, local changes, newer
-version available, or both of the last two. Scan problems count as local changes. Two more say
-that the folder cannot be looked into: *folder unavailable* (a link, see below) and *folder
-missing*.
+version available, or both of the last two. Scan problems count as local changes. Three more
+say that the folder cannot be used: *folder unavailable* (a link, see below), *folder missing*
+and *folder returned*.
 
 A project's folder is missing when its local record names a folder of which nothing is left in
 the register folder under that name (renamed, moved or deleted), while the register's own
@@ -96,12 +97,31 @@ shows the project as *folder missing*, with no local changes, and lists the othe
 sharing, updating and restoring are refused with the folder's name before anything is uploaded
 or changed; the activity monitor counts the project as having no unpublished changes, so it
 starts no activity and closes one it had open, and keeps watching the old name so the folder is
-noticed when it comes back; nothing is deleted. Giving the folder its old name back brings the
-project back as it was. Downloading the project again (see Download) starts it afresh. Pointing
-the record at the folder under its new name is not offered. Names are compared as the file
-system does: on macOS and Windows a folder renamed only in letter case (`Song` to `song`) is still
-there; on Linux it is missing, and since project names are compared ignoring case it is not
-offered as a new folder either.
+noticed when it comes back; nothing is deleted. Downloading the project again (see Download)
+starts it afresh. Pointing the record at the folder under its new name is not offered. Names are
+compared as the file system does: on macOS and Windows a folder renamed only in letter case
+(`Song` to `song`) is still there; on Linux it is missing, and since project names are compared
+ignoring case it is not offered as a new folder either.
+
+The first time any operation, the project list or the activity monitor finds the folder missing
+(every one of them takes the project's working copy, which checks), the local record notes it
+(`gone`), so it holds across restarts. A folder that appears under the name again is the
+project's folder only when it is as it was: the scan has no problems and finds the checked-out
+version's files, or exactly the files, with the same content, that the record's scan cache held
+from the last scan before the folder went missing. That is checked whenever the folder is
+scanned, and clears the note; renaming the folder back unchanged brings the project back as it
+was, unshared changes included. A folder that differs is *folder returned*: every scan of it is
+refused (`FolderReturned`), so sharing, updating, restoring and freeing up space are refused
+before anything changes, the project list shows no local changes, and the activity monitor
+counts it as having none and reports the change. Its hashes are kept in memory only, never in
+the record, so checking it again cannot make it "as it was". It is compared with the
+checked-out version (see Use an existing folder), and using it clears the note in the same save
+that records the result. Downloading again and freeing up space also clear it, with the record;
+nothing else does, so a stopped comparison or an interrupted use leaves the folder to be compared
+again. A folder that is renamed away and replaced while no copy of Register looks is not noticed:
+it is the project's folder with local changes, as when files are changed or removed while
+Register is closed, and the share preview lists every file it would remove. Register 0.1.0 does
+not know the note and takes such a folder as the project's.
 
 A version being published is recorded locally before it is created. The next operation on the
 project reads that key back: if the identical record is there it becomes the checked-out
@@ -240,6 +260,17 @@ folder swapped for a link in the microseconds between them is still followed
   which claims no folder name; comparing again finds the files placed so far as the same,
   keeps those saved names listed, and finishes. Afterwards the person's own files are local changes, shared
   with the normal publish on top of that version.
+
+  A project's own folder that came back differing after it was missing (*folder returned*, see
+  Local layout) is compared the same way, but with the version checked out on this computer, not
+  the latest, and from the record's folder: nothing about the folder is assumed to descend from
+  that version, which a comparison against it as a base would do (every path would read as kept
+  local). Paths only in that version are the files the folder lacks. Using the folder then needs
+  one answer for all of them, refused without it: they come back from the version (written, as
+  above), or they were removed on purpose and stay out (not written; afterwards they read as the
+  person's removals). The project stays at the checked-out version; a newer one then shows as
+  available as usual. Nothing is uploaded or deleted; files that make way go to a backup unless
+  their content is stored.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
@@ -327,8 +358,9 @@ folder swapped for a link in the microseconds between them is still followed
   than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
   storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. A project whose folder is missing counts as having no unpublished changes; the folder
-  going missing and coming back are both reported to the app, so its window shows them. Checking
+  member. A project whose folder is missing, or came back differing, counts as having no
+  unpublished changes; the folder going missing, coming back and being compared are reported to
+  the app, so its window shows them. Checking
   a project after a change reads file metadata only; files whose metadata
   changed are hashed once nobody has modified them for 30 seconds, so files being recorded are
   never read, and until then the project counts as changed. Apps poll the bucket every minute,

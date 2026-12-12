@@ -52,6 +52,7 @@ impl Register {
             _lock: lock,
         };
         copy.resolve().await?;
+        copy.note_gone().await?;
         Ok(copy)
     }
 }
@@ -88,6 +89,37 @@ impl WorkingCopy {
         }
     }
 
+    /// Whether the folder was found missing and a folder is at its name again that no check has
+    /// found as it was. Such a folder is compared before anything uses it; until then
+    /// [`scan`](Self::scan) refuses it with [`VersionsError::FolderReturned`].
+    pub async fn folder_returned(&self) -> Result<bool> {
+        match &self.state {
+            Some(state) if state.gone && state.checked_out.is_some() => {
+                Ok(!is_missing(&self.register.root, &state.folder).await?)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Remembers, across restarts, that the folder was missing, so that a folder appearing at
+    /// its name later is not taken for it unseen.
+    async fn note_gone(&mut self) -> Result<()> {
+        let Some(state) = &self.state else {
+            return Ok(());
+        };
+        if state.gone || state.checked_out.is_none() {
+            return Ok(());
+        }
+        if matches!(
+            is_missing(&self.register.root, &state.folder).await,
+            Ok(true)
+        ) {
+            self.state_mut()?.gone = true;
+            self.save().await?;
+        }
+        Ok(())
+    }
+
     /// Records that `folder` now holds `version`, as after a download or update. A publish
     /// that has not been settled yet is forgotten.
     pub async fn set_checked_out(&mut self, folder: &str, version: Version) -> Result<()> {
@@ -112,6 +144,7 @@ impl WorkingCopy {
                 state.cache.extend(placed);
                 state.check_out(version);
                 state.publishing = None;
+                state.gone = false;
             }
             None => {
                 self.state = Some(StateFile {
@@ -120,6 +153,7 @@ impl WorkingCopy {
                     publishing: None,
                     cache: placed,
                     kept: BTreeSet::new(),
+                    gone: false,
                 });
             }
         }
@@ -158,10 +192,18 @@ impl WorkingCopy {
 
     /// Scans the project folder away from the async runtime and keeps the new scan cache. The
     /// [tracked](Self::tracked) files are listed even where `rules` would ignore them.
+    ///
+    /// A folder that came back after it was missing is used only when it is as it was: with
+    /// the checked-out version's files, or with what the last scan before it went missing
+    /// found. Otherwise this fails with [`VersionsError::FolderReturned`], and the hashes read
+    /// are kept in memory only, so that the folder never becomes "as it was" by being checked.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
         let rules = rules.keeping(&self.tracked()?);
         let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
         let path = self.register.root.join(&state.folder);
+        if state.gone {
+            return self.scan_returned(path, &rules).await;
+        }
         let scan = scan_folder(path, &state.folder, &rules, state.cache.clone()).await?;
         if let Some(state) = self.state.as_mut()
             && state.cache != scan.cache
@@ -169,6 +211,31 @@ impl WorkingCopy {
             state.cache = scan.cache.clone();
             self.save().await?;
         }
+        Ok(scan)
+    }
+
+    async fn scan_returned(&mut self, path: PathBuf, rules: &IgnoreRules) -> Result<Scan> {
+        let state = self.state.as_ref().ok_or(VersionsError::NotDownloaded)?;
+        let base = state
+            .checked_out
+            .as_ref()
+            .ok_or(VersionsError::NotDownloaded)?;
+        let folder = state.folder.clone();
+        let mut cache = state.cache.clone();
+        cache.extend(self.register.compared_cache(self.project));
+        let scan = scan_folder(path, &folder, rules, cache).await?;
+        let as_it_was = scan.problems.is_empty()
+            && (scan.files == base.files || state.cache.lists_exactly(&scan.files));
+        if !as_it_was {
+            self.register
+                .keep_compared_cache(self.project, Some(scan.cache));
+            return Err(VersionsError::FolderReturned(folder));
+        }
+        let state = self.state_mut()?;
+        state.gone = false;
+        state.cache = scan.cache.clone();
+        self.save().await?;
+        self.register.keep_compared_cache(self.project, None);
         Ok(scan)
     }
 
@@ -311,6 +378,7 @@ impl WorkingCopy {
             publishing: None,
             cache,
             kept: BTreeSet::new(),
+            gone: false,
         });
         match self.commit(version).await? {
             PublishOutcome::Published(version) => Ok(version),

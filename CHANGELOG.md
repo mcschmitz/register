@@ -43,6 +43,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   to download it again; giving the folder its old name back picks it up again. *Add projects*
   says when a folder holds the files of such a project. Nothing is shared, changed or announced
   to others because a folder went missing.
+- A folder that turns up again under a missing project's name with other files is no longer
+  taken as the project's folder with your changes, which could have removed shared files for
+  everyone. The project shows *Folder is back*, and nothing is shared from it until you compare
+  the folder with the version you had and choose whether the files it lacks come back or stay
+  removed. A folder back just as it was picks the project up again by itself, as before. On the
+  command line: `register compare --use --absent bring-back` or `--absent keep-removed`.
 
 ## [0.1.0] - 2026-12-10
 

@@ -546,7 +546,7 @@ async fn a_member_who_joins_with_their_own_copy_compares_it_and_shares_on_top() 
     phases.dedup();
     assert_eq!(phases, [Phase::Preparing, Phase::Reading]);
 
-    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+    alex.use_folder(song, 1, &BTreeMap::new(), None, &no_progress)
         .await
         .unwrap();
     let detail = alex.project(song).await.unwrap();
@@ -602,7 +602,9 @@ async fn a_linked_folder_is_refused_before_anything_behind_it_is_counted() {
     let totals = Mutex::new(Vec::new());
     let note = |p: Progress| totals.lock().unwrap().push((p.total_files, p.total_bytes));
     let compared = alex.compare_folder(song, &note).await;
-    let used = alex.use_folder(song, 1, &BTreeMap::new(), &note).await;
+    let used = alex
+        .use_folder(song, 1, &BTreeMap::new(), None, &note)
+        .await;
 
     assert!(matches!(compared, Err(Error::Link(_))), "{compared:?}");
     assert!(matches!(used, Err(Error::Link(_))), "{used:?}");
@@ -616,7 +618,7 @@ async fn shared_files_a_folders_kind_would_ignore_are_added_and_stay_shared() {
     write(alex.root(), "Song/Song.als", "alex 1");
 
     let compared = alex.compare_folder(song, &no_progress).await.unwrap();
-    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+    alex.use_folder(song, 1, &BTreeMap::new(), None, &no_progress)
         .await
         .unwrap();
 
@@ -653,7 +655,7 @@ async fn a_folder_holding_only_what_blocks_a_scan_is_offered_for_comparison() {
 }
 
 #[tokio::test]
-async fn a_missing_project_folder_is_never_offered_for_comparison() {
+async fn a_folder_back_with_other_files_is_compared_with_the_version_on_this_computer() {
     let (_dirs, alex, song) = joined_after_sharing(&[("Song.als", "kim 1")]).await;
     alex.download(song, &no_progress).await.unwrap();
     std::fs::remove_dir_all(alex.root().join("Song")).unwrap();
@@ -661,15 +663,20 @@ async fn a_missing_project_folder_is_never_offered_for_comparison() {
     let missing = alex.projects().await.unwrap().projects.remove(0);
     write(alex.root(), "Song/Song.als", "another copy");
     let back = alex.projects().await.unwrap().projects.remove(0);
+    let compared = alex.compare_folder(song, &no_progress).await.unwrap();
+    let choices = BTreeMap::from([(RelPath::new("Song.als").unwrap(), ConflictChoice::KeepMine)]);
+    alex.use_folder(song, 1, &choices, None, &no_progress)
+        .await
+        .unwrap();
 
     assert_eq!(missing.status, ProjectStatus::FolderMissing);
     assert!(!missing.existing_folder);
-    assert_eq!(back.status, ProjectStatus::LocalChanges);
+    assert_eq!(back.status, ProjectStatus::FolderReturned);
+    assert_eq!(back.local_changes, None);
     assert!(!back.existing_folder);
-    assert!(matches!(
-        alex.compare_folder(song, &no_progress).await,
-        Err(Error::AlreadyDownloaded)
-    ));
+    assert!(compared.folder_returned);
+    assert_eq!(compared.target_version, 1);
+    assert_eq!(status(&alex, song).await, ProjectStatus::LocalChanges);
 }
 
 #[tokio::test]
@@ -680,7 +687,7 @@ async fn a_kept_copy_of_a_kind_the_folder_ignores_stays_one_of_the_changes_and_i
     write(alex.root(), "Song/take.wav.asd", "alex's analysis");
 
     let compared = alex.compare_folder(song, &no_progress).await.unwrap();
-    alex.use_folder(song, 1, &BTreeMap::new(), &no_progress)
+    alex.use_folder(song, 1, &BTreeMap::new(), None, &no_progress)
         .await
         .unwrap();
     let detail = alex.project(song).await.unwrap();

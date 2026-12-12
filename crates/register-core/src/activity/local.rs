@@ -27,6 +27,9 @@ pub(super) struct Inspection {
     /// Nothing is at the folder's name; see
     /// [`WorkingCopy::folder_missing`](crate::versions::WorkingCopy::folder_missing).
     pub missing: bool,
+    /// A folder is at the name again but differs from what it held; see
+    /// [`WorkingCopy::folder_returned`](crate::versions::WorkingCopy::folder_returned).
+    pub returned: bool,
     pub rules: IgnoreRules,
 }
 
@@ -67,8 +70,20 @@ pub(super) async fn inspect(
         has_changes,
         settled,
         missing: false,
+        returned: false,
         rules: rules.clone(),
     };
+    // Nobody is working on a folder that is not the project's until it has been compared.
+    if copy.folder_returned().await? {
+        return match copy.scan(&rules).await {
+            Ok(scan) => Ok(Some(inspection(scan.files != base.files, true))),
+            Err(VersionsError::FolderReturned(_)) => Ok(Some(Inspection {
+                returned: true,
+                ..inspection(false, true)
+            })),
+            Err(e) => Err(e),
+        };
+    }
     let glance = match glance {
         Ok(glance) => glance,
         // Nobody is working on a folder that is gone; its old name stays watched for its return.

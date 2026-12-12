@@ -27,7 +27,7 @@ fn put(register: &Register, files: &[(&str, &str)]) {
 
 async fn compare(copy: &mut WorkingCopy, choices: &Choices) -> Result<FolderPlan> {
     let stop = Arc::new(AtomicBool::new(false));
-    (copy.compare_folder(None, choices, &IgnoreRules::default(), &|_| {}, stop)).await
+    (copy.compare_folder(None, choices, None, &IgnoreRules::default(), &|_| {}, stop)).await
 }
 
 #[tokio::test]
@@ -253,6 +253,7 @@ async fn stopped_comparison_changes_nothing() {
     let compared = (copy.compare_folder(
         None,
         &Choices::new(),
+        None,
         &IgnoreRules::default(),
         &|_| {},
         stop,
@@ -395,7 +396,7 @@ async fn a_name_that_differs_only_by_case_from_a_shared_file_a_rule_ignores_bloc
 
     let mut copy = bo.working_copy(project).await.unwrap();
     let stop = Arc::new(AtomicBool::new(false));
-    let compared = (copy.compare_folder(None, &Choices::new(), &live, &|_| {}, stop)).await;
+    let compared = (copy.compare_folder(None, &Choices::new(), None, &live, &|_| {}, stop)).await;
 
     let Err(VersionsError::Blocked(problems)) = compared else {
         panic!("{:?}", compared.map(|plan| plan.comparison().clone()));
@@ -426,7 +427,8 @@ async fn a_copy_kept_under_a_name_a_rule_ignores_stays_listed_after_an_interrupt
         );
         let use_folder = async |copy: &mut WorkingCopy| {
             let stop = Arc::new(AtomicBool::new(false));
-            let plan = (copy.compare_folder(None, &Choices::new(), &live, &|_| {}, stop)).await;
+            let plan =
+                (copy.compare_folder(None, &Choices::new(), None, &live, &|_| {}, stop)).await;
             copy.use_folder(plan.unwrap(), &no_progress).await
         };
 

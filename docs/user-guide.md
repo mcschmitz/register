@@ -156,7 +156,14 @@ name. If you did, the project shows **Folder missing** under *Needs a look*, and
 or changed for it until you choose what to do:
 
 - If you renamed or moved the folder, give it its old name back inside the register's folder.
-  Register picks the project up again, with any changes you made in it.
+  When it is just as it was, Register picks the project up again, with any changes you had made
+  in it. When it holds anything else, the project shows **Folder is back** and nothing in it is
+  shared or changed until you choose **Compare with version …**: Register reads the folder and
+  compares it with the version you had. You see what's the same, what's only in your folder (it
+  stays, as your changes) and what's different (you choose what to keep). For files the folder
+  lacks you choose once for all of them: bring them back from that version, or keep them removed
+  because you removed them on purpose; then sharing removes them for everyone. Nothing changes
+  until you confirm, and nothing is sent.
 - If you deleted it, or want a fresh copy, choose **Download again** on the project's page. The
   latest version goes into a new folder with the project's name; nothing else is touched, so a
   renamed copy stays as it is.

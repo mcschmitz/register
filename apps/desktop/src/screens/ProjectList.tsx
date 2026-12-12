@@ -24,6 +24,7 @@ const listedUnder: Record<ProjectStatus, (typeof groupTitles)[number] | null> = 
   "local-changes": "Needs a look",
   "folder-unavailable": "Needs a look",
   "folder-missing": "Needs a look",
+  "folder-returned": "Needs a look",
   "up-to-date": "Up to date",
   "not-downloaded": "Not on this computer",
   "in-trash": null,

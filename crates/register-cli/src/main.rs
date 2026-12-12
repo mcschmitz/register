@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use register_core::engine::{
-    self, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange, FileProblem,
-    FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus, ProjectSummary, Register,
-    RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning, local,
+    self, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error, FileChange,
+    FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus, ProjectSummary,
+    Register, RelPath, Secret, SharePreview, StorageProvider, VersionInfo, Warning, local,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -89,7 +89,9 @@ enum Command {
     /// Download a project that is not on this computer.
     Download { project: String },
     /// Compare a folder in the register that has a project's name, while the project is not on
-    /// this computer, with the shared version. Changes nothing unless --use is given.
+    /// this computer, with the shared version. A project's folder that is back with other
+    /// files after it was missing is compared with the version on this computer instead.
+    /// Changes nothing unless --use is given.
     Compare {
         project: String,
         /// Then make the folder the project's folder: add the shared files it lacks and settle
@@ -106,6 +108,10 @@ enum Command {
         /// With --use: the version a comparison showed; by default the latest.
         #[arg(long, value_name = "VERSION", requires = "use_folder")]
         to: Option<u64>,
+        /// With --use, for a folder that is back: whether the files it lacks come back from the
+        /// version or stay removed. Needed when it lacks any.
+        #[arg(long, value_enum, requires = "use_folder")]
+        absent: Option<Absent>,
     },
     /// Share the changes in a project's folder as a new version.
     Share {
@@ -184,6 +190,21 @@ enum Command {
         #[arg(long)]
         steps: bool,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Absent {
+    BringBack,
+    KeepRemoved,
+}
+
+impl From<Absent> for AbsentFiles {
+    fn from(absent: Absent) -> Self {
+        match absent {
+            Absent::BringBack => Self::BringBack,
+            Absent::KeepRemoved => Self::KeepRemoved,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -426,6 +447,15 @@ async fn on_register(
                         d.summary.name
                     ));
                 }
+                if d.summary.status == ProjectStatus::FolderReturned {
+                    lines.push(format!(
+                        "The folder {:?} is back but differs from v{}, the version on this \
+                         computer. Nothing uses it until you `compare` it with that version; \
+                         to keep it out, rename it.",
+                        folder_name(&d.summary),
+                        d.summary.local_version.unwrap_or_default(),
+                    ));
+                }
                 if d.summary.status == ProjectStatus::FolderMissing {
                     lines.push(format!(
                         "There is no folder {:?} in the register folder anymore. If it was renamed \
@@ -507,6 +537,7 @@ async fn on_register(
             keep_mine,
             take_theirs,
             to,
+            absent,
         } => {
             let id = find(register, project).await?;
             if *use_folder {
@@ -515,7 +546,8 @@ async fn on_register(
                     None => register.compare_folder(id, progress).await?.target_version,
                 };
                 let choices = conflict_choices(keep_mine, take_theirs)?;
-                let applied = register.use_folder(id, to, &choices, progress).await?;
+                let absent = absent.map(Into::into);
+                let applied = (register.use_folder(id, to, &choices, absent, progress)).await?;
                 out.print(&applied, |a| {
                     format!(
                         "The folder is now the project's folder at v{}; your own files are \
@@ -818,6 +850,9 @@ fn folder_name(project: &ProjectSummary) -> String {
 fn missing_text(project: &ProjectSummary) -> String {
     match project.status {
         ProjectStatus::FolderMissing => format!(", no folder {:?}", folder_name(project)),
+        ProjectStatus::FolderReturned => {
+            format!(", folder {:?} is back; compare it", folder_name(project))
+        }
         _ => String::new(),
     }
 }
@@ -1007,9 +1042,13 @@ fn conflict_choices(
 }
 
 fn comparison_text(c: &FolderComparison) -> String {
+    let only_shared = match c.folder_returned {
+        true => "not in the folder",
+        false => "only shared",
+    };
     let mut lines = vec![format!(
-        "compared with v{}: {} the same, {} only shared, {} only here, {} different; up to {} to \
-         download",
+        "compared with v{}: {} the same, {} {only_shared}, {} only here, {} different; up to {} \
+         to download",
         c.target_version,
         c.same.len(),
         c.only_shared.len(),
@@ -1017,10 +1056,22 @@ fn comparison_text(c: &FolderComparison) -> String {
         c.conflicts.len(),
         size(c.download_bytes)
     )];
-    if !c.in_common {
+    if !c.in_common && c.folder_returned {
+        lines.push(format!(
+            "nothing in this folder is in v{}; if it is another project, rename it",
+            c.target_version
+        ));
+    } else if !c.in_common {
         lines.push(
             "nothing in this folder is in the shared version; if it is another project, rename \
              it and download the shared one instead"
+                .to_owned(),
+        );
+    }
+    if c.folder_returned && !c.only_shared.is_empty() {
+        lines.push(
+            "the folder lacks files of this version; with --use, say whether they come back \
+             (--absent bring-back) or stay removed (--absent keep-removed)"
                 .to_owned(),
         );
     }

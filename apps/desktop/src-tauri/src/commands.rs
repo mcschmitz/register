@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
-    FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail,
-    ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored,
-    SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
-    TrashRetention, VersionInfo,
+    self, AbsentFiles, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice,
+    ErasePreview, FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress,
+    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
+    RelPath, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
+    StorageUsage, TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -331,11 +331,13 @@ pub async fn use_folder(
     project: ProjectId,
     to: u64,
     choices: BTreeMap<RelPath, ConflictChoice>,
+    absent: Option<AbsentFiles>,
     on_progress: Channel<Progress>,
 ) -> Answer<Applied> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
-    let applied = (open.use_folder(project, to, &choices, &|p| progress.report(p))).await;
+    let report = |p| progress.report(p);
+    let applied = (open.use_folder(project, to, &choices, absent, &report)).await;
     registers.check(register, project);
     Ok(applied?)
 }

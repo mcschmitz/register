@@ -477,6 +477,7 @@ impl WorkingCopy {
                 publishing: None,
                 cache: ScanCache::default(),
                 kept: BTreeSet::new(),
+                gone: false,
             });
             state.kept.extend(kept);
             self.save().await?;

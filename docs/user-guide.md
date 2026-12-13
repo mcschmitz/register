@@ -4,8 +4,8 @@ How to set Register up, invite people, and work with it day to day. The screensh
 app with made-up projects.
 
 > **Using version 0.1.0?** Add one project at a time, wait for each transfer to finish and
-> download into an empty folder. [Install 0.2.0 manually](#updating-register) to compare
-> existing folders and reconnect missing or renamed folders.
+> download into an empty folder. [Install the latest version manually](#updating-register)
+> to compare existing folders and reconnect missing or renamed folders.
 
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
@@ -165,7 +165,7 @@ own folder or move it out of the register's folder: Register finds each project 
 name. In **0.1.0**, put it back under its original name before opening Register again. A
 different folder with that name can look like changes to the project.
 
-In **0.2.0**, if Register notices the folder is gone, it shows **Folder missing**
+From **0.2.0** onwards, if Register notices the folder is gone, it shows **Folder missing**
 under *Needs a look* and pauses work on the project. If you replace the folder between checks,
 Register can still treat the replacement as your edits. Always check the list of removed files
 before sharing. When Register reports a missing folder, you have several choices.
@@ -310,12 +310,24 @@ it, or the system lost the saved key): ask the owner for a new invite code and c
 again with a new invite code…** next to the register. You keep your folder and its files.
 
 **You are the owner and your owner access may be in someone else's hands** (a lost computer,
-a leaked setup code) or Register says it stopped working: open the register's **Settings** and
-choose **Replace owner access…**, or choose it next to the register in the list. Register opens
-Google Cloud Shell with one command; it makes a new setup code and turns off every older one.
-Paste the code into Register. Your projects and members stay as they are. This needs the
-register's folder on your computer. The [threat model](threat-model.md#replace-the-owner-key)
-explains what else to check afterwards.
+a leaked setup code): first turn the old access off and check what it changed, following steps 1
+to 3 of [Replace the owner key](threat-model.md#replace-the-owner-key) in the threat model.
+Turning it off stops it within a few minutes; replacing the key alone would leave access it
+already got working for a while. Then replace it as below.
+
+**You are the owner and need new owner access** (after the steps above, or because Register
+says your access stopped working): open the register's **Settings** and choose **Replace owner
+access…**, or choose it next to the register in the list. Register opens Google Cloud Shell with
+one command; it makes a new setup code and turns off every older one. Paste the code into
+Register. Your projects and members stay as they are. This needs the register's folder on your
+computer.
+
+If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
+new access is saved all the same: Google doesn't always answer that question in full. To see
+that it works, invite someone temporary, keep that invite code to yourself, and remove them
+again. If that keeps failing, a new setup code will not help, since it gets the same rights:
+check the storage's access as in step 3 of
+[Replace the owner key](threat-model.md#replace-the-owner-key).
 
 Opening a register as its owner on a second computer is not possible yet.
 

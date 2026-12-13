@@ -29,7 +29,8 @@ pub trait Provisioner: Send + Sync {
 
     /// Whether the credential may invite, list and remove members, found out without changing
     /// anything. Fails with [`ProvisionError::PermissionDenied`] only when the provider said that
-    /// a right is missing; [`MemberRights::Unconfirmed`] when it could not be asked.
+    /// a right granted without condition is missing; [`MemberRights::Unconfirmed`] when it could
+    /// not be asked, or its answer left out a right granted under a condition.
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError>;
 
     /// A new credential that can read, list, create and delete objects in the
@@ -264,8 +265,9 @@ async fn create_record(store: &RemoteStore, record: &RegisterRecord) -> Created 
 /// Makes the setup's credential the owner's access to the register `config` describes, once the
 /// setup names the same storage, the storage holds this register and the credential can manage
 /// it and its members. Needs nothing from the access it replaces. `store` and `provisioner` act
-/// with the setup's credential. A check of the member rights that cannot be carried out does not
-/// refuse the code, since the old access may be gone; the result says so. The saved access stays
+/// with the setup's credential. A check of the member rights that cannot be carried out, or whose
+/// answer leaves out a right granted under a condition, does not refuse the code, since the old
+/// access may be gone; the result says so. The saved access stays
 /// as it was when anything fails.
 pub async fn replace_owner_access(
     config: &RegisterConfig,

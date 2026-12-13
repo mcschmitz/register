@@ -790,8 +790,8 @@ impl Out {
                 true => done,
                 false => format!(
                     "{done}\nThe provider could not say whether this access can invite and \
-                     remove members. If that fails, make a new setup code and replace the \
-                     owner access again."
+                     remove members. It is saved anyway. If inviting or removing a member \
+                     keeps failing, the user guide explains what to check."
                 ),
             }
         });

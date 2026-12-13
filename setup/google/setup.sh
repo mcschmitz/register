@@ -139,15 +139,23 @@ gcloud storage buckets create "gs://$bucket" --project="$project" --location="$r
   --soft-delete-duration=7d --lifecycle-file="$work/lifecycle.json" --quiet
 
 say "Giving the Register app its own limited access ..."
-# Only on this project: create and delete member accounts and issue their keys.
-gcloud iam roles create registerMembers --project="$project" --stage=GA --quiet \
-  --title="Register: manage members" \
-  --permissions=iam.serviceAccounts.create,iam.serviceAccounts.delete,iam.serviceAccounts.list,iam.serviceAccountKeys.create >/dev/null
-# Only on the bucket: everything with files, and granting members access. Not deleting the bucket
-# or changing its settings.
+# Only on this project: create and list member accounts.
+gcloud iam roles create registerAccounts --project="$project" --stage=GA --quiet \
+  --title="Register: create and list members" \
+  --permissions=iam.serviceAccounts.create,iam.serviceAccounts.list >/dev/null
+# Granted under a condition that leaves out the app's own account: issue member keys and delete
+# member accounts, so a leaked key cannot make itself new keys or delete itself.
+gcloud iam roles create registerMemberKeys --project="$project" --stage=GA --quiet \
+  --title="Register: issue member keys and remove members" \
+  --permissions=iam.serviceAccountKeys.create,iam.serviceAccounts.delete >/dev/null
+# Only on the bucket: everything with files. Not deleting the bucket or changing its settings.
 gcloud iam roles create registerBucket --project="$project" --stage=GA --quiet \
-  --title="Register: manage the bucket's files and members" \
-  --permissions=storage.buckets.get,storage.buckets.getIamPolicy,storage.buckets.setIamPolicy,storage.objects.create,storage.objects.delete,storage.objects.get,storage.objects.list,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts,storage.multipartUploads.list >/dev/null
+  --title="Register: work with the bucket's files" \
+  --permissions=storage.buckets.get,storage.buckets.getIamPolicy,storage.objects.create,storage.objects.delete,storage.objects.get,storage.objects.list,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts,storage.multipartUploads.list >/dev/null
+# Granted under a condition that allows changing only who holds the member role.
+gcloud iam roles create registerMemberAccess --project="$project" --stage=GA --quiet \
+  --title="Register: give and take the member role" \
+  --permissions=storage.buckets.setIamPolicy >/dev/null
 # Granted to each member on the bucket: read, list, add and erase files. The XML API that the app
 # uploads through needs the multipart permissions.
 gcloud iam roles create registerMemberFiles --project="$project" --stage=GA --quiet \
@@ -155,11 +163,45 @@ gcloud iam roles create registerMemberFiles --project="$project" --stage=GA --qu
   --permissions=storage.objects.get,storage.objects.list,storage.objects.create,storage.objects.delete,storage.multipartUploads.create,storage.multipartUploads.abort,storage.multipartUploads.listParts >/dev/null
 gcloud iam service-accounts create register-admin --project="$project" \
   --display-name="Register owner app" --quiet
+# The condition names the app's account by its number, which is how Google names it there; a new
+# account can take a minute to become visible.
+for attempt in 1 2 3 4 5 6; do
+  admin_number=$(gcloud iam service-accounts describe "$admin" --project="$project" \
+    --format='value(uniqueId)' 2>/dev/null) && [[ -n "$admin_number" ]] && break
+  [[ $attempt -lt 6 ]] || fail "Access for the Register app could not be set up. Run this again."
+  sleep $((attempt * 10))
+done
+python3 - "$work" "$admin_number" "$admin" "projects/$project/roles/registerMemberFiles" <<'PY'
+import json, os, sys
+work, number, address, member_role = sys.argv[1:]
+own = " || ".join([
+    f"resource.name.endsWith('/serviceAccounts/{number}')",
+    f"resource.name.endsWith('/serviceAccounts/{address}')",
+    f"resource.name.extract('/serviceAccounts/{{account}}/') == '{number}'",
+    f"resource.name.extract('/serviceAccounts/{{account}}/') == '{address}'",
+])
+conditions = {
+    "not-itself.json": {"title": "Not the Register app's own account", "expression": f"!({own})"},
+    "member-role.json": {
+        "title": "Only the member role",
+        "expression": f"api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['{member_role}'])",
+    },
+}
+for name, condition in conditions.items():
+    with open(os.path.join(work, name), "w") as file:
+        json.dump(condition, file)
+PY
 for attempt in 1 2 3 4 5 6; do
   if gcloud projects add-iam-policy-binding "$project" --member="serviceAccount:$admin" \
-      --role="projects/$project/roles/registerMembers" --condition=None --quiet >/dev/null 2>&1 &&
+      --role="projects/$project/roles/registerAccounts" --condition=None --quiet >/dev/null 2>&1 &&
+    gcloud projects add-iam-policy-binding "$project" --member="serviceAccount:$admin" \
+      --role="projects/$project/roles/registerMemberKeys" \
+      --condition-from-file="$work/not-itself.json" --quiet >/dev/null 2>&1 &&
     gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$admin" \
-      --role="projects/$project/roles/registerBucket" --quiet >/dev/null 2>&1; then
+      --role="projects/$project/roles/registerBucket" --condition=None --quiet >/dev/null 2>&1 &&
+    gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member="serviceAccount:$admin" \
+      --role="projects/$project/roles/registerMemberAccess" \
+      --condition-from-file="$work/member-role.json" --quiet >/dev/null 2>&1; then
     break
   fi
   # A new service account can take a minute to become visible.

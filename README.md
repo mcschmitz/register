@@ -72,7 +72,7 @@ the [releases page](https://github.com/mcschmitz/register/releases). They are no
 the first start needs one confirmation: on macOS, *System Settings → Privacy & Security → Open
 Anyway*; on Windows, *More info → Run anyway*.
 
-If you have 0.1.0, install 0.2.0 manually. Your projects stay in place. See
+If you have 0.1.0, install the latest version manually. Your projects stay in place. See
 [Updating Register](docs/user-guide.md#updating-register).
 
 ### If you set up a register
@@ -110,7 +110,7 @@ folder on one computer instead of at Google. Both need the source code; see
 - **Nobody's sharing silently replaces yours.** When two people share at the same time, the
   second is told and gets the other version first. Where both changed the same file, they choose
   what to keep.
-- **Register 0.2.0 pauses sharing** when it notices a missing project folder. You can
+- **Register pauses sharing** when it notices a missing project folder. You can
   reconnect a renamed folder or compare a replacement with your last version.
   In 0.1.0, keep the original folder name and location. See
   [Renaming and moving](docs/user-guide.md#everyday-use).
@@ -127,6 +127,10 @@ And where its limits are:
   the owner can restore them.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
+- Whoever holds the owner's access can let anyone in as a member and remove members, but cannot
+  change the storage's settings, delete it or give anyone more than a member's access. Storage
+  set up with Register 0.2.0 or earlier has broader owner access; only setting it up again
+  narrows it.
 - Empty folders, and some file properties such as the executable flag, are not kept in a
   version; the [user guide](docs/user-guide.md#everyday-use) says what that means.
 

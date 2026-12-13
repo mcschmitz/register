@@ -59,6 +59,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   files, and `register compare PROJECT --use --absent bring-back --missing CODE` (or
   `--absent keep-removed`) carries it out for exactly those files.
 
+### Security
+
+- The owner access that the storage setup creates on Google Cloud can now only add and remove
+  members. Someone who gets hold of it can no longer give themselves or anyone else wider access,
+  change the storage's settings or delete it, or make new owner access that would outlast
+  replacing it.
+
 ## [0.1.0] - 2026-12-10
 
 First version, for trying out with people you trust and projects you have another copy of.

@@ -110,52 +110,6 @@ Paste each file's content into its secret, then delete both files. The test writ
 random prefix each run and leaves its objects behind, apart from the ones it checks a member can
 delete; it also creates and deletes one member service account.
 
-## Narrowing the owner key: experiment
-
-`owner-key-experiment.sh` is not part of the setup and the app does not use it. It finds out
-which narrower owner key Google allows. Today's key can grant any role on the bucket and create
-keys for every account in the project, its own included (see "A lost or leaked owner key" in
-`docs/threat-model.md`). The script tries, each with a pass/fail line:
-
-- key creation and account deletion on the project with a condition that leaves out only the
-  owner account itself, named by its number and its address. Its own account is tried in every
-  way a request can name it, key upload included, after a control account has shown which of
-  those ways Google accepts. The script also asks Google's rights check what it reports;
-- changing the bucket's access with a condition that allows granting and taking away only the
-  member role, to member accounts and to others, and nothing else: no other role, no more of its
-  own right, and no taking away of someone else's other role;
-- whether the right to change an account's access lets the owner account give itself key
-  creation, on an account it created and on its own;
-- that an owner key with only file access cannot change who has access to the bucket.
-
-It also confirms that today's key really can do what the threat model says. Earlier versions
-tried a condition on member account names, a deny policy, and member accounts prepared in
-advance; their questions are settled and they were left out to keep the run short.
-
-To run it, open Cloud Shell signed in as yourself, upload the file (the terminal's ⋮ menu →
-Upload) or fetch the version you reviewed, read it, and start it:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/mcschmitz/register/COMMIT/setup/google/owner-key-experiment.sh
-bash owner-key-experiment.sh
-```
-
-It asks before it creates anything. It works only in a new project named
-`register-experiment-<random>`, links the billing account the way `setup.sh` does (asking when
-there are several), and deletes the project when it ends, also after an error or Ctrl-C. Google
-keeps a deleted project for 30 days. If Cloud Shell disconnects first, delete the project with the
-command the script printed at the start. A run takes about 20 to 30 minutes, at most about 60,
-most of it waiting for access changes to apply (it says when it waits), and costs well under a
-cent. Every test account works in a gcloud configuration of its own, and the script stops if one
-does not act as its account, so no test can run as you by mistake. Under a line that stops the
-run or is UNCLEAR, it shows Google's own message on the terminal, outside the block to send back,
-with your address blanked out and anything shaped like a key or a token hidden. Key files and tokens
-stay in a temporary folder and are never printed. At the end it prints a block to send back, with
-the test results and the throwaway project's name.
-
-The script has only run against a stand-in for `gcloud`, which checks its own logic and nothing
-about Google.
-
 ## Manual checklist
 
 Run once with a fresh personal Google account, then with an account that has no billing:
@@ -174,6 +128,11 @@ Run once with a fresh personal Google account, then with an account that has no 
 - [ ] Revoking the member stops their access within about ten minutes and removes them from the
       member list.
 - [ ] In the console, the admin service account holds no role outside the project.
+- [ ] With the owner key, creating a key for `register-admin` itself and deleting it are refused
+      (`gcloud iam service-accounts keys create` and `delete` in a configuration signed in with
+      that key), while inviting and removing a member in the app work.
+- [ ] With the owner key, granting any role but `registerMemberFiles` on the bucket is refused
+      (`gcloud storage buckets add-iam-policy-binding … --role=roles/storage.admin`).
 - [ ] After a member publishes, `gcloud logging read` (see "Who changed what") lists the
       member's service account creating the version record.
 - [ ] With a company Google Workspace account the script explains that keys are not allowed.

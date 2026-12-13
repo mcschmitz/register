@@ -10,7 +10,7 @@ fn provisioner(google: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
         attempts: 4,
         first_delay: Duration::ZERO,
     };
-    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), ADMIN.into(), retry)
+    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), retry)
 }
 
 fn member(name: &str) -> Author {
@@ -141,6 +141,33 @@ async fn missing_bucket_settings_are_reported() {
             BucketProblem::NoCleanupOfInterruptedUploads
         ]
     );
+}
+
+#[tokio::test]
+async fn member_management_is_confirmed_on_a_member_account_since_the_owner_account_is_left_out() {
+    let provisioner = provisioner(FakeGoogle::default());
+    provisioner.add_member(&member("Alex")).await.unwrap();
+
+    let rights = provisioner.check_member_management().await.unwrap();
+
+    assert_eq!(rights, MemberRights::Confirmed);
+}
+
+#[tokio::test]
+async fn only_a_missing_right_granted_without_condition_refuses_the_key() {
+    let conditional = FakeGoogle::default();
+    conditional.state().withheld = vec!["storage.buckets.setIamPolicy"];
+    let unconditional = FakeGoogle::default();
+    unconditional.state().withheld = vec!["storage.buckets.getIamPolicy"];
+
+    let conditional = provisioner(conditional).check_member_management().await;
+    let unconditional = provisioner(unconditional).check_member_management().await;
+
+    assert_eq!(conditional.unwrap(), MemberRights::Unconfirmed);
+    assert!(matches!(
+        unconditional,
+        Err(ProvisionError::PermissionDenied)
+    ));
 }
 
 #[test]

@@ -159,7 +159,7 @@ fn google_with(fake: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
         attempts: 1,
         first_delay: Duration::ZERO,
     };
-    GoogleProvisioner::new(fake, PROJECT.into(), BUCKET.into(), ADMIN.into(), retry)
+    GoogleProvisioner::new(fake, PROJECT.into(), BUCKET.into(), retry)
 }
 
 fn admin_key(credential: &Credential) -> &str {
@@ -555,12 +555,8 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         .unwrap();
     let refusing = FakeGoogle::default();
     refusing.state().bucket_denied = true;
-    let cannot_change_members = FakeGoogle::default();
-    cannot_change_members.state().withheld = vec![
-        "storage.buckets.setIamPolicy",
-        "iam.serviceAccountKeys.create",
-        "iam.serviceAccounts.delete",
-    ];
+    let cannot_read_access = FakeGoogle::default();
+    cannot_read_access.state().withheld = vec!["storage.buckets.getIamPolicy"];
     let cannot_create_members = FakeGoogle::default();
     cannot_create_members.state().withheld = vec!["iam.serviceAccounts.create"];
 
@@ -573,7 +569,7 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         (
             &config,
             &replacement(),
-            google_with(cannot_change_members),
+            google_with(cannot_read_access),
             &store,
         ),
         (

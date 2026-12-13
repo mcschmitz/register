@@ -13,18 +13,18 @@ project. `BUCKET` and `PROJECT` are the names the setup script printed (`registe
   create). It cannot change who has access, the bucket's settings, or files Google keeps after
   deletion.
 - **The owner key.** It sits in the owner's keychain and inside the setup code. It does
-  everything a member key does, creates and deletes member accounts and their keys, and changes
-  who has access to the bucket. That last power has no limit: it can give any Google account,
-  itself included, any role on the bucket, including roles that turn soft delete off or delete
-  the bucket. It can also create new keys for itself and for every member account. **Whoever has
-  this key controls the bucket.** It reaches nothing else in your Google account.
+  everything a member key does, creates and deletes accounts and their keys, and gives or takes
+  the member role on the bucket, to any Google account. It cannot make keys for itself or delete
+  itself, give anyone any other role, take another role away, change the bucket's settings or
+  delete the bucket. **Whoever has this key can give anyone a member's access.** It reaches
+  nothing else in your Google account.
 - **Members' computers.** The app writes other members' files into the register folder, and
   runs with the rights of the person using it.
 
 Two things limit the damage in the bucket:
 
-- **Soft delete.** Google keeps every deleted or replaced file for 7 days. No member key can
-  purge it; the owner key can, by first giving itself that right.
+- **Soft delete.** Google keeps every deleted or replaced file for 7 days. Neither a member key
+  nor the owner key can purge it or turn it off.
 - **The audit log.** It records which account did what. Changes to access and to bucket
   settings are always logged and kept 400 days. File creations and deletions are logged only
   where the setup script turned data-write logs on: registers set up from this version on, or
@@ -140,26 +140,29 @@ Malware running as the user.
 
 - **They can:**
   - Everything in [What there is to take](#what-there-is-to-take).
-  - Keep their access by creating keys for the owner account or for member accounts.
-  - Create service accounts of their own. Only those named `m-…` appear in the app's People
-    screen.
-  - Give any Google account any role on the bucket.
-  - Turn soft delete off, then delete files or the whole bucket for good.
+  - Keep a member's access by creating keys for member accounts, by creating service accounts
+    of their own with keys, or by giving any Google account the member role. Only accounts named
+    `m-…` appear in the app's People screen.
+  - Remove members.
   - A lost laptop exposes the key when its login, or its disk, can be read.
-- **Prevents:** nothing in the bucket, once the key is in other hands. It cannot touch other
-  projects in your Google account, billing, or the project's own access settings.
+- **Prevents:** making keys for the owner account or deleting it, so replacing the owner key
+  shuts them out of it; giving anyone any other role on the bucket or taking one away; turning
+  soft delete off, changing other bucket settings or deleting the bucket, so what they delete can
+  be brought back within the soft-delete window. It cannot touch other projects in your Google
+  account, billing, or the project's own access settings.
 - **Limits:** every change to accounts, keys, bucket access and bucket settings is in the audit
   log for 400 days, so you can see what they changed.
 - **Not covered:**
   - Replacing needs the register's folder, with its `.register` folder, on one of your
     computers. If the only copy was on the lost computer, restore it from a backup first.
-  - Keys the holder made for member accounts, and accounts they created, stay until you remove
-    them (step 3 of the recovery).
-  - Making the owner key narrower (so that it can only grant the member role and only create
-    keys for member accounts) is not done.
+  - Keys the holder made for member accounts, accounts they created and member roles they gave
+    stay until you remove them (step 3 of the recovery).
+  - Access the key already got from Google outlives the key: in a test, a token issued before a
+    key was deleted still worked 5 minutes later. Turning the owner account off (step 1 of the
+    recovery) ended such access within about 3 minutes.
 - **Afterwards:** [Replace the owner key](#replace-the-owner-key). That deletes every key of
-  the owner account, including any the holder made for it, and gives your app a new one once
-  the app has checked that the new setup code is for the same storage and register.
+  the owner account and gives your app a new one once the app has checked that the new setup
+  code is for the same storage and register.
 
 ### A crafted invite or setup code
 
@@ -337,9 +340,9 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
      (`gcloud iam service-accounts keys list --iam-account=m-…@PROJECT.iam.gserviceaccount.com --managed-by=user`).
      For an account with more, remove that member in the app later and invite them again.
    - **Bucket access:** `gcloud storage buckets get-iam-policy gs://BUCKET` must list only
-     `registerBucket` for `register-admin`, `registerMemberFiles` for the `m-…` accounts, and
-     Google's own `projectOwner:`, `projectEditor:` and `projectViewer:` entries. Remove
-     anything else with `gcloud storage buckets remove-iam-policy-binding`.
+     `registerBucket` and `registerMemberAccess` for `register-admin`, `registerMemberFiles` for
+     the `m-…` accounts, and Google's own `projectOwner:`, `projectEditor:` and `projectViewer:`
+     entries. Remove anything else with `gcloud storage buckets remove-iam-policy-binding`.
    - **Bucket settings:**
      `gcloud storage buckets describe gs://BUCKET --format="yaml(soft_delete_policy,public_access_prevention,uniform_bucket_level_access)"`
      must show 7 days or more of soft delete, `enforced` and `true`. Restore what is missing
@@ -370,18 +373,33 @@ gcloud projects get-iam-policy PROJECT --format=json | python3 -c 'import json,s
 
 ## Not checked
 
-Nothing above was tried against a real Google project. These come from Google's documentation:
+A test script tried some of this once in a throwaway project, with the same roles and
+conditions as the setup script:
 
-- which roles a bucket's access settings can grant;
+- today's earlier owner key could make keys for itself and grant itself any role on the bucket,
+  which is why the setup now grants it less;
+- with the setup's two conditions, the owner key was refused keys for itself and deleting itself
+  in every way the IAM API accepts of naming it, key upload included, while member accounts and
+  accounts created after the grant worked; on the bucket it could give and take the member role,
+  to member accounts and others, and every other change was refused;
+- Google's answer to which rights a key holds on a member account included these rights, and on
+  the owner account itself left them out;
+- a deleted key got no new access at once, but a token issued before the deletion still worked
+  5 minutes later; turning the account off ended it within about 3 minutes;
+- a personal Google account without an organization cannot create a deny policy.
+
+Nothing else was tried against a real Google project, and the setup script itself has not run
+with these conditions. These come from Google's documentation:
+
 - that data-write logs are off by default;
 - how long logs are kept and what they cost;
 - how `gcloud storage restore` treats wildcards;
 - how long access changes take to apply;
-- that a deleted key or a turned-off account is refused within minutes, and that a new key
-  works within a minute;
-- how Google answers the app's question which rights a key holds on the bucket and on a service
-  account, which replacing the owner key relies on (the `Google Cloud` workflow checks that the
-  owner key passes and a member key does not, but has not run since).
+- that a new key works within a minute;
+- how Google answers the app's question which rights a key holds on the bucket, and on the
+  project for creating keys and deleting accounts under the setup's condition, which replacing
+  the owner key relies on (the `Google Cloud` workflow checks that the owner key passes and a
+  member key does not, but has not run since).
 
 The commands were not run. The setup script's `--replace-owner-key` mode ran only against a
 stand-in for `gcloud`. File-system behaviour behind the name rules was not tried either: how

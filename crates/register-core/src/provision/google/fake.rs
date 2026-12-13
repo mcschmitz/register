@@ -144,7 +144,14 @@ impl GoogleApi for FakeGoogle {
         if !self.state().accounts.contains_key(email) {
             return Err(ApiError::NotFound);
         }
-        Ok(self.held(permissions))
+        // The setup script's condition leaves the owner account itself out of these rights.
+        let mut held = self.held(permissions);
+        if email == ADMIN {
+            held.retain(|p| {
+                p != "iam.serviceAccounts.delete" && p != "iam.serviceAccountKeys.create"
+            });
+        }
+        Ok(held)
     }
 
     async fn project_permissions(

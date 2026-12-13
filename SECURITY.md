@@ -31,9 +31,9 @@ Register is at version 0.1. Fixes go into the next release; older versions are n
 
 [docs/threat-model.md](docs/threat-model.md) lists who Register protects against and what it
 knowingly leaves open, for example that a member can delete files, that files are not encrypted
-before upload, and that whoever holds the owner key controls the storage. A way around one of
-the protections it describes is in scope. A limit it already names is not a vulnerability,
-though ideas to narrow one are welcome as an ordinary issue.
+before upload, and that whoever holds the owner key can give anyone a member's access. A way
+around one of the protections it describes is in scope. A limit it already names is not a
+vulnerability, though ideas to narrow one are welcome as an ordinary issue.
 
 ## Out of scope
 

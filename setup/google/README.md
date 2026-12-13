@@ -128,6 +128,14 @@ Run once with a fresh personal Google account, then with an account that has no 
 - [ ] Revoking the member stops their access within about ten minutes and removes them from the
       member list.
 - [ ] In the console, the admin service account holds no role outside the project.
+- [ ] With the owner key, creating a key for `register-admin` itself, uploading one and deleting
+      the account are refused in every way of naming the account (address or number, under
+      `projects/PROJECT/` and `projects/-/`; `gcloud iam service-accounts keys create`,
+      `gcloud iam service-accounts keys upload` and `gcloud iam service-accounts delete` in a
+      configuration signed in with that key, or the IAM REST API), while inviting and removing a
+      member in the app work.
+- [ ] With the owner key, granting or removing any role but `registerMemberFiles` on the bucket
+      is refused (`gcloud storage buckets add-iam-policy-binding … --role=roles/storage.admin`).
 - [ ] After a member publishes, `gcloud logging read` (see "Who changed what") lists the
       member's service account creating the version record.
 - [ ] With a company Google Workspace account the script explains that keys are not allowed.
@@ -135,9 +143,13 @@ Run once with a fresh personal Google account, then with an account that has no 
       that the storage refused its owner access and leads to "Replace owner access".
 - [ ] The replacement command, pasted into Cloud Shell, lists and deletes the old keys, enables
       the account, and its code is accepted by the app within a minute; the app then shows the
-      projects and the members.
+      projects and the members. Note whether it warns that member management could not be
+      confirmed, once with no member and once with one, and check that the new access can
+      invite, list and remove a temporary member either way.
 - [ ] Running the replacement command twice leaves one key
       (`gcloud iam service-accounts keys list --iam-account=register-admin@… --managed-by=user`),
       and the first code is refused.
 - [ ] After deleting the owner's keychain entry, the app lists the register as needing new owner
       access and the replacement brings it back.
+- [ ] An erased project's files come back with the recovery steps in `docs/threat-model.md`
+      ("Undo a wrong erase or a deletion"), including the `gcloud storage restore` wildcards.

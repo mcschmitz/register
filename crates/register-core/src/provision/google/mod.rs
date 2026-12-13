@@ -379,8 +379,9 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
             .collect())
     }
 
-    /// Takes the bucket access away first, so that a failure part-way still
-    /// leaves the member without access.
+    /// Takes the account out of the member role first, so that a failure part-way leaves it
+    /// without a member's access; a role someone else gave the account stays until the account
+    /// is deleted, which calling this again finishes.
     async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError> {
         let email = self.email(member);
         self.remove_from_policy(&email).await?;

@@ -266,11 +266,14 @@ A project another member, or anyone with a member key, published.
 
 1. In the app, open People and choose Remove access next to their name. With the command line,
    in the register folder: `register members`, then `register revoke <member id>`. This takes
-   the account's access to the bucket away first, then deletes the account and every key it
-   had. Google applies it within a few minutes.
+   the account out of the member role on the bucket first, then deletes the account and every
+   key it had. Google applies it within a few minutes. If it reports an error, do it again until
+   it succeeds: until the account is deleted, any other role someone gave it still works.
 2. Check that it is gone. `m-<member id>`, with the id in lower case, must be missing from
-   `gcloud iam service-accounts list --project=PROJECT` and from
-   `gcloud storage buckets get-iam-policy gs://BUCKET`.
+   `gcloud iam service-accounts list --project=PROJECT`, and from the `registerMemberFiles`
+   entry of `gcloud storage buckets get-iam-policy gs://BUCKET`. Another role may still list it
+   as `deleted:serviceAccount:m-…`; Google keeps such entries for deleted accounts, and they
+   grant nothing.
 3. Their files on their computer stay with them.
 
 ### After a leaked invite
@@ -348,7 +351,7 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
      `projectEditor:` and `projectViewer:` entries, and for `register-admin`:
      - on storage set up with a version after 0.2.0, `registerBucket` without a condition and
        `registerMemberAccess` with the condition titled "Only the member role", whose expression
-       is `api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([...registerMemberFiles'])`.
+       is `api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['projects/PROJECT/roles/registerMemberFiles'])`.
        The same role without that condition would let the key change anything in the bucket's
        access: remove it and grant it again with the condition from `setup/google/setup.sh`;
      - on storage set up with Register 0.2.0 or earlier, `registerBucket` alone, which there

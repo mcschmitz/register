@@ -130,9 +130,10 @@ Run once with a fresh personal Google account, then with an account that has no 
 - [ ] In the console, the admin service account holds no role outside the project.
 - [ ] With the owner key, creating a key for `register-admin` itself, uploading one and deleting
       the account are refused in every way of naming the account (address or number, under
-      `projects/PROJECT/` and `projects/-/`; `gcloud iam service-accounts keys create`, `upload`
-      and `delete` in a configuration signed in with that key, or the IAM REST API), while
-      inviting and removing a member in the app work.
+      `projects/PROJECT/` and `projects/-/`; `gcloud iam service-accounts keys create`,
+      `gcloud iam service-accounts keys upload` and `gcloud iam service-accounts delete` in a
+      configuration signed in with that key, or the IAM REST API), while inviting and removing a
+      member in the app work.
 - [ ] With the owner key, granting or removing any role but `registerMemberFiles` on the bucket
       is refused (`gcloud storage buckets add-iam-policy-binding … --role=roles/storage.admin`).
 - [ ] After a member publishes, `gcloud logging read` (see "Who changed what") lists the
@@ -142,8 +143,9 @@ Run once with a fresh personal Google account, then with an account that has no 
       that the storage refused its owner access and leads to "Replace owner access".
 - [ ] The replacement command, pasted into Cloud Shell, lists and deletes the old keys, enables
       the account, and its code is accepted by the app within a minute; the app then shows the
-      projects and the members, and says nothing about not confirming member management, with
-      and without a member invited.
+      projects and the members. Note whether it warns that member management could not be
+      confirmed, once with no member and once with one, and check that the new access can
+      invite, list and remove a temporary member either way.
 - [ ] Running the replacement command twice leaves one key
       (`gcloud iam service-accounts keys list --iam-account=register-admin@… --managed-by=user`),
       and the first code is refused.

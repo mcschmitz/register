@@ -67,8 +67,9 @@ export function ReplaceOwnerAccess({
         )}
         {!done.membersConfirmed && (
           <Notice tone="warn" icon={TriangleAlert}>
-            Google Cloud couldn’t confirm that this access can add and remove people. If inviting or
-            removing someone fails, run the command again and paste the new setup code.
+            Google Cloud couldn’t confirm that this access can add and remove people. It is saved
+            anyway. If adding or removing someone keeps failing, the user guide explains what to
+            check.
           </Notice>
         )}
       </>

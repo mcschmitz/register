@@ -29,7 +29,7 @@ anywhere. Each project folder gets a history: who shared what, when, and with wh
 earlier version can be brought back. There is no Register server in between, and no subscription.
 
 > [!NOTE]
-> Register is early software (version 0.1). Use it with people you trust and with projects you
+> Register is early software. Use it with people you trust and with projects you
 > also keep a copy of elsewhere.
 
 ## What it does
@@ -43,11 +43,10 @@ earlier version can be brought back. There is no Register server in between, and
 - **Two people changed the same file.** Files like Live Sets cannot be combined, so Register
   asks what to keep. **Keep both** puts your name on your copy. If one person removed the
   file, the remaining copy keeps its original name.
-- **Add many projects at once** and keep working while they are sent; each project shows how far
-  it got. *(Coming with the next version; 0.1.0 adds one project at a time.)*
+- **Add many projects at once** and keep working while they are sent. Each project shows
+  its progress.
 - **Join with the copy you already have.** Register compares your folder with the shared version
   and keeps what differs: what you lack is added, what is only yours stays as your changes.
-  *(Coming with the next version.)*
 - **A shared trash.** A project in the trash can be put back by anyone until it is erased for
   good, 30 days later unless the owner chooses otherwise.
 - **Made for Ableton Live.** Register leaves out the analysis and backup files Live makes again
@@ -72,6 +71,9 @@ Installers for macOS 12 or later (Apple silicon and Intel) and Windows 10 and 11
 the [releases page](https://github.com/mcschmitz/register/releases). They are not signed yet, so
 the first start needs one confirmation: on macOS, *System Settings → Privacy & Security → Open
 Anyway*; on Windows, *More info → Run anyway*.
+
+If you have 0.1.0, install 0.2.0 manually. Your projects stay in place. See
+[Updating Register](docs/user-guide.md#updating-register).
 
 ### If you set up a register
 
@@ -108,8 +110,8 @@ folder on one computer instead of at Google. Both need the source code; see
 - **Nobody's sharing silently replaces yours.** When two people share at the same time, the
   second is told and gets the other version first. Where both changed the same file, they choose
   what to keep.
-- **Coming in the next version**, Register pauses sharing when it notices a missing project
-  folder. You can reconnect a renamed folder or compare a replacement with your last version.
+- **Register 0.2.0 pauses sharing** when it notices a missing project folder. You can
+  reconnect a renamed folder or compare a replacement with your last version.
   In 0.1.0, keep the original folder name and location. See
   [Renaming and moving](docs/user-guide.md#everyday-use).
 - **Every file it downloads is checked** against what was shared before it goes into your folder.

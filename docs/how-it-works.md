@@ -2,8 +2,8 @@
 
 For curious users and for contributors. This page explains; the specification, with every rule
 and edge case, is [architecture.md](architecture.md), and the security side is the
-[threat model](threat-model.md). This page describes the development version. Folder comparison
-and recovery after a rename are coming after 0.1.0.
+[threat model](threat-model.md). Folder comparison and recovery after a rename are available
+from Register 0.2.0 onwards.
 
 Register is a version store built from two small ideas: files named by their content, and an
 ordered list of versions per project. Both live in one storage bucket the owner controls. Every

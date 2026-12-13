@@ -48,17 +48,17 @@ To release:
    `git tag v0.2.0 && git push origin v0.2.0`.
 3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS
    disk image and the Windows installer, and publishes a release with them, with this version's
-   section of `CHANGELOG.md` as its notes. When update publishing is set up (below) it also
-   uploads the update files and the download page. Nothing else is done by hand.
+   section of `CHANGELOG.md` as its notes. With updates enabled, it attaches the signed update
+   files and `latest.json` to the release. An optional Google Cloud bucket also gets a download page.
 
 Push the tag only for a commit on `main` whose full checks passed. Copies configured for
 updates see a release on their next check after the update files are published. The workflow checks
 that the tag points to a commit on `main`. The owner checks that the tests passed. To take a
-bad release back, see "Taking a release back".
+bad release back from a Google Cloud bucket, see "Taking a release back".
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
 the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With
-update publishing set up, ticking *Also upload the files under rehearsal/…* uploads them for a
+a Google Cloud bucket configured, ticking *Also upload the files under rehearsal/…* uploads them for a
 look, announcing nothing (see "Rehearsal").
 
 | System | File | Notes |
@@ -215,21 +215,31 @@ the two files go first and `latest.json` last, so no app finds an announcement b
 
 ### Where to publish them
 
-A private repository's release files cannot be downloaded by the app, so the update files need a
-public place. The workflow publishes to the first option; the others are uploaded by hand.
+Register uses this public repository's GitHub Releases. After setting up the update key,
+set `UPDATE_URL` to `https://github.com/mcschmitz/register/releases/latest/download/latest.json`.
+Leave `UPDATE_BUCKET`, `UPDATE_IDENTITY_PROVIDER` and `UPDATE_SERVICE_ACCOUNT` unset.
+The workflow includes the update files in the release and points the manifest at the
+[latest release assets](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases).
+The repository must stay public for installed copies to fetch them.
+
+To check a build before tagging, run **Desktop app** on the release branch with the rehearsal
+box unchecked. Download the `release-<version>` artifact and check that `latest.json` names the
+expected version and files for both Mac architectures and Windows. Verify the signatures
+against the update public key. This run does not change the live release. Testing installation
+through the app requires an older copy with updates enabled and a newer published version.
 
 | Option | Cost | What becomes public | What CI needs |
 | --- | --- | --- | --- |
 | A Google Cloud Storage bucket with public read, in its own project | storage of a few installers; downloads about 0.12 USD per GB, about 15 MB per person per update (check Google's price list) | the installers and version numbers | nothing stored: the build signs in with its own identity token |
 | A public repository holding only releases | free | the installers, version numbers and release notes; no source | a token that may write that repository's releases, which expires |
-| Making this repository public, with the update files on its releases | free; the macOS and Windows build minutes become free too | all source code, its history, issues, pull requests and workflow logs | nothing new |
+| This public repository’s releases | free | all source code, its history, issues, pull requests and workflow logs | nothing new |
 
 The installers hold no secrets: every register is protected by its own invite codes, so anyone
 being able to download the app is harmless.
 
 ### Publishing the update files
 
-The owner's one-time steps, in order:
+The following one-time setup applies only to the optional Google Cloud bucket.
 
 1. Open Google Cloud Shell. Use its *⋮* menu, *Upload*, to upload `setup/releases/setup.sh` from this computer,
    or open its editor, make a file `setup.sh` and paste the content. Run `bash setup.sh`. It makes a
@@ -248,7 +258,7 @@ Then, for every release: push the tag, nothing else.
 | Variable | `UPDATE_IDENTITY_PROVIDER` | `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` |
 | Variable | `UPDATE_SERVICE_ACCOUNT` | the email address of the identity that may write to the bucket |
 
-With none of the three, nothing is published and everything works as before. With some but not
+With none of the three, the workflow skips the bucket upload. With some but not
 all, or without the update key and its two variables, the build stops at the start and names what
 is missing. `UPDATE_URL` is `https://storage.googleapis.com/<bucket>/latest.json` unless the owner
 prefers an address on a domain of their own: then that address must serve the bucket's

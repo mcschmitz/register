@@ -1,6 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// A CI runner that is also compiling Rust can take over a second to draw the first screen.
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();

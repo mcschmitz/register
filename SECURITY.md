@@ -17,7 +17,7 @@ in the published advisory, or stay unnamed if they prefer.
 
 ## Supported versions
 
-Register is at version 0.1. Fixes go into the next release; older versions are not patched.
+Fixes go into the next release. Older versions are not patched.
 
 ## In scope
 

@@ -161,9 +161,9 @@ Malware running as the user.
     key, a token issued before the key was deleted still worked 5 minutes later, and turning that
     account off ended it within about 3 minutes; the same is likely for the owner account, so
     turn it off first (step 1 of the recovery).
-  - Storage set up with release 0.1.0 keeps the earlier, broader owner key: it can give any
-    Google account, itself included, any role on the bucket, including roles that turn soft
-    delete off or delete the bucket, and create keys for itself. Nothing switches such storage
+  - Storage set up with Register 0.2.0 or earlier keeps the earlier, broader owner key: it can
+    give any Google account, itself included, any role on the bucket, including roles that turn
+    soft delete off or delete the bucket, and create keys for itself. Nothing switches such storage
     over; only setting it up again gives the narrower key described here.
 - **Afterwards:** [Replace the owner key](#replace-the-owner-key). That deletes every key of
   the owner account and gives your app a new one once the app has checked that the new setup
@@ -347,13 +347,13 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    - **Bucket access:** `gcloud storage buckets get-iam-policy gs://BUCKET --format=json` must
      list only `registerMemberFiles` for the `m-…` accounts, Google's own `projectOwner:`,
      `projectEditor:` and `projectViewer:` entries, and for `register-admin`:
-     - on storage set up with this version on, `registerBucket` without a condition and
+     - on storage set up with a version after 0.2.0, `registerBucket` without a condition and
        `registerMemberAccess` with the condition titled "Only the member role", whose expression
        is `api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([...registerMemberFiles'])`.
        The same role without that condition would let the key change anything in the bucket's
        access: remove it and grant it again with the condition from `setup/google/setup.sh`;
-     - on storage set up with release 0.1.0, `registerBucket` alone, which there includes
-       changing the bucket's access.
+     - on storage set up with Register 0.2.0 or earlier, `registerBucket` alone, which there
+       includes changing the bucket's access.
 
      Remove anything else with `gcloud storage buckets remove-iam-policy-binding`.
    - **Bucket settings:**

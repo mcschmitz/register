@@ -3,9 +3,9 @@
 How to set Register up, invite people, and work with it day to day. The screenshots show the
 app with made-up projects.
 
-> **Using version 0.1.0?** This guide also covers the next release. In 0.1.0, add one project
-> at a time, wait for each transfer to finish and download into an empty folder. Comparing
-> existing folders and reconnecting missing or renamed folders are coming in the next release.
+> **Using version 0.1.0?** Add one project at a time, wait for each transfer to finish and
+> download into an empty folder. [Install 0.2.0 manually](#updating-register) to compare
+> existing folders and reconnect missing or renamed folders.
 
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
@@ -99,7 +99,7 @@ if you expected an invite to that register from someone you know.
 
 Then choose a folder on this computer for the register. You don't need an account anywhere.
 
-**If you already have the project (next release).** When you have been passing copies around, you may already
+**If you already have the project.** When you have been passing copies around, you may already
 have a folder with a shared project's name, say "Project A". Put it inside the register's folder
 (or choose the folder that holds it as the register's folder). Register never takes it over on
 its own: the project shows as not downloaded, and its page says that a folder of that name is
@@ -137,10 +137,10 @@ Open a register to see its projects, sorted by what needs you:
 | **New version** | Someone shared a newer version than the one in your folder. |
 | **New version + your changes** | Both. Get the latest first; your changes stay. |
 | **Up to date** | Your folder matches the latest version. |
-| **Not downloaded** | Use **Download** to get the project. In the next release, you can compare a folder you already have first. |
+| **Not downloaded** | Use **Download** to get the project. If you already have a folder, you can compare it first. |
 | **Folder unavailable** | A link is in the way. Put the real folder back before continuing. |
-| **Folder missing** (next release) | Register can no longer find the folder under its previous name. |
-| **Folder is back** (next release) | Compare the folder with the version you had before using it again. |
+| **Folder missing** | Register can no longer find the folder under its previous name. |
+| **Folder is back** | Compare the folder with the version you had before using it again. |
 
 A dot under a project means someone else is working on it and hasn't shared yet.
 
@@ -165,7 +165,7 @@ own folder or move it out of the register's folder: Register finds each project 
 name. In **0.1.0**, put it back under its original name before opening Register again. A
 different folder with that name can look like changes to the project.
 
-In **the next release**, if Register notices the folder is gone, it shows **Folder missing**
+In **0.2.0**, if Register notices the folder is gone, it shows **Folder missing**
 under *Needs a look* and pauses work on the project. If you replace the folder between checks,
 Register can still treat the replacement as your edits. Always check the list of removed files
 before sharing. When Register reports a missing folder, you have several choices.
@@ -212,8 +212,7 @@ in the register, and you can download them again. Changes you haven't shared are
 
 **While Register works.** Adding, sharing, getting the latest version and downloading run in the
 background: you can keep working, and each project shows how far it got. When something fails,
-the project says so and offers to try again. *(New since 0.1.0: version 0.1.0 shows a window
-while it works.)*
+the project says so and offers to try again.
 
 <img src="images/progress.png" alt="One project being sent with 777 MB to go and about 2 minutes left, two more waiting their turn">
 
@@ -222,6 +221,16 @@ and when you start changing a project someone else is already changing. While it
 the background it uses your system's notifications too; you can turn those off in **Settings**.
 Register checks for news about once a minute while open, so it can take a minute or two to
 notice.
+
+**What a version does not keep.** A version holds each file's name and content, nothing around
+it. Empty folders, a file's *runnable* setting, tags and other extra information your system
+attaches to a file, and dates do not travel. So after a download:
+
+- An empty folder you want the others to get needs a file in it.
+- A script you run from a terminal needs to be made runnable again.
+- A file's original dates are not kept; it shows roughly when it arrived on your computer.
+
+Changing only one of these on a file does not count as a change, so there is nothing to share.
 
 **Ableton Live projects.** Register leaves out the files Live makes again by itself (`.asd`
 analysis files and Live's own backups) and warns before sharing when a set uses samples that are
@@ -320,6 +329,6 @@ Opening a register as its owner on a second computer is not possible yet.
 
 **Settings → About Register** shows your version and whether your copy checks for updates.
 Copies that check announce new versions at the top of the window and install them only when
-you agree. For 0.1.0 and other copies without update checks, download the new version and
-install it over the old one. Your registers and
-projects are not part of the app, so they stay as they are.
+you agree. For 0.1.0 and other copies without update checks, download the installer for your
+computer from the [releases page](https://github.com/mcschmitz/register/releases) and install
+it over the old version. Your registers and projects stay in place.

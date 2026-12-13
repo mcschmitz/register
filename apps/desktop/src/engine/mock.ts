@@ -1517,6 +1517,7 @@ function resolveConflict(
   mineModifiedAt: string | null,
   target: VersionRecord,
   me: Member,
+  taken: Set<string>,
   choice: ConflictChoice = "keep-both",
 ) {
   const mine = mineModifiedAt !== null;
@@ -1527,7 +1528,7 @@ function resolveConflict(
     mineModifiedAt,
     theirsSizeBytes: theirs?.size ?? null,
     choice,
-    copy: choice === "keep-both" && mine && theirs ? conflictName(path, me.name) : null,
+    copy: choice === "keep-both" && mine && theirs ? freeConflictName(path, me.name, taken) : null,
   };
   return {
     conflict,
@@ -1558,6 +1559,7 @@ function updatePlan(
     publishes: false,
   };
   const paths = new Set([...base.keys(), ...local.files.keys(), ...remote.keys()]);
+  const taken = new Set([...paths].map((path) => path.toLowerCase()));
   for (const path of [...paths].sort()) {
     const b = base.get(path);
     const l = local.files.get(path);
@@ -1573,6 +1575,7 @@ function updatePlan(
         l ? minutesAgo(35) : null,
         targetVersion,
         me,
+        taken,
         choices[path],
       );
       preview.conflicts.push(conflict);
@@ -1628,6 +1631,7 @@ function folderPlan(
   const result: Files = new Map(existing);
   const written: FileChange[] = [];
   const backedUp: string[] = [];
+  const taken = new Set([...existing.keys(), ...target.files.keys()].map((p) => p.toLowerCase()));
   for (const [path, theirs] of [...target.files].sort()) {
     const mine = existing.get(path);
     const file = { path, sizeBytes: theirs.size };
@@ -1644,6 +1648,7 @@ function folderPlan(
         daysAgo(4),
         target,
         me,
+        taken,
         choices[path],
       );
       comparison.conflicts.push(conflict);
@@ -1675,13 +1680,22 @@ function applyRemote(
   }
 }
 
-function conflictName(path: string, member: string) {
+/** The next numbered `name (conflict, member, date[, n]).ext` no path in `taken` (lower case)
+ * uses, as the engine picks it; the name is then taken too. */
+function freeConflictName(path: string, member: string, taken: Set<string>) {
   const dot = path.lastIndexOf(".");
   const date = new Date().toISOString().slice(0, 10);
-  const suffix = ` (conflict, ${member}, ${date})`;
-  return dot > path.lastIndexOf("/")
-    ? path.slice(0, dot) + suffix + path.slice(dot)
-    : path + suffix;
+  for (let n = 1; ; n++) {
+    const suffix = ` (conflict, ${member}, ${date}${n > 1 ? `, ${n}` : ""})`;
+    const name =
+      dot > path.lastIndexOf("/") + 1
+        ? path.slice(0, dot) + suffix + path.slice(dot)
+        : path + suffix;
+    if (!taken.has(name.toLowerCase())) {
+      taken.add(name.toLowerCase());
+      return name;
+    }
+  }
 }
 
 function restorePreview(p: MockProject, number: number): ChangePreview {

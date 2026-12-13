@@ -2,8 +2,8 @@
 
 For curious users and for contributors. This page explains; the specification, with every rule
 and edge case, is [architecture.md](architecture.md), and the security side is the
-[threat model](threat-model.md). This page describes the development version. Folder comparison
-and recovery after a rename are coming after 0.1.0.
+[threat model](threat-model.md). Folder comparison and recovery after a rename are available
+from Register 0.2.0 onwards.
 
 Register is a version store built from two small ideas: files named by their content, and an
 ordered list of versions per project. Both live in one storage bucket the owner controls. Every
@@ -22,6 +22,8 @@ flowchart LR
 
 - **A version** is a small JSON record: its number, the project folder's name, who shared it,
   when, the note, and the list of files with each file's size and [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) hash.
+  Nothing else about a file is kept: not empty folders, the executable flag, extended attributes
+  or dates, so files arrive as new files with default permissions.
 - **File content** is stored once per project under its hash. A version that changes one sample
   in a project of a hundred files uploads just that sample; the other 99 are already there.
 - **Version records cannot overwrite one another.** File uploads over 32 MiB have a

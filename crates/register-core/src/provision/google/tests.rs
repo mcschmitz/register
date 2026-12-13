@@ -10,7 +10,7 @@ fn provisioner(google: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
         attempts: 4,
         first_delay: Duration::ZERO,
     };
-    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), ADMIN.into(), retry)
+    GoogleProvisioner::new(google, PROJECT.into(), BUCKET.into(), retry)
 }
 
 fn member(name: &str) -> Author {
@@ -124,6 +124,42 @@ async fn revoke_removes_only_that_member_and_can_be_repeated() {
 }
 
 #[tokio::test]
+async fn revoke_leaves_a_member_s_other_roles_and_the_owner_s_own_alone() {
+    let provisioner = provisioner(FakeGoogle::default());
+    let alex = member("Alex");
+    let email = key_email(&provisioner.add_member(&alex).await.unwrap());
+    let principal = format!("serviceAccount:{email}");
+    provisioner.api.state().policy.bindings.push(Binding {
+        role: "roles/storage.objectViewer".into(),
+        members: vec![principal.clone()],
+        condition: None,
+    });
+    let owner_bindings: Vec<Binding> = (provisioner.api.state().policy.bindings.iter())
+        .filter(|b| b.members.contains(&format!("serviceAccount:{ADMIN}")))
+        .cloned()
+        .collect();
+
+    provisioner.revoke(alex.id).await.unwrap();
+
+    let state = provisioner.api.state();
+    assert!(!state.accounts.contains_key(&email));
+    for binding in owner_bindings {
+        assert!(state.policy.bindings.contains(&binding), "{binding:?}");
+    }
+    drop(state);
+    assert_eq!(
+        provisioner.api.members_of("roles/storage.objectViewer"),
+        [principal]
+    );
+    assert!(
+        provisioner
+            .api
+            .members_of(&provisioner.member_role())
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn missing_bucket_settings_are_reported() {
     let google = FakeGoogle::default();
     {
@@ -141,6 +177,46 @@ async fn missing_bucket_settings_are_reported() {
             BucketProblem::NoCleanupOfInterruptedUploads
         ]
     );
+}
+
+#[tokio::test]
+async fn member_management_is_confirmed_on_a_member_account_since_the_owner_account_is_left_out() {
+    let google = FakeGoogle::default();
+    google.state().project_omits_account_rights = true;
+    let provisioner = provisioner(google);
+    provisioner.add_member(&member("Alex")).await.unwrap();
+
+    let rights = provisioner.check_member_management().await.unwrap();
+
+    assert_eq!(rights, MemberRights::Confirmed);
+}
+
+#[tokio::test]
+async fn member_management_is_unconfirmed_when_the_accounts_cannot_be_listed() {
+    let provisioner = provisioner(FakeGoogle::default());
+    provisioner.add_member(&member("Alex")).await.unwrap();
+    provisioner.api.state().list_fails = true;
+
+    let rights = provisioner.check_member_management().await.unwrap();
+
+    assert_eq!(rights, MemberRights::Unconfirmed);
+}
+
+#[tokio::test]
+async fn only_a_missing_right_granted_without_condition_refuses_the_key() {
+    let conditional = FakeGoogle::default();
+    conditional.state().withheld = vec!["storage.buckets.setIamPolicy"];
+    let unconditional = FakeGoogle::default();
+    unconditional.state().withheld = vec!["storage.buckets.getIamPolicy"];
+
+    let conditional = provisioner(conditional).check_member_management().await;
+    let unconditional = provisioner(unconditional).check_member_management().await;
+
+    assert_eq!(conditional.unwrap(), MemberRights::Unconfirmed);
+    assert!(matches!(
+        unconditional,
+        Err(ProvisionError::PermissionDenied)
+    ));
 }
 
 #[test]

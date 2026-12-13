@@ -61,6 +61,14 @@ const ACCOUNT_PERMISSIONS: &[&str] = &[
     "iam.serviceAccountKeys.create",
 ];
 const PROJECT_PERMISSIONS: &[&str] = &["iam.serviceAccounts.create", "iam.serviceAccounts.list"];
+/// Granted by the setup script only under a condition: on every account but the owner account
+/// itself, and on the bucket only for the member role. Google's answer may leave such a right out
+/// although the key holds it, so a missing one leaves the rights unconfirmed instead of refusing.
+const CONDITIONAL_PERMISSIONS: &[&str] = &[
+    "storage.buckets.setIamPolicy",
+    "iam.serviceAccounts.delete",
+    "iam.serviceAccountKeys.create",
+];
 const DISPLAY_NAME_MAX_BYTES: usize = 100;
 
 /// How long to wait out Google's eventual consistency: a new service account
@@ -86,9 +94,6 @@ pub struct GoogleProvisioner<A> {
     api: A,
     project: String,
     bucket: String,
-    /// The account the key belongs to. Its project-level rights hold on every account in the
-    /// project, so they are checked on it.
-    admin: String,
     retry: Retry,
 }
 
@@ -99,7 +104,6 @@ impl GoogleProvisioner<HttpGoogleApi> {
         #[derive(Deserialize)]
         struct KeyAccount {
             project_id: String,
-            client_email: String,
         }
         let account = serde_json::from_str::<KeyAccount>(key.expose())
             .map_err(|_| ProvisionError::InvalidCredential)?;
@@ -108,19 +112,17 @@ impl GoogleProvisioner<HttpGoogleApi> {
             api,
             account.project_id,
             bucket.to_owned(),
-            account.client_email,
             Retry::default(),
         ))
     }
 }
 
 impl<A: GoogleApi> GoogleProvisioner<A> {
-    pub fn new(api: A, project: String, bucket: String, admin: String, retry: Retry) -> Self {
+    pub fn new(api: A, project: String, bucket: String, retry: Retry) -> Self {
         Self {
             api,
             project,
             bucket,
-            admin,
             retry,
         }
     }
@@ -173,19 +175,24 @@ impl<A: GoogleApi> GoogleProvisioner<A> {
         .await
     }
 
+    /// Takes the account out of the member role only: the setup lets the owner key change nothing
+    /// else in the policy, so a write that also touched another role would be refused whole.
     async fn remove_from_policy(&self, email: &str) -> Result<(), ApiError> {
         let principal = format!("serviceAccount:{email}");
         let deleted = format!("deleted:serviceAccount:{email}?");
+        let role = self.member_role();
         self.edit_policy(|policy| {
             let mut changed = false;
-            for binding in &mut policy.bindings {
+            for binding in policy.bindings.iter_mut().filter(|b| b.role == role) {
                 let before = binding.members.len();
                 binding
                     .members
                     .retain(|m| *m != principal && !m.starts_with(&deleted));
                 changed |= binding.members.len() != before;
             }
-            policy.bindings.retain(|b| !b.members.is_empty());
+            policy
+                .bindings
+                .retain(|b| b.role != role || !b.members.is_empty());
             changed
         })
         .await
@@ -285,10 +292,28 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
             .collect())
     }
 
-    /// Asks Google which of the needed rights the key holds, which changes nothing. A question
-    /// Google does not answer, as when the project's Resource Manager API is off, leaves the
-    /// rights unconfirmed.
+    /// Asks Google which of the needed rights the key holds, which changes nothing. The rights on
+    /// accounts are asked on a member account, since the owner account itself is left out of
+    /// them; without members, the project answers for its accounts. A question Google does not
+    /// answer, as when the project's Resource Manager API is off, or an answer without a right
+    /// the setup grants under a condition, leaves the rights unconfirmed.
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        // A list that fails leaves the account rights unasked, not answered by the project.
+        let on_accounts = match self.api.service_accounts(&self.project).await {
+            Ok(accounts) => match accounts.into_iter().find(|a| member_of(a).is_some()) {
+                Some(account) => {
+                    (self.api)
+                        .account_permissions(&self.project, &account.email, ACCOUNT_PERMISSIONS)
+                        .await
+                }
+                None => {
+                    (self.api)
+                        .project_permissions(&self.project, ACCOUNT_PERMISSIONS)
+                        .await
+                }
+            },
+            Err(e) => Err(e),
+        };
         let answers = [
             (
                 BUCKET_PERMISSIONS,
@@ -296,12 +321,7 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
                     .bucket_permissions(&self.bucket, BUCKET_PERMISSIONS)
                     .await,
             ),
-            (
-                ACCOUNT_PERMISSIONS,
-                (self.api)
-                    .account_permissions(&self.project, &self.admin, ACCOUNT_PERMISSIONS)
-                    .await,
-            ),
+            (ACCOUNT_PERMISSIONS, on_accounts),
             (
                 PROJECT_PERMISSIONS,
                 (self.api)
@@ -311,10 +331,16 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
         ];
         let mut rights = MemberRights::Confirmed;
         for (needed, answer) in answers {
-            match answer {
-                Ok(held) if needed.iter().all(|p| held.iter().any(|h| h == p)) => {}
-                Ok(_) => return Err(ProvisionError::PermissionDenied),
-                Err(_) => rights = MemberRights::Unconfirmed,
+            let Ok(held) = answer else {
+                rights = MemberRights::Unconfirmed;
+                continue;
+            };
+            let missing = needed.iter().filter(|p| !held.iter().any(|h| h == *p));
+            for permission in missing {
+                if !CONDITIONAL_PERMISSIONS.contains(permission) {
+                    return Err(ProvisionError::PermissionDenied);
+                }
+                rights = MemberRights::Unconfirmed;
             }
         }
         Ok(rights)
@@ -353,8 +379,9 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
             .collect())
     }
 
-    /// Takes the bucket access away first, so that a failure part-way still
-    /// leaves the member without access.
+    /// Takes the account out of the member role first, so that a failure part-way leaves it
+    /// without a member's access; a role someone else gave the account stays until the account
+    /// is deleted, which calling this again finishes.
     async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError> {
         let email = self.email(member);
         self.remove_from_policy(&email).await?;

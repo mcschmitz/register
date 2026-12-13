@@ -127,6 +127,10 @@ And where its limits are:
   the owner can restore them.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
+- Whoever holds the owner's access can let anyone in as a member and remove members, but cannot
+  change the storage's settings, delete it or give anyone more than a member's access. Storage
+  set up with Register 0.2.0 or earlier has broader owner access; only setting it up again
+  narrows it.
 - Empty folders, and some file properties such as the executable flag, are not kept in a
   version; the [user guide](docs/user-guide.md#everyday-use) says what that means.
 

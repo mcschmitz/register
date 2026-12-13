@@ -8,6 +8,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Security
+
+- The owner access that the storage setup creates on Google Cloud is narrower. It still works
+  with every file and can still give anyone a member's access, but someone who gets hold of it
+  can no longer give themselves or anyone else wider access, change the storage's settings or
+  delete it, or make new owner access that would outlast replacing it. This holds for storage set
+  up with this version on; storage set up with Register 0.2.0 or earlier keeps the earlier,
+  broader owner access, and only setting the storage up again gives the narrower one.
+
 ## [0.2.0] - 2026-12-13
 
 If you use Register 0.1.0, download and install 0.2.0 manually. Version 0.1.0 cannot

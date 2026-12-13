@@ -598,11 +598,15 @@ owner). Before anything is saved, the code must name the config's location exact
 credential must be able to read the bucket's settings, which a member's cannot, and it must be
 able to invite, list and remove members (`Provisioner::check_member_management`). On Google
 Cloud the app asks Google which rights the key holds (`testIamPermissions`), which changes
-nothing: on the bucket, reading and changing its access policy; on the key's own account
-(the setup grants these on the project, so they hold for every account), deleting accounts and
-creating their keys; on the project, through its Resource Manager API, which the setup turns on,
-creating and listing accounts. An answer without one of these rights refuses the code. A question
-that gets no answer (the API is off, the request fails) does not: the old credential may be gone,
+nothing: on the bucket, reading and changing its access policy; on a member account, or on the
+project when there is none yet, deleting accounts and creating their keys (the setup leaves the
+owner account itself out of these, so asking on it would say no; when the accounts cannot be
+listed, these are left unasked); on the project, through its
+Resource Manager API, which the setup turns on, creating and listing accounts. An answer without
+reading the access policy, creating or listing accounts refuses the code. An answer without one
+of the rights the setup grants under a condition (changing the access policy, deleting accounts,
+creating keys) does not, since Google's answer may leave such a right out, and neither does a
+question that gets no answer (the API is off, the request fails): the old credential may be gone,
 so refusing would leave the owner without access. The key is then accepted and the app says that
 member management could not be confirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
@@ -648,19 +652,39 @@ Rejected:
 Least privilege needs a dedicated project because service accounts can only be created at
 project level. In that project the admin service account holds:
 
-- custom role `registerMembers` on the project: `iam.serviceAccounts.create`, `.delete`,
-  `.list`, `iam.serviceAccountKeys.create`;
+- custom role `registerAccounts` on the project: `iam.serviceAccounts.create`, `.list`;
+- custom role `registerMemberKeys` on the project, under a condition that leaves out the admin
+  account itself: `iam.serviceAccountKeys.create`, `iam.serviceAccounts.delete`;
 - custom role `registerBucket` on the bucket only: `storage.buckets.get`, `.getIamPolicy`,
-  `.setIamPolicy`, `storage.objects.create`, `.delete`, `.get`, `.list`,
-  `storage.multipartUploads.create`, `.abort`, `.listParts`, `.list`.
+  `storage.objects.create`, `.delete`, `.get`, `.list`, `storage.multipartUploads.create`,
+  `.abort`, `.listParts`, `.list`;
+- custom role `registerMemberAccess` on the bucket, under a condition that allows a change only
+  to who holds `registerMemberFiles`: `storage.buckets.setIamPolicy`.
 
-It holds no permission to delete the bucket or change its settings, but `.setIamPolicy` lets it
-grant any role on the bucket to any account, itself included, and key creation covers every
-service account in the project, itself included: whoever has its key controls the bucket. It
-reaches nothing outside the project. Each member is a service account `m-<member id>` with the
-setup script's custom role `registerMemberFiles` on the bucket: `storage.objects.get`, `.list`,
-`.create`, `.delete` and `storage.multipartUploads.create`, `.abort`, `.listParts`, which the
-XML API that `object_store` writes through needs for multipart uploads. The bucket has uniform
+The first condition names the admin account by its number and by its address, both at the end
+of the resource name and inside a longer one (see `setup/google/setup.sh`): Google names the
+account by its number there, and the condition allows everything it does not name, so it must
+name every form. The script reads the number once the account exists. The second is
+`api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([member role])`, which
+also covers taking a role away.
+
+So the admin key can create accounts, issue keys for them and for the member accounts, delete
+them, and give or take the member role on the bucket, to any principal. It cannot make keys for
+itself or delete itself, grant any other role or more of its own right, take another role away,
+delete the bucket or change its settings. It reaches nothing outside the project.
+
+Both conditions were tested against Google in a throwaway project before the setup script took
+them up.
+
+Storage set up with the script of Register 0.2.0 or earlier keeps the broader roles:
+`registerMembers` on the project (account creation, deletion, listing and key creation without a
+condition) and `setIamPolicy` inside `registerBucket`. Nothing switches it over; setting the
+storage up again gives the narrower roles.
+
+Each member is a service account `m-<member id>` with the setup script's custom role
+`registerMemberFiles` on the bucket: `storage.objects.get`, `.list`, `.create`, `.delete` and
+`storage.multipartUploads.create`, `.abort`, `.listParts`, which the XML API that `object_store`
+writes through needs for multipart uploads. The bucket has uniform
 bucket-level access, public access prevention, 7 days of soft delete and a lifecycle rule that
 aborts multipart uploads left unfinished for 7 days. The project's audit log records data writes
 to Cloud Storage, so it names the account behind every file created or deleted.

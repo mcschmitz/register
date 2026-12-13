@@ -157,9 +157,14 @@ Malware running as the user.
     computers. If the only copy was on the lost computer, restore it from a backup first.
   - Keys the holder made for member accounts, accounts they created and member roles they gave
     stay until you remove them (step 3 of the recovery).
-  - Access the key already got from Google outlives the key: in a test, a token issued before a
-    key was deleted still worked 5 minutes later. Turning the owner account off (step 1 of the
-    recovery) ended such access within about 3 minutes.
+  - Access the key already got from Google may outlive the key. In a test with another account's
+    key, a token issued before the key was deleted still worked 5 minutes later, and turning that
+    account off ended it within about 3 minutes; the same is likely for the owner account, so
+    turn it off first (step 1 of the recovery).
+  - Storage set up with release 0.1.0 keeps the earlier, broader owner key: it can give any
+    Google account, itself included, any role on the bucket, including roles that turn soft
+    delete off or delete the bucket, and create keys for itself. Nothing switches such storage
+    over; only setting it up again gives the narrower key described here.
 - **Afterwards:** [Replace the owner key](#replace-the-owner-key). That deletes every key of
   the owner account and gives your app a new one once the app has checked that the new setup
   code is for the same storage and register.
@@ -376,7 +381,7 @@ gcloud projects get-iam-policy PROJECT --format=json | python3 -c 'import json,s
 A test script tried some of this once in a throwaway project, with the same roles and
 conditions as the setup script:
 
-- today's earlier owner key could make keys for itself and grant itself any role on the bucket,
+- the earlier owner key could make keys for itself and grant itself any role on the bucket,
   which is why the setup now grants it less;
 - with the setup's two conditions, the owner key was refused keys for itself and deleting itself
   in every way the IAM API accepts of naming it, key upload included, while member accounts and
@@ -384,8 +389,8 @@ conditions as the setup script:
   to member accounts and others, and every other change was refused;
 - Google's answer to which rights a key holds on a member account included these rights, and on
   the owner account itself left them out;
-- a deleted key got no new access at once, but a token issued before the deletion still worked
-  5 minutes later; turning the account off ended it within about 3 minutes;
+- a test account's deleted key got no new access at once, but a token issued before the deletion
+  still worked 5 minutes later; turning that account off ended it within about 3 minutes;
 - a personal Google account without an organization cannot create a deny policy.
 
 Nothing else was tried against a real Google project, and the setup script itself has not run

@@ -153,8 +153,8 @@ Google Cloud is the only provider Register sets up so far.
 
 - The owner runs one setup script in Google Cloud Shell. It makes a Google Cloud project that
   holds only this register, a bucket with soft delete and an audit log, and an admin service
-  account whose key goes into the setup code. That key can add and remove members and nothing
-  more: it cannot change the bucket's settings, give anyone other access, or make keys for
+  account whose key goes into the setup code. That key works with the files and adds and removes
+  members: it cannot change the bucket's settings, give anyone wider access, or make keys for
   itself.
 - Each member is a service account with a narrow role on the bucket.
 - The exact permissions and why each one is needed are in

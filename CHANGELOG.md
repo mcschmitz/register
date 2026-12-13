@@ -61,10 +61,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Security
 
-- The owner access that the storage setup creates on Google Cloud can now only add and remove
-  members. Someone who gets hold of it can no longer give themselves or anyone else wider access,
-  change the storage's settings or delete it, or make new owner access that would outlast
-  replacing it.
+- The owner access that the storage setup creates on Google Cloud is narrower. It still works
+  with every file and can still give anyone a member's access, but someone who gets hold of it
+  can no longer give themselves or anyone else wider access, change the storage's settings or
+  delete it, or make new owner access that would outlast replacing it. This holds for storage set
+  up with this version on; storage set up with 0.1.0 keeps the earlier, broader owner access, and
+  only setting the storage up again gives the narrower one.
 
 ## [0.1.0] - 2026-12-10
 

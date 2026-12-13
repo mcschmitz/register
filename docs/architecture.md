@@ -658,7 +658,11 @@ delete the bucket or change its settings. It reaches nothing outside the project
 were tried once in a throwaway project: every way the IAM API accepts of naming the admin account,
 key upload included, was refused for creating its keys and for deleting it, while member accounts
 and accounts created after the grant worked; on the bucket, granting and removing the member role
-worked and every other change was refused.
+worked and every other change was refused. Storage set up with an earlier version of the script
+(release 0.1.0) keeps the broader roles: `registerMembers` on the project (account creation,
+deletion, listing and key creation without a condition) and `setIamPolicy` inside
+`registerBucket`. Nothing switches it over; setting the storage up again gives the narrower
+roles.
 
 Each member is a service account `m-<member id>` with the setup script's custom role
 `registerMemberFiles` on the bucket: `storage.objects.get`, `.list`, `.create`, `.delete` and

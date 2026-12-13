@@ -64,6 +64,9 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 - One test per behaviour. Do not test third-party libraries, or repeat a cheaper test at a
   slower level.
 - Code that touches paths, file metadata or the keychain must work on Linux, macOS and Windows.
+  Before a release, try the name rules on real disks: names that differ only by case or accent
+  encoding on case-insensitive APFS and HFS+, and a register folder reached through its Windows
+  short name (`REGIST~1`), must be reported or refused.
 - The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite, and the
   manually started `Google Cloud` workflow against a real bucket (see
   [setup/google/README.md](setup/google/README.md#testing-against-a-real-bucket)). A plain

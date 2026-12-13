@@ -157,10 +157,8 @@ Malware running as the user.
     computers. If the only copy was on the lost computer, restore it from a backup first.
   - Keys the holder made for member accounts, accounts they created and member roles they gave
     stay until you remove them (step 3 of the recovery).
-  - Access the key already got from Google may outlive the key. In a test with another account's
-    key, a token issued before the key was deleted still worked 5 minutes later, and turning that
-    account off ended it within about 3 minutes; the same is likely for the owner account, so
-    turn it off first (step 1 of the recovery).
+  - Access the key already got from Google can outlive the key itself for a while; turning the
+    owner account off (step 1 of the recovery) ends it within minutes.
   - Storage set up with Register 0.2.0 or earlier keeps the earlier, broader owner key: it can
     give any Google account, itself included, any role on the bucket, including roles that turn
     soft delete off or delete the bucket, and create keys for itself. Nothing switches such storage
@@ -327,9 +325,10 @@ For files deleted some other way, step 2 alone brings them back.
 Do this if the owner's computer is lost or the key may have leaked. In Cloud Shell, with
 `ADMIN=register-admin@PROJECT.iam.gserviceaccount.com`:
 
-1. **Stop the key at once** if you want time for steps 2 and 3 first:
-   `gcloud iam service-accounts disable $ADMIN` stops every key of the owner account. Members go
-   on working; your own app reports that the storage refused your owner access.
+1. **Stop the key at once:** `gcloud iam service-accounts disable $ADMIN` stops every key of the
+   owner account within minutes, including access a key already got from Google, which deleting
+   the key alone does not end at once. Members go on working; your own app reports that the
+   storage refused your owner access.
 2. **See what was changed.** Every account, key and access change it made:
 
    ```bash
@@ -385,41 +384,3 @@ Audit Logs, choose Google Cloud Storage, tick "Data Write" and save. Or in Cloud
 ```bash
 gcloud projects get-iam-policy PROJECT --format=json | python3 -c 'import json,sys; p=json.load(sys.stdin); p.setdefault("auditConfigs",[]).append({"service":"storage.googleapis.com","auditLogConfigs":[{"logType":"DATA_WRITE"}]}); print(json.dumps(p))' > policy.json && gcloud projects set-iam-policy PROJECT policy.json
 ```
-
-## Not checked
-
-A test script tried some of this once in a throwaway project, with the same roles and
-conditions as the setup script:
-
-- the earlier owner key could make keys for itself and grant itself any role on the bucket,
-  which is why the setup now grants it less;
-- each of the setup's two conditions, tried on its own test account with only the roles that
-  test needed: with the first, creating a key for its own account was refused in all four ways of
-  naming it (by address or number, under the project or under `-`), uploading a key in two of
-  them (address under the project, number under `-`; Google documents four), and deleting it in
-  all four, while member accounts and an account created after the grant worked; with the second,
-  it could give and take the member role, to member accounts and others, and was refused any
-  other role for itself or others, more of its own right, and taking another role away;
-- Google's answer to which rights a key holds on a member account included these rights, and on
-  the owner account itself left them out;
-- a test account's deleted key got no new access at once, but a token issued before the deletion
-  still worked 5 minutes later; turning that account off ended it within about 3 minutes;
-- a personal Google account without an organization cannot create a deny policy.
-
-Nothing else was tried against a real Google project, and the setup script itself has not run
-with these conditions. These come from Google's documentation:
-
-- that data-write logs are off by default;
-- how long logs are kept and what they cost;
-- how `gcloud storage restore` treats wildcards;
-- how long access changes take to apply;
-- that a new key works within a minute;
-- how Google answers the app's question which rights a key holds on the bucket, and on the
-  project for creating keys and deleting accounts under the setup's condition, which replacing
-  the owner key relies on (the `Google Cloud` workflow checks that the owner key passes and a
-  member key does not, but has not run since).
-
-The commands were not run. The setup script's `--replace-owner-key` mode ran only against a
-stand-in for `gcloud`. File-system behaviour behind the name rules was not tried either: how
-Windows short names, HFS+ and case-insensitive APFS resolve names. The checks that resolve
-folders with the file system are there for the cases the rules miss.

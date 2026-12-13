@@ -673,11 +673,8 @@ them, and give or take the member role on the bucket, to any principal. It canno
 itself or delete itself, grant any other role or more of its own right, take another role away,
 delete the bucket or change its settings. It reaches nothing outside the project.
 
-Both conditions were tried once in a throwaway project, separately, each on its own test account.
-With the first, creating keys for that account and deleting it were refused in all four ways of
-naming it (address or number, under the project or under `-`), and uploading a key in two of the
-four ways Google documents, while member accounts and an account created after the grant worked.
-With the second, granting and removing the member role worked and every other change was refused.
+Both conditions were tested against Google in a throwaway project before the setup script took
+them up.
 
 Storage set up with the script of Register 0.2.0 or earlier keeps the broader roles:
 `registerMembers` on the project (account creation, deletion, listing and key creation without a

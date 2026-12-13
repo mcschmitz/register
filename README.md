@@ -72,7 +72,7 @@ the [releases page](https://github.com/mcschmitz/register/releases). They are no
 the first start needs one confirmation: on macOS, *System Settings → Privacy & Security → Open
 Anyway*; on Windows, *More info → Run anyway*.
 
-If you have 0.1.0, install 0.2.0 manually. Your projects stay in place. See
+If you have 0.1.0, install the latest version manually. Your projects stay in place. See
 [Updating Register](docs/user-guide.md#updating-register).
 
 ### If you set up a register
@@ -110,7 +110,7 @@ folder on one computer instead of at Google. Both need the source code; see
 - **Nobody's sharing silently replaces yours.** When two people share at the same time, the
   second is told and gets the other version first. Where both changed the same file, they choose
   what to keep.
-- **Register 0.2.0 pauses sharing** when it notices a missing project folder. You can
+- **Register pauses sharing** when it notices a missing project folder. You can
   reconnect a renamed folder or compare a replacement with your last version.
   In 0.1.0, keep the original folder name and location. See
   [Renaming and moving](docs/user-guide.md#everyday-use).

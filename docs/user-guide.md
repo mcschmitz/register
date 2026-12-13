@@ -4,8 +4,8 @@ How to set Register up, invite people, and work with it day to day. The screensh
 app with made-up projects.
 
 > **Using version 0.1.0?** Add one project at a time, wait for each transfer to finish and
-> download into an empty folder. [Install 0.2.0 manually](#updating-register) to compare
-> existing folders and reconnect missing or renamed folders.
+> download into an empty folder. [Install the latest version manually](#updating-register)
+> to compare existing folders and reconnect missing or renamed folders.
 
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
@@ -165,7 +165,7 @@ own folder or move it out of the register's folder: Register finds each project 
 name. In **0.1.0**, put it back under its original name before opening Register again. A
 different folder with that name can look like changes to the project.
 
-In **0.2.0**, if Register notices the folder is gone, it shows **Folder missing**
+From **0.2.0** onwards, if Register notices the folder is gone, it shows **Folder missing**
 under *Needs a look* and pauses work on the project. If you replace the folder between checks,
 Register can still treat the replacement as your edits. Always check the list of removed files
 before sharing. When Register reports a missing folder, you have several choices.

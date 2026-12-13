@@ -8,14 +8,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
 ### Security
 
-- The owner access that the storage setup creates on Google Cloud is narrower. It still works
-  with every file and can still give anyone a member's access, but someone who gets hold of it
-  can no longer give themselves or anyone else wider access, change the storage's settings or
-  delete it, or make new owner access that would outlast replacing it. This holds for storage set
-  up with this version on; storage set up with Register 0.2.0 or earlier keeps the earlier,
-  broader owner access, and only setting the storage up again gives the narrower one.
+- New Google Cloud setups give Register's owner access fewer permissions. It can still
+  work with all project files and manage members. It can no longer grant broader access,
+  change storage settings, delete the storage itself or create another key for itself.
+- **Existing storage keeps its original permissions.** Updating the app or replacing owner
+  access does not change them. The narrower permissions apply to storage set up with
+  Register 0.2.1 or later.
 
 ## [0.2.0] - 2026-12-13
 
@@ -109,6 +111,7 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.2.0...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mcschmitz/register/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mcschmitz/register/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mcschmitz/register/releases/tag/v0.1.0

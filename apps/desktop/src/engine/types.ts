@@ -6,8 +6,8 @@
 // relative to the project folder. Absent values are `null`.
 
 export type RegisterId = string;
-export type ProjectId = string;
-export type MemberId = string;
+type ProjectId = string;
+type MemberId = string;
 
 export interface Member {
   id: MemberId;
@@ -71,7 +71,11 @@ export type ProjectStatus =
   | "update-available"
   | "local-changes-and-update"
   | "in-trash"
-  | "folder-unavailable";
+  | "folder-unavailable"
+  | "folder-missing"
+  /** The folder was missing and a folder is at its name again that isn't what this computer
+   * had. Nothing uses it until it's compared with `localVersion`. */
+  | "folder-returned";
 
 export interface ChangeCounts {
   added: number;
@@ -115,10 +119,14 @@ export interface ProjectSummary {
   /** When a project in the trash will be erased for good; null when it is kept until the
    * owner erases it. */
   erasedOn: string | null;
-  /** The project folder, when the project is on this computer. */
+  /** The project folder, when the project is on this computer; for "folder-missing", where it
+   * was. */
   folder: string | null;
   /** For "folder-unavailable": the shortcut in the way, relative to the register folder. */
   link: string | null;
+  /** For "not-downloaded": a folder of the project's name with files in it is already in the
+   * register. It is compared with the shared version before it becomes the project's folder. */
+  existingFolder: boolean;
   /** Other members with unshared changes. */
   activity: Activity[];
 }
@@ -134,6 +142,18 @@ export interface ProjectList {
   /** Including those in the trash. */
   projects: ProjectSummary[];
   unreadable: UnreadableProject[];
+  /** Folders being shared for the first time; nobody else sees them yet. */
+  adding: AddingProject[];
+}
+
+/** A folder being shared for the first time on this computer. */
+export interface AddingProject {
+  /** The project's id once it is shared. */
+  id: ProjectId;
+  name: string;
+  folder: string;
+  /** The note for version 1. */
+  message: string;
 }
 
 export interface UnreadableVersion {
@@ -152,7 +172,7 @@ export interface ProjectDetail extends ProjectSummary {
   problems: FileProblem[];
 }
 
-export type FileChangeKind = "added" | "changed" | "removed";
+type FileChangeKind = "added" | "changed" | "removed";
 
 export interface FileChange {
   path: string;
@@ -213,6 +233,52 @@ export interface Conflict {
 }
 
 /** What "get latest" or "restore" would do to the local folder. */
+export interface ComparedFile {
+  path: string;
+  sizeBytes: number;
+}
+
+/** What happens to the files a folder that came back lacks. */
+export type AbsentFiles = "bring-back" | "keep-removed";
+
+/** The answer for the files a folder that came back lacks, with the files that were shown:
+ * the comparison's `onlyShared`. If the folder lacks others by then, nothing changes. */
+export interface AbsentAnswer {
+  choice: AbsentFiles;
+  files: string[];
+}
+
+/** A folder of a project's name compared with the shared version. Nothing in it changed. */
+export interface FolderComparison {
+  /** Using the folder makes it this version. */
+  targetVersion: number;
+  /** The folder compared, directly in the register folder. */
+  folder: string;
+  /** The project's own folder, back after it was missing, compared with the version this
+   * computer had. `onlyShared` are then the files it lacks, and using it needs an
+   * `AbsentFiles` answer when there are any. */
+  folderReturned: boolean;
+  /** The folder that came back was read in full and is just as this computer had it: it's the
+   * project's folder again and nothing needs choosing. */
+  reconnected: boolean;
+  same: ComparedFile[];
+  /** Added to the folder, unless it came back and they stay removed. */
+  onlyShared: ComparedFile[];
+  /** Stay as they are and become your changes. */
+  onlyHere: ComparedFile[];
+  /** Different on both sides; `theirs` is who shared the compared version. */
+  conflicts: Conflict[];
+  /** At most this much; content found in the folder under any name is copied instead. */
+  downloadBytes: number;
+  /** False when no file in the folder holds anything of the shared version. */
+  inCommon: boolean;
+  /** The kind of project, such as "ableton-live" or "generic". */
+  profile: string;
+  /** Identifies the files the comparison read; using the folder passes it back, so a folder
+   * that changed since is compared again. */
+  shown: string;
+}
+
 export interface ChangePreview {
   /** Version the folder will match afterwards. */
   targetVersion: number;
@@ -233,6 +299,11 @@ export interface NewFolder {
   name: string;
   fileCount: number;
   sizeBytes: number;
+  /** A project whose folder is missing and whose files are all in this folder by name: most
+   * likely that folder, renamed or moved. */
+  missingProject: string | null;
+  /** That project, which can use this folder instead. */
+  missingProjectId: string | null;
 }
 
 /** Files the app moved aside because nobody else had their content. */
@@ -301,7 +372,7 @@ export interface InviteMade {
 export type InvitePart = "code" | "passphrase";
 
 /** Everything a project stores: all its versions and their files. Erasing it frees this. */
-export interface ProjectStorage {
+interface ProjectStorage {
   id: ProjectId;
   name: string;
   inTrash: boolean;
@@ -339,7 +410,7 @@ export interface OwnerAccessReplaced {
 }
 
 export interface Progress {
-  phase: "preparing" | "uploading" | "downloading" | "finishing";
+  phase: "waiting" | "preparing" | "reading" | "uploading" | "downloading" | "finishing";
   doneBytes: number;
   totalBytes: number;
   doneFiles: number;
@@ -387,7 +458,7 @@ export type Notice =
   | { kind: "new-versions"; versions: SharedVersion[] };
 
 /** Where a clicked system notification leads; no register means the list of registers. */
-export interface NoticeTarget {
+interface NoticeTarget {
   register: RegisterId | null;
   project: ProjectId | null;
 }
@@ -408,7 +479,7 @@ export type EngineEvent =
   /** A system notification was clicked. */
   | { type: "show"; target: NoticeTarget };
 
-export type EngineErrorKind =
+type EngineErrorKind =
   | "newer-version-exists"
   | "blocked-by-files"
   | "offline"
@@ -438,6 +509,8 @@ export class EngineError extends Error {
   constructor(
     readonly kind: EngineErrorKind,
     message: string,
+    /** For "blocked-by-files": the files to sort out. */
+    readonly problems: FileProblem[] = [],
   ) {
     super(message);
     this.name = "EngineError";
@@ -488,15 +561,50 @@ export interface Engine {
   getProject(register: RegisterId, project: ProjectId): Promise<ProjectDetail>;
 
   listNewFolders(register: RegisterId): Promise<NewFolder[]>;
+  /** Folders a project whose folder is missing could use under their own name; those holding
+   * its files first. */
+  listFoldersFor(register: RegisterId, project: ProjectId): Promise<NewFolder[]>;
   previewAddProject(register: RegisterId, folderName: string): Promise<SharePreview>;
-  addProject(
+  /** Claims a folder for a new project; it is listed under `adding` until it is shared. */
+  startAdd(register: RegisterId, folderName: string, message: string): Promise<AddingProject>;
+  /** Waits for the adds before it, then shares the folder as version 1. Rejects with kind
+   * "cancelled" when `cancelAdd` stopped it. */
+  continueAdd(
     register: RegisterId,
-    folderName: string,
-    message: string,
+    project: ProjectId,
     onProgress: OnProgress,
   ): Promise<ProjectSummary>;
+  /** Stops an add and forgets it; its folder stays as it is. False when the project was
+   * shared before it could stop. */
+  cancelAdd(register: RegisterId, project: ProjectId): Promise<boolean>;
 
   download(register: RegisterId, project: ProjectId, onProgress: OnProgress): Promise<Applied>;
+  /** For a project not on this computer whose name a folder in the register has: reads every
+   * file and compares the folder with the latest version, changing nothing. For a project whose
+   * folder came back, or with `folder` for one whose folder is missing, compares that folder
+   * with the version this computer had; found as it was, it's the project's folder at once.
+   * Rejects with "cancelled" when `cancelCompare` stopped it. */
+  compareFolder(
+    register: RegisterId,
+    project: ProjectId,
+    folder: string | null,
+    onProgress: OnProgress,
+  ): Promise<FolderComparison>;
+  cancelCompare(register: RegisterId, project: ProjectId): Promise<void>;
+  /** Makes the compared folder the project's folder at `targetVersion`: adds what only the
+   * shared version has and settles the files that differ by `choices` (keep both without an
+   * entry). Its other files stay as your changes. `shown` is the comparison's: a folder that
+   * changed since rejects with "changed-since-compared". */
+  useFolder(
+    register: RegisterId,
+    project: ProjectId,
+    targetVersion: number,
+    shown: string,
+    choices: Record<string, ConflictChoice>,
+    absent: AbsentAnswer | null,
+    folder: string | null,
+    onProgress: OnProgress,
+  ): Promise<Applied>;
 
   previewShare(register: RegisterId, project: ProjectId): Promise<SharePreview>;
   /** Rejects with "newer-version-exists" if someone shared first. */

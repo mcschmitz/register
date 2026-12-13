@@ -7,11 +7,12 @@ use futures::FutureExt;
 use proptest::prelude::*;
 use ulid::Ulid;
 
-use super::apply::CRASH_AFTER;
+use super::apply::{AT_STEP, CRASH_AFTER};
 use super::tests::{add_song, check_out_song, entry, member, no_progress, publish, rel, write};
 use super::*;
 use crate::model::{ContentHash, TrashRetention};
 use crate::scan::Diff;
+use crate::scan::IgnoreRules;
 use crate::store::keys;
 
 /// Every file below `dir` with its content, by `/`-separated path.
@@ -37,18 +38,18 @@ fn contents(dir: &Path) -> BTreeMap<String, String> {
     found
 }
 
-fn project_files(register: &Register) -> BTreeMap<String, String> {
+pub(super) fn project_files(register: &Register) -> BTreeMap<String, String> {
     contents(&register.root().join("Song"))
 }
 
-fn backed_up(register: &Register) -> Vec<String> {
+pub(super) fn backed_up(register: &Register) -> Vec<String> {
     let backups = register.root().join(".register/backups");
     let mut found: Vec<_> = contents(&backups).into_values().collect();
     found.sort();
     found
 }
 
-fn expect(files: &[(&str, &str)]) -> BTreeMap<String, String> {
+pub(super) fn expect(files: &[(&str, &str)]) -> BTreeMap<String, String> {
     (files.iter())
         .map(|(path, content)| ((*path).to_owned(), (*content).to_owned()))
         .collect()
@@ -56,7 +57,7 @@ fn expect(files: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// Publishes exactly these files as version `number` of the Song project, as another
 /// member's app would.
-async fn publish_files(
+pub(super) async fn publish_files(
     register: &Register,
     project: ProjectId,
     number: u64,
@@ -101,7 +102,7 @@ fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn today() -> String {
+pub(super) fn today() -> String {
     Local::now().date_naive().format("%Y-%m-%d").to_string()
 }
 
@@ -972,4 +973,133 @@ async fn names_whose_case_changed_elsewhere_are_renamed_without_losing_files() {
         copy.status(&rules).await.unwrap().state,
         ProjectState::UpToDate
     );
+}
+
+#[tokio::test]
+async fn a_folder_renamed_while_an_update_finishes_stays_missing_and_is_not_shared_empty() {
+    let store = RemoteStore::in_memory();
+    let (_dir, bo) = member("Bo", &store);
+    let rules = IgnoreRules::default();
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(&bo, project, 1, &[("old.wav", "old"), ("stay.wav", "stay")]).await;
+    publish_files(&bo, project, 2, &[("new.wav", "new"), ("stay.wav", "stay")]).await;
+    let mut copy = check_out(&bo, &v1, &[("old.wav", "old"), ("stay.wav", "stay")]).await;
+    let (song, renamed) = (bo.root().join("Song"), bo.root().join("Song 2"));
+    AT_STEP.set(Some(Box::new(move || {
+        if song.join("new.wav").exists() {
+            std::fs::rename(&song, &renamed).unwrap();
+        }
+    })));
+
+    let updated = copy.update(2, &Choices::new(), &rules, &no_progress).await;
+    AT_STEP.set(None);
+
+    assert!(updated.is_ok(), "{updated:?}");
+    assert!(copy.folder_missing().await.unwrap());
+    let shared = copy.publish("emptied", None, &rules, &no_progress).await;
+    assert!(
+        matches!(shared, Err(VersionsError::FolderNotFound(_))),
+        "{shared:?}"
+    );
+    assert_eq!(bo.latest(project).await.unwrap(), Some(2));
+}
+
+#[tokio::test]
+async fn a_changed_file_kept_where_the_newer_version_removed_it_stays_listed_and_is_shared() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(
+        &alex,
+        project,
+        1,
+        &[("Song.als", "set"), ("take.wav.asd", "a")],
+    )
+    .await;
+    publish_files(&alex, project, 2, &[("Song.als", "set")]).await;
+    let mut copy = check_out(&bo, &v1, &[("Song.als", "set"), ("take.wav.asd", "Bo's")]).await;
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+
+    copy.update(2, &Choices::new(), &live, &no_progress)
+        .await
+        .unwrap();
+    drop(copy);
+    let mut copy = bo.working_copy(project).await.unwrap();
+    let status = copy.status(&live).await.unwrap();
+    let published = copy.publish("", None, &live, &no_progress).await.unwrap();
+
+    assert_eq!(status.changes.added, [entry("take.wav.asd", "Bo's")]);
+    let PublishOutcome::Published(v3) = published else {
+        panic!("{published:?}");
+    };
+    assert!(v3.files.contains(&entry("take.wav.asd", "Bo's")));
+}
+
+#[tokio::test]
+async fn a_kept_file_is_tracked_by_its_versions_once_shared_and_not_after_it_is_removed() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(
+        &alex,
+        project,
+        1,
+        &[("Song.als", "set"), ("take.wav.asd", "a")],
+    )
+    .await;
+    publish_files(&alex, project, 2, &[("Song.als", "set")]).await;
+    let mut copy = check_out(&bo, &v1, &[("Song.als", "set"), ("take.wav.asd", "Bo's")]).await;
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+    copy.update(2, &Choices::new(), &live, &no_progress)
+        .await
+        .unwrap();
+    copy.publish("mine", None, &live, &no_progress)
+        .await
+        .unwrap();
+    std::fs::remove_file(bo.root().join("Song/take.wav.asd")).unwrap();
+    copy.publish("gone", None, &live, &no_progress)
+        .await
+        .unwrap();
+
+    write(&bo, "Song/take.wav.asd", "made again by Live");
+    let status = copy.status(&live).await.unwrap();
+
+    assert_eq!(status.state, ProjectState::UpToDate);
+}
+
+#[tokio::test]
+async fn a_kept_file_shared_under_another_letter_case_is_no_longer_kept_once_removed() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let (_bo_dir, bo) = member("Bo", &store);
+    let project = ProjectId(Ulid::new());
+    let v1 = publish_files(
+        &alex,
+        project,
+        1,
+        &[("Song.als", "set"), ("take.wav.asd", "a")],
+    )
+    .await;
+    publish_files(&alex, project, 2, &[("Song.als", "set")]).await;
+    let mut copy = check_out(&bo, &v1, &[("Song.als", "set"), ("take.wav.asd", "Bo's")]).await;
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+    copy.update(2, &Choices::new(), &live, &no_progress)
+        .await
+        .unwrap();
+    let song = bo.root().join("Song");
+    std::fs::rename(song.join("take.wav.asd"), song.join("Take.wav.asd")).unwrap();
+    copy.publish("mine", None, &live, &no_progress)
+        .await
+        .unwrap();
+    std::fs::remove_file(song.join("Take.wav.asd")).unwrap();
+    copy.publish("gone", None, &live, &no_progress)
+        .await
+        .unwrap();
+
+    write(&bo, "Song/Take.wav.asd", "made again by Live");
+    let status = copy.status(&live).await.unwrap();
+
+    assert_eq!(status.state, ProjectState::UpToDate);
 }

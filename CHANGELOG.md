@@ -8,6 +8,61 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+If you use Register 0.1.0, download and install 0.2.0 manually. Version 0.1.0 cannot
+check for updates.
+
+### Added
+
+- Add several projects at once: tick the folders (or all of them), write one note, and share
+  them. Folders whose files need attention first are marked and left out.
+- A user guide with screenshots, an explanation of how Register works, and pages on contributing
+  and on reporting security problems privately.
+- Join with the copy you already have: when a folder with a shared project's name is already in
+  the register, compare it with the shared version and keep what differs. The shared files you
+  lack are added, files that are only yours stay as your changes, and for files that differ you
+  choose what to keep. Nothing changes until you confirm. On the command line: `register compare`.
+- Keep a renamed project folder under its new name: a project whose folder is missing offers
+  *Use another folder*, and *Add projects* offers a folder holding such a project's files to
+  that project. The folder is checked against the version you had first, and nothing in it is
+  sent; only this computer's folder is called differently, everyone else still sees the
+  project's name. On the command line: `register compare PROJECT --folder NAME`.
+
+### Changed
+
+- A file that is already part of a shared version stays part of the project when the project
+  becomes a kind whose extra files Register normally leaves out, for example once a Live Set is
+  added to a folder that holds Live's analysis files. Before, such files showed as removed and
+  the next version left them out.
+- The macOS installer now says it needs macOS 12 or later, the oldest version whose web view
+  Register's window is built for. Before, it offered to install on macOS 10.13.
+- Adding projects, sharing changes, getting the latest version and restoring no longer keep a
+  window open. Each project shows its progress in the list and on its page, with what is left
+  and, once known, about how long it takes. New projects are sent one after another, each can be
+  cancelled without touching its folder, and one that stopped part way (Register closed, the
+  connection lost) can be continued without sending its files again. When something fails, the
+  project's page says so and offers to try again.
+- Register is free software now, published under the GNU General Public License, version 3.
+
+### Fixed
+
+- When one person removes a file and another changes it, the choices now explain which
+  file stays, what keeps its name and when a backup is made.
+- Renaming, moving or deleting a downloaded project's folder no longer stops the whole project
+  list from loading. That project now shows *Folder missing*, explains what happened and offers
+  to download it again; giving the folder its old name back picks it up again. *Add projects*
+  says when a folder holds the files of such a project. Nothing is shared, changed or announced
+  to others because a folder went missing.
+- A folder that turns up again under a missing project's name with other files is no longer
+  taken as the project's folder with your changes, which could have removed shared files for
+  everyone. The project shows *Folder is back*, and nothing is shared from it until you compare
+  the folder with the version you had and choose whether the files it lacks come back or stay
+  removed. A folder back just as it was picks the project up again by itself, as before. On the
+  command line, `register compare PROJECT` shows the comparison with a code for the missing
+  files, and `register compare PROJECT --use --absent bring-back --missing CODE` (or
+  `--absent keep-removed`) carries it out for exactly those files.
+
 ## [0.1.0] - 2026-12-10
 
 First version, for trying out with people you trust and projects you have another copy of.
@@ -45,5 +100,6 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.1.0...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mcschmitz/register/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mcschmitz/register/releases/tag/v0.1.0

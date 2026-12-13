@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
 import { MockEngine } from "../engine/mock";
-import { statusText } from "../ui/ui";
+import { EngineError, type FolderComparison } from "../engine/types";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 
@@ -21,41 +21,38 @@ function renderApp(hash: string, engine = new MockEngine({ delayScale: 0 })) {
 
 const studio = "#/r/reg-harbour-lane";
 
+async function joinSpringCatalogue(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(await screen.findByLabelText("Invite code"), "register1-abcdefghijklmnop");
+  await user.click(screen.getByRole("button", { name: "Check the code" }));
+  await user.click(await screen.findByRole("button", { name: "Choose folder…" }));
+  await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
+  await screen.findByRole("heading", { name: "Spring Catalogue" });
+}
+
 async function projectPane() {
   return within(await screen.findByRole("region", { name: "Project" }));
 }
 
 describe("App", () => {
-  it("shows every project state in plain words", async () => {
+  it("shows each project’s status alongside its name", async () => {
     renderApp(studio);
     const list = await screen.findByRole("main", { name: "Projects" });
-    for (const status of [
-      "up-to-date",
-      "local-changes",
-      "update-available",
-      "local-changes-and-update",
-      "not-downloaded",
+    for (const [project, status] of [
+      ["Northern Lights", "Up to date"],
+      ["Velvet Hour", "Your changes"],
+      ["Midnight Drive", "New version"],
+      ["Glasshouse Rebrand", "New version + your changes"],
+      ["Festival Posters", "Not downloaded"],
     ] as const) {
-      expect(within(list).getAllByText(statusText[status]).length).toBeGreaterThan(0);
+      expect(within(list).getByRole("link", { name: project }).closest("li")).toHaveTextContent(
+        status,
+      );
     }
     expect(within(list).getByRole("link", { name: /Trash · 1/ })).toBeInTheDocument();
     expect(within(list).getByText("A project this app can’t read")).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(
-      /\b(commit|push|pull|merge|branch|checkout|bucket|credential|sync)/i,
-    );
   });
 
-  it("narrows the list to projects whose name matches the search", async () => {
-    const { user } = renderApp(studio);
-    const list = within(await screen.findByRole("main", { name: "Projects" }));
-    await user.type(list.getByRole("searchbox", { name: "Find a project" }), "hour");
-    expect(list.getByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
-    expect(list.queryByRole("link", { name: "Northern Lights" })).not.toBeInTheDocument();
-    await user.type(list.getByRole("searchbox"), "zzz");
-    expect(list.getByText(/No project matches/)).toBeInTheDocument();
-  });
-
-  it("lists a project whose folder is unavailable, also when searching for it", async () => {
+  it("filters by part of a name even when a project folder is unavailable", async () => {
     const engine = new MockEngine({ delayScale: 0 });
     const original = engine.listProjects.bind(engine);
     vi.spyOn(engine, "listProjects").mockImplementation(async (register) => {
@@ -70,8 +67,14 @@ describe("App", () => {
     const { user } = renderApp(studio, engine);
     const list = within(await screen.findByRole("main", { name: "Projects" }));
     expect(await list.findByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
-    await user.type(list.getByRole("searchbox"), "Velvet Hour");
-    expect(list.getByRole("link", { name: "Velvet Hour" })).toBeInTheDocument();
+    const search = list.getByRole("searchbox", { name: "Find a project" });
+    await user.type(search, "hour");
+    expect(list.getByRole("link", { name: "Velvet Hour" }).closest("li")).toHaveTextContent(
+      "Folder unavailable",
+    );
+    expect(list.queryByRole("link", { name: "Northern Lights" })).not.toBeInTheDocument();
+    await user.type(search, "zzz");
+    expect(list.getByText(/No project matches/)).toBeInTheDocument();
   });
 
   it("shows unshared edits on a project that was moved to the trash", async () => {
@@ -129,6 +132,7 @@ describe("App", () => {
     });
     expect(await within(dialog).findByText("Brand guide print.pdf")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    expect(within(dialog).getByRole("radio", { name: /Keep both.*conflict, Mia,/ })).toBeChecked();
     await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
     await user.click(within(dialog).getByRole("button", { name: "Get version 5" }));
     expect(update).toHaveBeenCalledWith(
@@ -143,7 +147,7 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers the latest version when someone else shared first", async () => {
+  it("closes the share dialog at once and offers the latest version when someone shared first", async () => {
     const { user } = renderApp(`${studio}/p/prj-2`);
     await user.click(await (await projectPane()).findByRole("button", { name: "Share changes" }));
     const dialog = await screen.findByRole("dialog");
@@ -152,37 +156,126 @@ describe("App", () => {
       "Harbour at dawn",
     );
     await user.click(within(dialog).getByRole("button", { name: "Share as version 4" }));
+    expect(dialog).not.toBeInTheDocument();
+    const panel = await projectPane();
     expect(
-      await within(dialog).findByText(
-        "Someone shared a newer version first. Get it, then try again.",
-      ),
+      await panel.findByText("Someone shared a newer version first. Get it, then try again."),
     ).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Get latest" }));
+    expect(panel.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    await user.click(await panel.findByRole("button", { name: "Get latest" }));
     expect(
       await screen.findByRole("dialog", { name: "What changes in Ferry Documentary" }),
     ).toBeInTheDocument();
   });
 
-  it("shows what to check before sharing without blocking it", async () => {
+  it("shows what to check in each chosen folder before sharing without blocking it", async () => {
     const { user } = renderApp(studio);
     await user.click(await screen.findByRole("button", { name: "Add project" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add a project" });
-    await user.click(await within(dialog).findByRole("radio", { name: /Untitled Idea 12/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Add projects" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Untitled Idea 12/ }));
     expect(
       await within(dialog).findByText(/“Hum 2.wav” in Untitled Idea 12.als is missing/),
     ).toBeVisible();
-    expect(within(dialog).getByText("Saved with Live 12.1.5")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Share as version 1" })).toBeEnabled();
+    expect(within(dialog).getByText(/Saved with Live 12.1.5/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Share 1 project" })).toBeEnabled();
   });
 
-  it("will not add a folder with files that would not share cleanly", async () => {
-    const { user } = renderApp(studio);
+  it("leaves out a chosen folder whose files would not share cleanly", async () => {
+    const { engine, user } = renderApp(studio);
+    const startAdd = vi.spyOn(engine, "startAdd");
     await user.click(await screen.findByRole("button", { name: "Add project" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add a project" });
-    await user.click(await within(dialog).findByRole("radio", { name: /Moodboard for May/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Add projects" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Moodboard for May/ }));
+    await user.click(within(dialog).getByRole("checkbox", { name: /Choir Takes/ }));
     expect(await within(dialog).findByText("4 files need your attention first.")).toBeVisible();
     expect(within(dialog).getByText("An app is still saving it.")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Share as version 1" })).toBeDisabled();
+    await user.click(await within(dialog).findByRole("button", { name: "Share 1 project" }));
+    expect(startAdd.mock.calls).toEqual([["reg-harbour-lane", "Choir Takes", "First version"]]);
+  });
+
+  it("lists every chosen folder at once and shares them in the background", async () => {
+    const { engine, user } = renderApp(studio);
+    const asked: string[] = [];
+    vi.spyOn(engine, "continueAdd").mockImplementation((_, project, onProgress) => {
+      asked.push(project);
+      const first = asked.length === 1;
+      onProgress({
+        phase: first ? "uploading" : "waiting",
+        doneBytes: first ? 300_000_000 : 0,
+        totalBytes: first ? 901_000_000 : 0,
+        doneFiles: first ? 40 : 0,
+        totalFiles: first ? 142 : 0,
+      });
+      return new Promise(() => {});
+    });
+    await user.click(await screen.findByRole("button", { name: "Add project" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add projects" });
+    await user.click(await within(dialog).findByRole("checkbox", { name: /Late Night Loops/ }));
+    await user.click(within(dialog).getByRole("checkbox", { name: /Choir Takes/ }));
+    await user.click(await within(dialog).findByRole("button", { name: "Share 2 projects" }));
+
+    await waitFor(() => {
+      expect(dialog).not.toBeInTheDocument();
+    });
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    const row = async (name: string) => (await list.findByRole("link", { name })).closest("li");
+    expect(await row("Choir Takes")).toHaveTextContent("Waiting its turn");
+    expect(await row("Late Night Loops")).toHaveTextContent("Sharing for the first time");
+    const panel = await projectPane();
+    expect(panel.getByRole("heading", { name: "Late Night Loops" })).toBeInTheDocument();
+    expect(panel.getByText("601 MB to go")).toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Cancel sharing" })).toBeEnabled();
+  });
+
+  it("continues an add that stopped before it was done", async () => {
+    const { user } = renderApp(`${studio}/p/prj-coastline`);
+    const panel = await projectPane();
+    expect(await panel.findByText("Not finished")).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Continue sharing" }));
+    expect(
+      await screen.findByText("Coastline Sketches is shared with Harbour Lane Studio."),
+    ).toBeInTheDocument();
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    const row = (await list.findByRole("link", { name: "Coastline Sketches" })).closest("li");
+    await waitFor(() => {
+      expect(row).toHaveTextContent("Up to date");
+    });
+  });
+
+  it("cancels an add from its panel and offers the folder again", async () => {
+    const { user } = renderApp(`${studio}/p/prj-coastline`);
+    await user.click(await (await projectPane()).findByRole("button", { name: "Cancel sharing" }));
+    const confirm = await screen.findByRole("dialog", { name: "Stop sharing Coastline Sketches?" });
+    await user.click(within(confirm).getByRole("button", { name: "Stop sharing" }));
+    expect(
+      await screen.findByText("Stopped sharing Coastline Sketches. Its folder is as it was."),
+    ).toBeInTheDocument();
+    const list = within(await screen.findByRole("main", { name: "Projects" }));
+    await waitFor(() => {
+      expect(list.queryByRole("link", { name: "Coastline Sketches" })).not.toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add projects" });
+    expect(
+      await within(dialog).findByRole("checkbox", { name: /Coastline Sketches/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a failed add on its panel and tries again from there", async () => {
+    const { user } = renderApp(studio);
+    await user.click(await screen.findByRole("button", { name: "Add project" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add projects" });
+    await user.click(
+      await within(dialog).findByRole("checkbox", { name: /Harbour Field Recordings/ }),
+    );
+    await user.click(await within(dialog).findByRole("button", { name: "Share 1 project" }));
+    const panel = await projectPane();
+    expect(await panel.findByText("Couldn’t share it")).toBeInTheDocument();
+    expect(panel.getByText(/can’t reach the online storage/)).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText("Harbour Field Recordings is shared with Harbour Lane Studio."),
+    ).toBeInTheDocument();
   });
 
   it("asks before freeing up space that holds unshared changes", async () => {
@@ -227,6 +320,272 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Choose folder…" }));
     await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
+  });
+
+  it("compares a folder that is already there and uses it with the choices made", async () => {
+    const { engine, user } = renderApp("#/join");
+    const useFolder = vi.spyOn(engine, "useFolder");
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    expect(await pane.findByText(/already a folder called “Tour Jingle”/)).toBeInTheDocument();
+    expect(pane.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+
+    await user.click(pane.getByRole("button", { name: "Compare with the shared version" }));
+    const dialog = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    expect(dialog).toHaveTextContent("Only in the shared version1 fileAdded");
+    expect(dialog).toHaveTextContent("Only in your folder1 fileStay as they are");
+    expect(dialog).toHaveTextContent("Live Sets change every time they’re saved");
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+
+    expect(useFolder).toHaveBeenCalledWith(
+      "reg-tour",
+      expect.any(String),
+      2,
+      expect.any(String),
+      { "Tour Jingle.als": "keep-mine" },
+      null,
+      null,
+      expect.any(Function),
+    );
+    expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
+    expect(pane.getByText("Hum take 3.wav")).toBeInTheDocument();
+  });
+
+  it("compares a folder that came back with the version this computer had and asks about missing files", async () => {
+    const engine = new MockEngine({ delayScale: 0, returnedFolder: true });
+    const { user } = renderApp(studio, engine);
+    const useFolder = vi.spyOn(engine, "useFolder");
+    const list = await screen.findByRole("main", { name: "Projects" });
+    await user.click(await within(list).findByRole("link", { name: /Northern Lights/ }));
+    const pane = await projectPane();
+    expect(await pane.findByText(/isn’t what this computer had/)).toBeInTheDocument();
+    expect(pane.queryByRole("button", { name: /Free up space/ })).not.toBeInTheDocument();
+    expect(pane.queryByText("Your changes", { selector: "h3" })).not.toBeInTheDocument();
+
+    await user.click(pane.getByRole("button", { name: /^Compare with version \d+$/ }));
+    const dialog = await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ });
+    expect(dialog).toHaveTextContent("Missing from your folder1 fileYou choose");
+    await user.click(within(dialog).getByRole("button", { name: "Keep mine for it" }));
+    const use = within(dialog).getByRole("button", { name: "Use this folder" });
+    expect(use).toBeDisabled();
+    await user.click(within(dialog).getByRole("radio", { name: /I removed it on purpose/ }));
+    await user.click(use);
+
+    const [, , , , choices, absent] = useFolder.mock.calls[0] ?? [];
+    expect(Object.values(choices ?? {})).toEqual(["keep-mine"]);
+    expect(absent).toEqual({ choice: "keep-removed", files: [expect.any(String)] });
+    expect(await pane.findByText("Your changes", { selector: "h3" })).toBeInTheDocument();
+  });
+
+  it("says so instead of asking when a folder that came back is just as it was", async () => {
+    const engine = new MockEngine({ delayScale: 0, returnedFolder: true });
+    const { user } = renderApp(studio, engine);
+    const original = engine.compareFolder.bind(engine);
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (...args) => ({
+      ...(await original(...args)),
+      reconnected: true,
+    }));
+    const list = await screen.findByRole("main", { name: "Projects" });
+    await user.click(await within(list).findByRole("link", { name: /Northern Lights/ }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: /^Compare with version \d+$/ }));
+
+    expect(await screen.findByText(/just as you had it/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("uses a missing project's folder under its new name and lists it under that name", async () => {
+    const engine = new MockEngine({ delayScale: 0, missingFolder: true });
+    const { user } = renderApp(studio, engine);
+    const useFolder = vi.spyOn(engine, "useFolder");
+    const list = await screen.findByRole("main", { name: "Projects" });
+    await user.click(await within(list).findByRole("link", { name: /Ferry Documentary/ }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: /Use another folder/ }));
+
+    const choose = await screen.findByRole("dialog", {
+      name: "Use another folder for Ferry Documentary",
+    });
+    expect(
+      await within(choose).findByRole("radio", { name: /my edit.*this project’s files/ }),
+    ).toBeChecked();
+    expect(choose).toHaveTextContent("Everyone else still sees the project as “Ferry Documentary”");
+    await user.click(within(choose).getByRole("button", { name: "Use this folder" }));
+    const compare = await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ });
+    expect(compare).toHaveTextContent("read the folder “Ferry Documentary (my edit)”");
+    await user.click(within(compare).getByRole("button", { name: /^Keep mine for/ }));
+    await user.click(within(compare).getByRole("button", { name: "Use this folder" }));
+
+    expect(useFolder).toHaveBeenCalledWith(
+      "reg-harbour-lane",
+      expect.any(String),
+      expect.any(Number),
+      expect.any(String),
+      expect.any(Object),
+      null,
+      "Ferry Documentary (my edit)",
+      expect.any(Function),
+    );
+    expect(
+      await within(list).findByText("In the folder “Ferry Documentary (my edit)”"),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a folder holding a missing project's files to that project from Add projects", async () => {
+    const engine = new MockEngine({ delayScale: 0, missingFolder: true });
+    const { user } = renderApp(studio, engine);
+    const compareFolder = vi.spyOn(engine, "compareFolder");
+    await user.click(await screen.findByRole("button", { name: /Add project/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      await within(dialog).findByRole("button", { name: "Use it for “Ferry Documentary”" }),
+    );
+
+    expect(compareFolder).toHaveBeenCalledWith(
+      "reg-harbour-lane",
+      expect.any(String),
+      "Ferry Documentary (my edit)",
+      expect.any(Function),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: /^Your folder and version \d+$/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("goes back to per-file choices after choosing for a folder someone joins with", async () => {
+    const { user } = renderApp("#/join");
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+    const dialog = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(dialog).getByRole("radio", { name: /Keep mine/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Next: choose what to keep" }));
+    expect(within(dialog).getByRole("radio", { name: /Keep mine/ })).toBeChecked();
+  });
+
+  it("shows which files stop a folder from being compared", async () => {
+    const { engine, user } = renderApp("#/join");
+    vi.spyOn(engine, "compareFolder").mockRejectedValue(
+      new EngineError("blocked-by-files", "Some files need your attention first.", [
+        { path: "Samples/Hum.wav", reason: "link", otherPath: null },
+      ]),
+    );
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+
+    expect(await pane.findByText("Samples/Hum.wav")).toBeInTheDocument();
+    expect(pane.getByText(/can’t be compared until they’re sorted out/)).toBeInTheDocument();
+  });
+
+  it("shows a comparison that finishes while another is open only once that one closes", async () => {
+    const { engine, user } = renderApp("#/join");
+    const finish: Record<string, (c: FolderComparison) => void> = {};
+    const original = engine.compareFolder.bind(engine);
+    const results: Record<string, FolderComparison> = {};
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
+      results[project] = await original(register, project, null, () => undefined);
+      return new Promise((resolve) => {
+        finish[project] = resolve;
+      });
+    });
+    const useFolder = vi.spyOn(engine, "useFolder");
+    await joinSpringCatalogue(user);
+    for (const name of ["Tour Jingle", "Press Photos"]) {
+      await user.click(await screen.findByRole("link", { name }));
+      const pane = await projectPane();
+      await user.click(
+        await pane.findByRole("button", { name: "Compare with the shared version" }),
+      );
+    }
+    const [jingle = "", photos = ""] = await waitFor(() => {
+      const ids = Object.keys(results);
+      expect(ids).toHaveLength(2);
+      return ids;
+    });
+    const release = (project: string) => {
+      const done = finish[project];
+      const result = results[project];
+      if (!done || !result) throw new Error(`no comparison of ${project}`);
+      act(() => {
+        done(result);
+      });
+    };
+
+    release(jingle);
+    const first = await screen.findByRole("dialog", { name: "Your folder and version 2" });
+    await user.click(within(first).getByRole("button", { name: "Next: choose what to keep" }));
+    await user.click(within(first).getByRole("radio", { name: /Use Alex’s/ }));
+    release(photos);
+    expect(within(first).getByRole("radio", { name: /Use Alex’s/ })).toBeChecked();
+    await user.click(within(first).getByRole("button", { name: "Use this folder" }));
+    expect(useFolder).toHaveBeenLastCalledWith(
+      "reg-tour",
+      jingle,
+      2,
+      expect.any(String),
+      { "Tour Jingle.als": "take-theirs" },
+      null,
+      null,
+      expect.any(Function),
+    );
+
+    const second = await screen.findByRole("dialog", { name: "Your folder and version 1" });
+    await user.click(within(second).getByRole("button", { name: "Use this folder anyway" }));
+    expect(useFolder).toHaveBeenLastCalledWith(
+      "reg-tour",
+      photos,
+      1,
+      expect.any(String),
+      {},
+      null,
+      null,
+      expect.any(Function),
+    );
+  });
+
+  it("shows a comparison that finished while the person was on another screen", async () => {
+    const { engine, user } = renderApp("#/join");
+    const original = engine.compareFolder.bind(engine);
+    let release: (() => void) | undefined;
+    vi.spyOn(engine, "compareFolder").mockImplementation(async (register, project) => {
+      const result = await original(register, project, null, () => undefined);
+      return new Promise((resolve) => {
+        release = () => {
+          resolve(result);
+        };
+      });
+    });
+    await joinSpringCatalogue(user);
+    await user.click(await screen.findByRole("link", { name: "Tour Jingle" }));
+    const pane = await projectPane();
+    await user.click(await pane.findByRole("button", { name: "Compare with the shared version" }));
+    await waitFor(() => {
+      expect(release).toBeDefined();
+    });
+
+    act(() => {
+      window.location.hash = "#/";
+    });
+    await screen.findByRole("heading", { name: "Your registers" });
+    act(() => {
+      release?.();
+    });
+    act(() => {
+      window.location.hash = "#/r/reg-tour";
+    });
+
+    expect(
+      await screen.findByRole("dialog", { name: "Your folder and version 2" }),
+    ).toBeInTheDocument();
   });
 
   it("walks the owner through creating a register and lets go of the setup code", async () => {

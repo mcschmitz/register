@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use super::view::FileProblem;
 use crate::access::{AccessError, InviteError};
 use crate::maintenance::MaintenanceError;
+use crate::model::RelPath;
 use crate::provision::{BucketProblem, ProvisionError, SetupCodeError};
 use crate::store::StoreError;
 use crate::versions::VersionsError;
@@ -92,7 +93,10 @@ pub enum Error {
     ProviderFailed,
     #[error("the project does not exist in the register")]
     ProjectNotFound,
-    #[error("there is no folder {0:?} in the register")]
+    #[error(
+        "there is no folder {0:?} in the register; if it was renamed or moved, give it its old \
+         name back inside the register folder"
+    )]
     FolderNotFound(String),
     #[error("{name:?} cannot be used as a project folder: {reason}")]
     InvalidFolderName { name: String, reason: String },
@@ -127,6 +131,24 @@ pub enum Error {
     OlderThanLocal { to: u64, checked_out: u64 },
     #[error("there is already a folder {0:?} with other files in it")]
     FolderNotEmpty(String),
+    /// A choice names a path that is not different in the compared folder.
+    #[error("{0:?} is not one of the files that differ; compare the folder again")]
+    ChoiceNotCompared(RelPath),
+    #[error(
+        "the folder {0:?} is back but differs from the version on this computer; compare it \
+         with that version first"
+    )]
+    FolderReturned(String),
+    #[error("the project's folder is there, so it cannot be given another one")]
+    FolderNotMissing,
+    #[error("choose whether the files the folder lacks come back or stay removed")]
+    AbsentFilesNotChosen,
+    #[error("the files the folder lacks changed since it was compared; compare it again")]
+    AbsentFilesChanged,
+    #[error("the folder {0:?} changed after it was compared; compare it again")]
+    ChangedSinceCompared(String),
+    #[error("the folder was compared with another version; compare it again")]
+    ComparedWithOtherVersion,
     #[error("the project has changes that are not shared")]
     UnsharedChanges,
     /// `path` is relative to the register folder.
@@ -156,6 +178,8 @@ pub enum Error {
     NewerVersionFormat { number: u64 },
     #[error("the project's record on this computer could not be read")]
     LocalRecordDamaged,
+    #[error("it was cancelled before anything on this computer changed")]
+    Cancelled,
     #[error("a file on this computer could not be read or written: {0}")]
     Io(#[from] io::Error),
 }
@@ -251,6 +275,13 @@ impl From<VersionsError> for Error {
             E::AlreadyDownloaded => Self::AlreadyDownloaded,
             E::OlderThanCheckedOut { to, checked_out } => Self::OlderThanLocal { to, checked_out },
             E::FolderInUse(folder) => Self::FolderNotEmpty(folder),
+            E::NotCompared(path) => Self::ChoiceNotCompared(path),
+            E::FolderReturned(folder) => Self::FolderReturned(folder),
+            E::AbsentNotChosen => Self::AbsentFilesNotChosen,
+            E::FolderNotMissing => Self::FolderNotMissing,
+            E::AbsentChanged => Self::AbsentFilesChanged,
+            E::ChangedSinceCompared(folder) => Self::ChangedSinceCompared(folder),
+            E::ComparedWithOtherVersion => Self::ComparedWithOtherVersion,
             E::UnpublishedChanges => Self::UnsharedChanges,
             E::CannotChangeFile { path, source } => Self::FileInUse { path, source },
             E::Link(path) => Self::Link(path),
@@ -258,6 +289,7 @@ impl From<VersionsError> for Error {
             E::DamagedVersion { number, reason, .. } => Self::DamagedVersion { number, reason },
             E::UnsupportedFormat { number, .. } => Self::NewerVersionFormat { number },
             E::DamagedState(_) => Self::LocalRecordDamaged,
+            E::Cancelled => Self::Cancelled,
             E::Store(e) => e.into(),
             E::Io(e) => Self::Io(e),
         }

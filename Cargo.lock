@@ -3850,9 +3850,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "elliptic-curve",
@@ -4490,7 +4490,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "register-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "register-core",
@@ -4503,7 +4503,7 @@ dependencies = [
 
 [[package]]
 name = "register-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "age",
  "async-trait",
@@ -4534,7 +4534,7 @@ dependencies = [
 
 [[package]]
 name = "register-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",

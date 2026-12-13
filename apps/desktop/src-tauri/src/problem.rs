@@ -1,4 +1,4 @@
-use register_core::engine::{Error, InviteError, SetupCodeError};
+use register_core::engine::{Error, FileProblem, InviteError, SetupCodeError};
 use serde::Serialize;
 
 /// What the window shows when something fails: a stable `kind` for the interface to react to,
@@ -7,6 +7,9 @@ use serde::Serialize;
 pub struct Problem {
     pub kind: &'static str,
     pub message: String,
+    /// For "blocked-by-files": the files to sort out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<FileProblem>,
 }
 
 impl Problem {
@@ -14,6 +17,7 @@ impl Problem {
         Self {
             kind,
             message: message.into(),
+            problems: Vec::new(),
         }
     }
 
@@ -50,6 +54,10 @@ impl Problem {
 impl From<Error> for Problem {
     fn from(error: Error) -> Self {
         use Error as E;
+        let problems = match &error {
+            E::BlockedByFiles(problems) => problems.clone(),
+            _ => Vec::new(),
+        };
         let (kind, message) = match error {
             E::NotARegister(_) => (
                 "not-a-register",
@@ -227,8 +235,8 @@ impl From<Error> for Problem {
             E::FolderNotFound(folder) => (
                 "folder-not-found",
                 format!(
-                    "There’s no folder “{folder}” in the register anymore. If you renamed or \
-                     moved it, choose it again."
+                    "There’s no folder “{folder}” in the register folder anymore. If it was \
+                     renamed or moved, give it its old name back inside the register folder."
                 ),
             ),
             E::InvalidFolderName { name, reason } => (
@@ -301,12 +309,47 @@ impl From<Error> for Problem {
                      To go back to version {to}, restore it."
                 ),
             ),
+            E::ChoiceNotCompared(_) => (
+                "choice-not-compared",
+                "Your choices don’t match this folder any more. Compare it again.".to_owned(),
+            ),
             E::FolderNotEmpty(folder) => (
                 "folder-not-empty",
                 format!(
-                    "There’s already a folder “{folder}” with other files in it. Rename or move \
-                     that folder, then try again."
+                    "There’s already a folder “{folder}” with other files in it. Compare it with \
+                     the shared version on the project’s page, or rename that folder and try \
+                     again."
                 ),
+            ),
+            E::FolderReturned(folder) => (
+                "folder-returned",
+                format!(
+                    "The folder “{folder}” is back, but it isn’t what this computer had. Compare \
+                     it on the project’s page first."
+                ),
+            ),
+            E::FolderNotMissing => (
+                "folder-not-missing",
+                "This project’s folder is there, so it keeps that one.".to_owned(),
+            ),
+            E::ChangedSinceCompared(folder) => (
+                "changed-since-compared",
+                format!("The folder “{folder}” changed after it was compared. Compare it again."),
+            ),
+            E::AbsentFilesChanged => (
+                "absent-files-changed",
+                "The files missing from the folder changed since it was compared. Compare it \
+                 again."
+                    .to_owned(),
+            ),
+            E::AbsentFilesNotChosen => (
+                "absent-files-not-chosen",
+                "Choose whether the files missing from the folder come back or stay removed."
+                    .to_owned(),
+            ),
+            E::ComparedWithOtherVersion => (
+                "compared-with-other-version",
+                "The folder was compared with another version. Compare it again.".to_owned(),
             ),
             E::UnsharedChanges => (
                 "unshared-changes",
@@ -356,6 +399,10 @@ impl From<Error> for Problem {
                      Register to use it."
                 ),
             ),
+            E::Cancelled => (
+                "cancelled",
+                "This was stopped before anything changed. The folder is as it was.".to_owned(),
+            ),
             E::LocalRecordDamaged => (
                 "damaged",
                 "Register’s notes about this project on this computer can’t be read. Free up \
@@ -370,7 +417,11 @@ impl From<Error> for Problem {
                 ),
             ),
         };
-        Self { kind, message }
+        Self {
+            kind,
+            message,
+            problems,
+        }
     }
 }
 

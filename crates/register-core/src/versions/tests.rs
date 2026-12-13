@@ -9,6 +9,7 @@ use ulid::Ulid;
 use super::*;
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, MemberId, TrashRetention};
+use crate::scan::IgnoreRules;
 use crate::scan::{Scan, ScanCache};
 use crate::store::{Transferred, keys};
 
@@ -179,6 +180,25 @@ async fn interrupted_publish_is_settled_when_the_project_is_next_opened() {
     );
     let stored = state::load(alex.root(), project).await.unwrap().unwrap();
     assert_eq!(stored.publishing, None);
+}
+
+#[tokio::test]
+async fn files_of_the_checked_out_version_stay_listed_when_a_rule_would_ignore_them() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    write(&alex, "Song/take.wav", "take");
+    write(&alex, "Song/take.wav.asd", "analysis");
+    let v1 = (alex.add_project("Song", "first", &IgnoreRules::default(), &no_progress))
+        .await
+        .unwrap();
+    write(&alex, "Song/kick.wav.asd", "new analysis");
+    let live = IgnoreRules::new(["*.asd"]).unwrap();
+
+    let mut copy = alex.working_copy(v1.project).await.unwrap();
+    let status = copy.status(&live).await.unwrap();
+
+    assert_eq!(status.state, ProjectState::UpToDate);
+    assert_eq!(status.changes, crate::scan::Diff::default());
 }
 
 #[tokio::test]

@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview, InviteDetails, Member,
-    MemberId, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register,
-    RegisterId, RegisterInfo, RelPath, Restored, SharePreview, StagedContent, Storage,
-    StorageProvider, StorageSetup, StorageUsage, TrashRetention, VersionInfo,
+    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
+    FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail,
+    ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored,
+    Settled, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
+    TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -237,6 +238,15 @@ pub async fn list_new_folders(
 }
 
 #[tauri::command]
+pub async fn list_folders_for(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<Vec<NewFolder>> {
+    Ok(registers.get(register)?.folders_for(project).await?)
+}
+
+#[tauri::command]
 pub async fn preview_add(
     registers: State<'_, Registers>,
     register: RegisterId,
@@ -245,19 +255,43 @@ pub async fn preview_add(
     Ok(registers.get(register)?.preview_add(&folder).await?)
 }
 
+/// Claims a folder for a new project; `continue_add` shares it.
 #[tauri::command]
-pub async fn add_project(
+pub async fn start_add(
     registers: State<'_, Registers>,
     register: RegisterId,
     folder: String,
     message: String,
+) -> Answer<AddingProject> {
+    Ok(registers
+        .get(register)?
+        .start_add(&folder, &message)
+        .await?)
+}
+
+/// Waits for the adds before it, then shares the folder as version 1.
+#[tauri::command]
+pub async fn continue_add(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
     on_progress: Channel<Progress>,
 ) -> Answer<ProjectSummary> {
     let open = registers.get(register)?;
     let progress = reporter(&on_progress);
-    let added = open.add(&folder, &message, &|p| progress.report(p)).await?;
+    let added = open.continue_add(project, &|p| progress.report(p)).await?;
     registers.check(register, added.id);
     Ok(added)
+}
+
+/// False when the project was shared before the add could stop.
+#[tauri::command]
+pub async fn cancel_add(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<bool> {
+    Ok(registers.get(register)?.cancel_add(project).await?)
 }
 
 #[tauri::command]
@@ -272,6 +306,51 @@ pub async fn download(
     let applied = open.download(project, &|p| progress.report(p)).await?;
     registers.check(register, project);
     Ok(applied)
+}
+
+/// Fails with the kind "cancelled" once `cancel_compare` stopped it.
+#[tauri::command]
+pub async fn compare_folder(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    folder: Option<String>,
+    on_progress: Channel<Progress>,
+) -> Answer<FolderComparison> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let report = |p| progress.report(p);
+    let compared = (open.compare_folder(project, folder.as_deref(), &report)).await;
+    if compared.as_ref().is_ok_and(|compared| compared.reconnected) {
+        registers.check(register, project);
+    }
+    Ok(compared?)
+}
+
+#[tauri::command]
+pub fn cancel_compare(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+) -> Answer<()> {
+    registers.get(register)?.cancel_compare(project);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn use_folder(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    project: ProjectId,
+    settled: Settled,
+    on_progress: Channel<Progress>,
+) -> Answer<Applied> {
+    let open = registers.get(register)?;
+    let progress = reporter(&on_progress);
+    let report = |p| progress.report(p);
+    let applied = open.use_folder(project, settled, &report).await;
+    registers.check(register, project);
+    Ok(applied?)
 }
 
 #[tauri::command]

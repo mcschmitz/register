@@ -1,5 +1,10 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use unicode_normalization::UnicodeNormalization;
+
+use crate::model::RelPath;
 
 /// Files the operating system or other apps leave behind, plus Register's own folder.
 const BUILT_IN: &[&str] = &[
@@ -31,8 +36,20 @@ const BUILT_IN: &[&str] = &[
 /// Patterns are globs matched without regard to case. A pattern without `/` matches a file or
 /// folder name at any depth; one with `/` matches the path from the project folder. A trailing
 /// `/` restricts the pattern to folders. Everything inside an ignored folder is ignored.
+///
+/// Supplied patterns never hide a tracked path, or a folder on the way to one: a file that is
+/// part of a version stays visible when a profile that ignores it applies later.
 #[derive(Clone, Debug)]
 pub struct IgnoreRules {
+    built_in: Patterns,
+    supplied: Patterns,
+    /// NFC paths and the folders they are in, lowercased as the update plan compares paths, so
+    /// that a name differing only by case is listed too and reported as clashing.
+    tracked: Arc<HashSet<String>>,
+}
+
+#[derive(Clone, Debug)]
+struct Patterns {
     names: GlobSet,
     folder_names: GlobSet,
     paths: GlobSet,
@@ -52,16 +69,51 @@ impl IgnoreRules {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut names = GlobSetBuilder::new();
-        let mut folder_names = GlobSetBuilder::new();
-        let mut paths = GlobSetBuilder::new();
-        let mut folder_paths = GlobSetBuilder::new();
         let built_in = BUILT_IN
             .iter()
             .map(|p| (*p).to_owned())
             .chain([format!("{}*", crate::store::DOWNLOAD_TEMP_PREFIX)]);
-        let supplied = patterns.into_iter().map(|p| p.as_ref().to_owned());
-        for pattern in built_in.chain(supplied) {
+        Ok(Self {
+            built_in: Patterns::new(built_in)?,
+            supplied: Patterns::new(patterns.into_iter().map(|p| p.as_ref().to_owned()))?,
+            tracked: Arc::default(),
+        })
+    }
+
+    /// These rules, with `paths` tracked too.
+    pub fn keeping<'a>(&self, paths: impl IntoIterator<Item = &'a RelPath>) -> Self {
+        let mut tracked = (*self.tracked).clone();
+        for path in paths {
+            let full = path.as_str().to_lowercase();
+            tracked.extend(
+                full.match_indices('/')
+                    .map(|(end, _)| full[..end].to_owned()),
+            );
+            tracked.insert(full);
+        }
+        Self {
+            tracked: Arc::new(tracked),
+            ..self.clone()
+        }
+    }
+
+    /// `path` is `/`-separated and relative to the project folder; its last component is the
+    /// name being tested.
+    pub fn is_ignored(&self, path: &str, is_folder: bool) -> bool {
+        let path: String = path.nfc().collect();
+        self.built_in.matches(&path, is_folder)
+            || (self.supplied.matches(&path, is_folder)
+                && !self.tracked.contains(&path.to_lowercase()))
+    }
+}
+
+impl Patterns {
+    fn new(patterns: impl Iterator<Item = String>) -> Result<Self, InvalidPattern> {
+        let mut names = GlobSetBuilder::new();
+        let mut folder_names = GlobSetBuilder::new();
+        let mut paths = GlobSetBuilder::new();
+        let mut folder_paths = GlobSetBuilder::new();
+        for pattern in patterns {
             let normalized: String = pattern.nfc().collect();
             let (body, folders_only) = match normalized.strip_suffix('/') {
                 Some(body) => (body, true),
@@ -102,15 +154,11 @@ impl IgnoreRules {
         })
     }
 
-    /// `path` is `/`-separated and relative to the project folder; its last component is the
-    /// name being tested.
-    pub fn is_ignored(&self, path: &str, is_folder: bool) -> bool {
-        let path: String = path.nfc().collect();
-        let name = path.rsplit('/').next().unwrap_or(&path);
+    fn matches(&self, path: &str, is_folder: bool) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
         self.names.is_match(name)
-            || self.paths.is_match(&path)
-            || (is_folder
-                && (self.folder_names.is_match(name) || self.folder_paths.is_match(&path)))
+            || self.paths.is_match(path)
+            || (is_folder && (self.folder_names.is_match(name) || self.folder_paths.is_match(path)))
     }
 }
 
@@ -123,6 +171,21 @@ impl Default for IgnoreRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_paths_override_supplied_patterns_but_not_built_in_ones() {
+        let tracked = ["Backup/take.wav.asd", ".DS_Store"].map(|path| RelPath::new(path).unwrap());
+        let rules = IgnoreRules::new(["*.asd", "Backup/"])
+            .unwrap()
+            .keeping(&tracked);
+
+        assert!(!rules.is_ignored("backup/Take.wav.ASD", false));
+        assert!(!rules.is_ignored("Backup", true));
+        assert!(!rules.is_ignored("Backup/take.wav.asd", false));
+        assert!(rules.is_ignored("Backup/kick.wav.asd", false));
+        assert!(rules.is_ignored("other.asd", false));
+        assert!(rules.is_ignored(".DS_Store", false));
+    }
 
     #[test]
     fn supplied_patterns_match_names_paths_and_folders() {

@@ -1,26 +1,29 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 use unicode_normalization::UnicodeNormalization;
 
 use super::activity::{Activity, ProjectActivity};
-use super::progress::{OnProgress, Phase, Reporter};
+use super::progress::{OnProgress, Phase, Progress, Reporter};
 use super::view::{
-    Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange, FileProblem,
-    LiveSetInfo, NewFolder, ProjectDetail, ProjectList, ProjectStatus, ProjectSummary, Restored,
-    SharePreview, StagedContent, UnreadableProject, UnreadableVersion, VersionInfo, totals,
+    AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict, ConflictChoice,
+    FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder, ProjectDetail, ProjectList,
+    ProjectStatus, ProjectSummary, Restored, Settled, SharePreview, StagedContent,
+    UnreadableProject, UnreadableVersion, VersionInfo, totals,
 };
 use super::{Error, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
-use crate::profile;
+use crate::profile::{self, Profile};
 use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
-use crate::store::keys;
+use crate::store::{Transferred, keys};
 use crate::versions::{
     Choices, HistoryEntry, ProjectState, PublishOutcome, RestoreOutcome, Status, UpdatePlan,
     VersionsError, WorkingCopy,
@@ -55,7 +58,22 @@ impl Register {
         Ok(ProjectList {
             projects,
             unreadable,
+            adding: self.adding().await?,
         })
+    }
+
+    /// Settled after the projects were read, so an add whose version 1 was created by an
+    /// earlier attempt shows as the project it is now.
+    async fn adding(&self) -> Result<Vec<AddingProject>> {
+        let adding = self.versions.adding().await?;
+        Ok((adding.into_iter())
+            .map(|adding| AddingProject {
+                id: adding.project,
+                name: adding.folder.nfc().collect(),
+                folder: self.root().join(&adding.folder),
+                message: adding.message,
+            })
+            .collect())
     }
 
     pub async fn project(&self, project: ProjectId) -> Result<ProjectDetail> {
@@ -106,11 +124,39 @@ impl Register {
     pub async fn new_folders(&self) -> Result<Vec<NewFolder>> {
         let list = self.versions.projects().await?;
         let mut taken: Vec<String> = list.projects.iter().map(|p| p.name.clone()).collect();
+        taken.extend(self.versions.claimed_folders(None).await?);
         for project in &list.unreadable {
             let folder = self.versions.working_copy(project.id).await?.folder();
             let name = folder.as_deref().and_then(Path::file_name);
             taken.extend(name.and_then(|name| name.to_str()).map(str::to_owned));
         }
+        self.folders_apart_from(taken, None).await
+    }
+
+    /// Folders directly inside the register that `project`, whose folder is missing, could use
+    /// under their own name: neither another project's on this computer nor being added, nor
+    /// named like another project. Those holding the project's files come first.
+    pub async fn folders_for(&self, project: ProjectId) -> Result<Vec<NewFolder>> {
+        let list = self.versions.projects().await?;
+        let mut taken: Vec<String> = (list.projects.iter())
+            .filter(|other| other.id != project && !other.trashed)
+            .map(|other| other.name.clone())
+            .collect();
+        taken.extend(self.versions.claimed_folders(Some(project)).await?);
+        let mut folders = self.folders_apart_from(taken, Some(project)).await?;
+        folders.sort_by_key(|folder| folder.missing_project_id != Some(project));
+        Ok(folders)
+    }
+
+    /// Folders not named like any of `taken`, each marked with the first project whose folder
+    /// is missing whose files it holds, `prefer` before the others.
+    async fn folders_apart_from(
+        &self,
+        taken: Vec<String>,
+        prefer: Option<ProjectId>,
+    ) -> Result<Vec<NewFolder>> {
+        let mut missing = self.versions.missing_folders().await?;
+        missing.sort_by_key(|version| Some(version.project) != prefer);
         let root = self.root().to_path_buf();
         let found = tokio::task::spawn_blocking(move || -> io::Result<Vec<NewFolder>> {
             let built_in = IgnoreRules::default();
@@ -128,10 +174,14 @@ impl Register {
                 }
                 let path = entry.path();
                 let (size_bytes, file_count) = size_of(&path, &rules_for(&path));
+                let missing_project =
+                    (missing.iter()).find(|version| holds_files_of(&path, version));
                 folders.push(NewFolder {
                     name,
                     file_count,
                     size_bytes,
+                    missing_project: missing_project.map(|version| version.name.nfc().collect()),
+                    missing_project_id: missing_project.map(|version| version.project),
                 });
             }
             folders.sort_by_cached_key(|folder| folder.name.to_lowercase());
@@ -165,28 +215,66 @@ impl Register {
     }
 
     /// Makes `folder`, a folder directly inside the register, a project and shares it as
-    /// version 1.
+    /// version 1. An add of the folder that did not finish is continued.
     pub async fn add(
         &self,
         folder: &str,
         message: &str,
         on_progress: OnProgress<'_>,
     ) -> Result<ProjectSummary> {
+        let adding = self.start_add(folder, message).await?;
+        self.continue_add(adding.id, on_progress).await
+    }
+
+    /// Claims `folder` for a new project that [`continue_add`](Self::continue_add) shares as
+    /// version 1. Until then it is listed as being added, on this computer only.
+    pub async fn start_add(&self, folder: &str, message: &str) -> Result<AddingProject> {
+        self.new_folder_path(folder)?;
+        let project = self.versions.start_add(folder, message).await?;
+        (self.adding().await?.into_iter())
+            .find(|adding| adding.id == project)
+            .ok_or(Error::ProjectNotFound)
+    }
+
+    /// Shares a folder an add claimed, once no other add is uploading. Content an earlier
+    /// attempt stored is not sent again. Fails with [`Error::Cancelled`] when
+    /// [`cancel_add`](Self::cancel_add) stopped it.
+    pub async fn continue_add(
+        &self,
+        project: ProjectId,
+        on_progress: OnProgress<'_>,
+    ) -> Result<ProjectSummary> {
+        on_progress(Progress {
+            phase: Phase::Waiting,
+            done_bytes: 0,
+            total_bytes: 0,
+            done_files: 0,
+            total_files: 0,
+        });
+        let mut turn = self.versions.add_turn(project).await?;
         let reporter = Reporter::new(on_progress);
-        let path = self.new_folder_path(folder)?;
-        let rules = rules_for(&path);
-        let sized = {
+        let folder = (self.versions.adding().await?.into_iter())
+            .find(|adding| adding.project == project)
+            .map(|adding| self.root().join(adding.folder));
+        let rules = folder.as_deref().map(rules_for).unwrap_or_default();
+        if let Some(path) = folder {
             let rules = rules.clone();
-            tokio::task::spawn_blocking(move || size_of(&path, &rules))
-        };
-        reporter.expect(Phase::Uploading, sized.await.map_err(io::Error::other)?);
+            let sized = tokio::task::spawn_blocking(move || size_of(&path, &rules));
+            reporter.expect(Phase::Uploading, sized.await.map_err(io::Error::other)?);
+        }
         let progress = |moved| reporter.transferred(moved);
         let version = (self.versions)
-            .add_project(folder, message, &rules, &progress)
+            .finish_add(&mut turn, &rules, &progress)
             .await?;
         reporter.finish();
         let mut copy = self.versions.working_copy(version.project).await?;
         Ok(self.summary(&mut copy).await?.0)
+    }
+
+    /// Stops an add and forgets it; the folder stays as it is. What it already uploaded stays
+    /// in the storage. False when the project was shared before it could stop.
+    pub async fn cancel_add(&self, project: ProjectId) -> Result<bool> {
+        Ok(self.versions.cancel_add(project).await?)
     }
 
     /// Fetches the latest version of a project that is not on this computer yet.
@@ -199,7 +287,7 @@ impl Register {
         let mut copy = self.versions.working_copy(project).await?;
         let latest = (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
         let version = self.versions.read_version(project, latest).await?;
-        let rules = rules_for(&self.root().join(&version.name));
+        let (_, rules) = holding(&self.root().join(&version.name), &version.files);
         reporter.expect(Phase::Downloading, totals(&version.files));
         let progress = |moved| reporter.transferred(moved);
         let applied = copy.download(&rules, &progress).await?;
@@ -257,6 +345,214 @@ impl Register {
             }
             PublishOutcome::SomeonePublishedFirst => Err(Error::NewerVersionExists),
         }
+    }
+
+    /// Reads every file of the folder named after a project that is not on this computer and
+    /// compares it with the latest version, changing nothing. For a project whose folder came
+    /// back differing after it was missing, compares that folder with the version on this
+    /// computer instead, and for a project whose folder is missing, `folder`, another folder
+    /// directly in the register (see [`folders_for`](Self::folders_for)). Conflicts keep both
+    /// files in what it shows. A project's own folder found as it was is its folder again at
+    /// once ([`FolderComparison::reconnected`]). [`cancel_compare`](Self::cancel_compare) stops
+    /// it with [`Error::Cancelled`].
+    pub async fn compare_folder(
+        &self,
+        project: ProjectId,
+        folder: Option<&str>,
+        on_progress: OnProgress<'_>,
+    ) -> Result<FolderComparison> {
+        self.comparing(project, None, folder, true, on_progress)
+            .await
+    }
+
+    /// Like [`compare_folder`](Self::compare_folder), with version `to` (by default the latest)
+    /// for a project not on this computer, but a project's own folder found as it was is never
+    /// taken as its folder: for checking answers against what the folder holds before
+    /// [`use_folder`](Self::use_folder).
+    pub async fn preview_folder(
+        &self,
+        project: ProjectId,
+        to: Option<u64>,
+        folder: Option<&str>,
+        on_progress: OnProgress<'_>,
+    ) -> Result<FolderComparison> {
+        self.comparing(project, to, folder, false, on_progress)
+            .await
+    }
+
+    async fn comparing(
+        &self,
+        project: ProjectId,
+        to: Option<u64>,
+        folder: Option<&str>,
+        connects: bool,
+        on_progress: OnProgress<'_>,
+    ) -> Result<FolderComparison> {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.comparisons().insert(project, stop.clone());
+        let compared = self.compared(project, to, folder, connects, on_progress, stop.clone());
+        let compared = compared.await;
+        let mut comparing = self.comparisons();
+        if comparing
+            .get(&project)
+            .is_some_and(|set| Arc::ptr_eq(set, &stop))
+        {
+            comparing.remove(&project);
+        }
+        compared
+    }
+
+    async fn compared(
+        &self,
+        project: ProjectId,
+        to: Option<u64>,
+        renamed: Option<&str>,
+        connects: bool,
+        on_progress: OnProgress<'_>,
+        stop: Arc<AtomicBool>,
+    ) -> Result<FolderComparison> {
+        let reporter = Reporter::new(on_progress);
+        let mut copy = self.versions.working_copy(project).await?;
+        if !connects {
+            copy.connect_only_by_use();
+        }
+        let (target, folder) = self.compared_with(&copy, to, renamed).await?;
+        let (profile, rules) = holding(&folder, &target.files);
+        reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
+        let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
+        let choices = Choices::new();
+        let plan = match renamed {
+            Some(renamed) => {
+                (copy.compare_renamed(renamed, &choices, None, &rules, &on_file, stop)).await?
+            }
+            None => {
+                let to = Some(target.number);
+                (copy.compare_folder(to, &choices, None, &rules, &on_file, stop)).await?
+            }
+        };
+        let compared = plan.comparison();
+        let conflicts = (compared.plan.conflicts.iter())
+            .map(|conflict| Conflict {
+                path: conflict.path.clone(),
+                theirs: target.author.clone(),
+                mine_modified_at: modified_at(&conflict.path.to_native(&folder)),
+                theirs_size_bytes: conflict.theirs.as_ref().map(|theirs| theirs.size),
+                choice: conflict.choice.into(),
+                copy: conflict.copy.clone(),
+            })
+            .collect();
+        Ok(FolderComparison {
+            target_version: compared.to,
+            folder: plan.folder().to_owned(),
+            folder_returned: compared.returned,
+            reconnected: compared.reconnected,
+            same: ComparedFile::list(&compared.same),
+            only_shared: ComparedFile::list(&compared.only_shared),
+            only_here: ComparedFile::list(&compared.only_here),
+            conflicts,
+            download_bytes: compared.download.0,
+            in_common: compared.in_common,
+            profile: profile.id().to_owned(),
+            shown: plan.shown().to_string(),
+        })
+    }
+
+    /// The version a folder is compared with, `to` or else the latest, and the folder: the
+    /// project's own when it came back after it was missing, or `renamed`, each compared with
+    /// the version on this computer.
+    async fn compared_with(
+        &self,
+        copy: &WorkingCopy,
+        to: Option<u64>,
+        renamed: Option<&str>,
+    ) -> Result<(Version, std::path::PathBuf)> {
+        if let (Some(renamed), Some(base)) = (renamed, copy.checked_out()) {
+            return Ok((base.clone(), self.new_folder_path(renamed)?));
+        }
+        if copy.folder_returned().await?
+            && let (Some(base), Some(folder)) = (copy.checked_out(), copy.folder())
+        {
+            return Ok((base.clone(), folder));
+        }
+        let project = copy.project();
+        let to = match to {
+            Some(to) => to,
+            None => (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?,
+        };
+        let target = self.versions.read_version(project, to).await?;
+        let folder = self.root().join(&target.name);
+        Ok((target, folder))
+    }
+
+    /// Stops [`compare_folder`](Self::compare_folder) for the project, if it is running.
+    pub fn cancel_compare(&self, project: ProjectId) {
+        if let Some(stop) = self.comparisons().get(&project) {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn comparisons(&self) -> MutexGuard<'_, HashMap<ProjectId, Arc<AtomicBool>>> {
+        self.comparing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Makes the compared folder the project's folder at version `to`, the `target_version` a
+    /// comparison showed: adds the shared files it lacks and settles the files that differ by
+    /// `choices` (keep both without one). Its other files stay as unshared changes. A file
+    /// replaced by the shared one goes to a backup. A folder that came back after it was
+    /// missing needs `absent` when it lacks files of the version, and keeps them removed or
+    /// gets them back as chosen; so does `folder`, the folder a project whose folder is
+    /// missing was compared with, which becomes its folder on this computer. A folder that no
+    /// longer holds what the comparison `shown` is refused with
+    /// [`Error::ChangedSinceCompared`], changing nothing, to be compared again.
+    pub async fn use_folder(
+        &self,
+        project: ProjectId,
+        settled: Settled,
+        on_progress: OnProgress<'_>,
+    ) -> Result<Applied> {
+        let Settled {
+            to,
+            shown,
+            choices,
+            absent,
+            folder: renamed,
+        } = settled;
+        let renamed = renamed.as_deref();
+        let reporter = Reporter::new(on_progress);
+        let mut copy = self.versions.working_copy(project).await?;
+        copy.connect_only_by_use();
+        let (target, folder) = self.compared_with(&copy, Some(to), renamed).await?;
+        let (_, rules) = holding(&folder, &target.files);
+        reporter.expect(Phase::Reading, sized(&folder, &rules).await?);
+        let on_file = |bytes| reporter.transferred(Transferred { bytes, files: 1 });
+        let never = Arc::new(AtomicBool::new(false));
+        let choices = engine_choices(&choices);
+        let absent = absent.map(Into::into);
+        let plan = match renamed {
+            Some(renamed) => {
+                if target.number != to {
+                    return Err(Error::ComparedWithOtherVersion);
+                }
+                copy.compare_renamed(renamed, &choices, absent, &rules, &on_file, never)
+                    .await?
+            }
+            None => {
+                (copy.compare_folder(Some(to), &choices, absent, &rules, &on_file, never)).await?
+            }
+        };
+        if plan.shown().to_string() != shown {
+            return Err(Error::ChangedSinceCompared(plan.folder().to_owned()));
+        }
+        reporter.expect(Phase::Downloading, written(&plan.comparison().plan));
+        let progress = |moved| reporter.transferred(moved);
+        let applied = copy.use_folder(plan, &progress).await?;
+        reporter.finish();
+        Ok(Applied {
+            version: applied.version.number,
+            backup: applied.backup.map(Into::into),
+        })
     }
 
     /// What getting the latest version would do. Conflicts without a choice keep both files.
@@ -421,11 +717,23 @@ impl Register {
     }
 
     async fn summary(&self, copy: &mut WorkingCopy) -> Result<(ProjectSummary, Status)> {
-        let folder = copy.folder();
+        let mut folder = copy.folder();
         let rules = folder.as_deref().map(rules_for).unwrap_or_default();
-        let (status, link) = match copy.status(&rules).await {
-            Ok(status) => (status, None),
-            Err(VersionsError::Link(link)) => (self.status_without_folder(copy).await?, Some(link)),
+        let (mut missing, mut link, mut returned) = (false, None, false);
+        let status = match copy.status(&rules).await {
+            Ok(status) => status,
+            Err(VersionsError::Link(found)) => {
+                link = Some(found);
+                self.status_without_folder(copy).await?
+            }
+            Err(VersionsError::FolderReturned(_)) => {
+                returned = true;
+                self.status_without_folder(copy).await?
+            }
+            Err(VersionsError::FolderNotFound(_)) if copy.folder_missing().await? => {
+                missing = true;
+                self.status_without_folder(copy).await?
+            }
             Err(e) => return Err(e.into()),
         };
         let latest = (self.versions)
@@ -435,15 +743,30 @@ impl Register {
             status.state,
             ProjectState::LocalChanges | ProjectState::LocalChangesAndNewerVersion
         );
+        let existing_folder = status.state == ProjectState::NotDownloaded
+            && link.is_none()
+            && !latest.deleted
+            && holds_anything(&self.root().join(&latest.name), &latest.files).await?
+            && !(self
+                .versions
+                .claimed_folders(Some(copy.project()))
+                .await?
+                .iter())
+            .any(|claimed| same_name(claimed, &latest.name));
         let state = match status.state {
             _ if latest.deleted => ProjectStatus::InTrash,
             _ if link.is_some() => ProjectStatus::FolderUnavailable,
+            _ if missing => ProjectStatus::FolderMissing,
+            _ if returned => ProjectStatus::FolderReturned,
             ProjectState::NotDownloaded => ProjectStatus::NotDownloaded,
             ProjectState::UpToDate => ProjectStatus::UpToDate,
             ProjectState::LocalChanges => ProjectStatus::LocalChanges,
             ProjectState::NewerVersion => ProjectStatus::UpdateAvailable,
             ProjectState::LocalChangesAndNewerVersion => ProjectStatus::LocalChangesAndUpdate,
         };
+        if missing && latest.deleted {
+            folder = None;
+        }
         let summary = ProjectSummary {
             id: copy.project(),
             name: latest.name.clone(),
@@ -455,6 +778,7 @@ impl Register {
             erased_on: self.erased_on(&latest).await?,
             folder,
             link,
+            existing_folder,
             activity: Vec::new(),
         };
         Ok((summary, status))
@@ -515,7 +839,7 @@ impl Register {
             return Ok(rules_for(&folder));
         }
         let source = self.versions.read_version(copy.project(), number).await?;
-        Ok(rules_for(&self.root().join(&source.name)))
+        Ok(holding(&self.root().join(&source.name), &source.files).1)
     }
 
     fn new_folder_path(&self, folder: &str) -> Result<std::path::PathBuf> {
@@ -551,6 +875,14 @@ fn activity_of(working: &[ProjectActivity], project: ProjectId) -> Vec<Activity>
 /// Ignore rules come from the profile detected in the folder, on every scan.
 fn rules_for(folder: &Path) -> IgnoreRules {
     profile::detect(folder).ignore_rules()
+}
+
+/// The profile `folder` gets once it holds the version with `files`, and its rules, which never
+/// hide that version's paths.
+fn holding(folder: &Path, files: &[FileEntry]) -> (&'static dyn Profile, IgnoreRules) {
+    let profile = profile::detect_with(folder, files);
+    let rules = (profile.ignore_rules()).keeping(files.iter().map(|file| &file.path));
+    (profile, rules)
 }
 
 fn downloaded_rules(copy: &WorkingCopy) -> Result<IgnoreRules> {
@@ -612,6 +944,61 @@ fn change_preview(
     }
 }
 
+/// Fails, before reading anything, when `folder` is a link.
+async fn sized(folder: &Path, rules: &IgnoreRules) -> Result<(u64, u64)> {
+    scan::refuse_link(folder).map_err(VersionsError::from)?;
+    let (folder, rules) = (folder.to_path_buf(), rules.clone());
+    let sized = tokio::task::spawn_blocking(move || size_of(&folder, &rules));
+    Ok(sized.await.map_err(io::Error::other)?)
+}
+
+/// Whether `folder` is a folder, not a link, holding anything a scan would list or report: a
+/// file, a link or other entry that is not a folder, a name that cannot be shared, or a folder
+/// that cannot be read. Paths of `files`, the version it would get, count whatever the ignore
+/// rules say. Stops at the first one.
+async fn holds_anything(folder: &Path, files: &[FileEntry]) -> Result<bool> {
+    let folder = folder.to_path_buf();
+    let files = files.to_vec();
+    let holds = tokio::task::spawn_blocking(move || {
+        if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
+            return false;
+        }
+        let (_, rules) = holding(&folder, &files);
+        let mut pending = vec![(folder, String::new())];
+        while let Some((dir, prefix)) = pending.pop() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                return true;
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return true;
+                };
+                let name = entry.file_name();
+                let path = match prefix.is_empty() {
+                    true => name.to_string_lossy().into_owned(),
+                    false => format!("{prefix}/{}", name.to_string_lossy()),
+                };
+                let Ok(kind) = entry.file_type() else {
+                    return true;
+                };
+                if kind.is_symlink() {
+                    return true;
+                }
+                if rules.is_ignored(&path, kind.is_dir()) {
+                    continue;
+                }
+                let shareable = name.to_str().is_some() && RelPath::new(&path).is_ok();
+                if !shareable || !kind.is_dir() {
+                    return true;
+                }
+                pending.push((entry.path(), path));
+            }
+        }
+        false
+    });
+    Ok(holds.await.map_err(io::Error::other)?)
+}
+
 /// Bytes and files in `folder` that a scan with `rules` would list, without reading them.
 fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
     let (mut bytes, mut files) = (0, 0);
@@ -641,6 +1028,16 @@ fn size_of(folder: &Path, rules: &IgnoreRules) -> (u64, u64) {
         }
     }
     (bytes, files)
+}
+
+/// Whether every file of `version` is in `folder` under its name, whatever its content now,
+/// and not reached through a link.
+fn holds_files_of(folder: &Path, version: &Version) -> bool {
+    !version.files.is_empty()
+        && (version.files.iter()).all(|file| {
+            scan::refuse_links(folder, &file.path).is_ok()
+                && fs::symlink_metadata(file.path.to_native(folder)).is_ok_and(|m| m.is_file())
+        })
 }
 
 fn modified_at(path: &Path) -> Option<DateTime<Utc>> {

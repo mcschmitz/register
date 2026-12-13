@@ -10,8 +10,10 @@ mod progress;
 mod projects;
 mod view;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 pub use activity::{
     Activity, ActivityUpdate, LatestVersion, Monitor, NewerVersion, ProjectActivity, SharedVersion,
@@ -19,11 +21,12 @@ pub use activity::{
 pub use error::{Error, Result};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
-    Applied, BackupInfo, ChangeCounts, ChangePreview, Conflict, ConflictChoice, ErasePreview,
-    FileChange, FileChangeKind, FileProblem, InviteDetails, LiveSetInfo, Member, NewFolder,
-    ProblemReason, ProjectDetail, ProjectList, ProjectStatus, ProjectStorage, ProjectSummary,
-    RegisterInfo, Restored, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
-    StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
+    AbsentAnswer, AbsentFiles, AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview,
+    ComparedFile, Conflict, ConflictChoice, ErasePreview, FileChange, FileChangeKind, FileProblem,
+    FolderComparison, InviteDetails, LiveSetInfo, Member, NewFolder, ProblemReason, ProjectDetail,
+    ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo, Restored, Settled,
+    SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
+    UnreadableProject, UnreadableVersion, VersionInfo,
 };
 
 pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};
@@ -129,6 +132,7 @@ impl Engine {
             versions,
             config,
             engine: self.clone(),
+            comparing: Arc::default(),
         })
     }
 
@@ -255,6 +259,8 @@ pub struct Register {
     versions: versions::Register,
     maintenance: Arc<Maintenance>,
     engine: Engine,
+    /// Set to stop the comparison of a project's folder that is running.
+    comparing: Arc<Mutex<HashMap<ProjectId, Arc<AtomicBool>>>>,
 }
 
 impl Register {

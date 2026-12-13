@@ -35,7 +35,7 @@ export type Live<T> =
   { state: "loading" } | { state: "error"; error: unknown } | { state: "ready"; data: T };
 
 /** Whether `event` can change what is shown about `register`'s projects. */
-export function changesProjects(event: EngineEvent, register: RegisterId): boolean {
+function changesProjects(event: EngineEvent, register: RegisterId): boolean {
   switch (event.type) {
     case "registers-changed":
       return true;

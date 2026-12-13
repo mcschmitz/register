@@ -2,8 +2,10 @@
 //! yet. Local state is recorded before and after that create, so every interruption leaves a
 //! state the next operation can resolve.
 
+mod adding;
 mod apply;
 mod backups;
+mod existing;
 mod operations;
 mod plan;
 mod remote;
@@ -11,7 +13,13 @@ mod state;
 mod working_copy;
 
 #[cfg(test)]
+mod adding_tests;
+#[cfg(test)]
+mod existing_tests;
+#[cfg(test)]
 mod operation_tests;
+#[cfg(test)]
+mod returned_tests;
 #[cfg(test)]
 mod tests;
 
@@ -23,17 +31,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::Utc;
 use tokio::sync::OwnedMutexGuard;
-use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
+use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
     Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
-use crate::scan::{IgnoreRules, LinkOnTheWay, Problem};
-use crate::store::{Progress, RemoteStore, StoreError};
+use crate::scan::{LinkOnTheWay, Problem};
+use crate::store::{RemoteStore, StoreError};
 
+pub use adding::{AddTurn, Adding};
 pub use backups::{Backup, Staged};
+pub use existing::{Absent, AbsentAnswer, FolderComparison, FolderPlan};
 pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
@@ -52,6 +61,13 @@ pub struct Register {
     locks: Arc<Mutex<ProjectLocks>>,
     /// Projects seen erased, which stays so for good; listing projects skips them unread.
     erased: Arc<Mutex<HashSet<ProjectId>>>,
+    adds: Arc<adding::AddQueue>,
+    /// Held while a folder name is claimed for a project, by an add or by a project taking a
+    /// folder under a new name, so that two never claim the same folder.
+    claims: Arc<tokio::sync::Mutex<()>>,
+    /// Hashes from the last comparison of a folder with a project that is not on this computer,
+    /// so that using the folder afterwards does not read every file again.
+    compared: Arc<Mutex<Option<existing::Compared>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,6 +113,29 @@ pub enum VersionsError {
     OlderThanCheckedOut { to: u64, checked_out: u64 },
     #[error("there is already a folder {0:?} with other files in it")]
     FolderInUse(String),
+    /// A choice names a path that is not different in the compared folder, as when it was
+    /// made for another comparison.
+    #[error("{0:?} is not one of the files that differ")]
+    NotCompared(RelPath),
+    /// The folder was missing and a folder is at its name again that differs from what it
+    /// held. It is compared with the checked-out version before anything uses it.
+    #[error("the folder {0:?} is back but differs from the version on this computer")]
+    FolderReturned(String),
+    /// Only a project whose folder is missing can be given another folder.
+    #[error("the project's folder is there")]
+    FolderNotMissing,
+    /// Using a folder that came back needs to know whether the files it lacks come back.
+    #[error("it is not chosen whether the files the folder lacks come back")]
+    AbsentNotChosen,
+    /// The folder no longer holds what its comparison read, as when it was replaced meanwhile.
+    #[error("the folder {0:?} changed after it was compared")]
+    ChangedSinceCompared(String),
+    /// The files the folder lacks are not the ones the answer about them was given for.
+    #[error("the files the folder lacks changed since it was compared")]
+    AbsentChanged,
+    /// The folder was compared with another version than the one now on this computer.
+    #[error("the folder was compared with another version")]
+    ComparedWithOtherVersion,
     #[error("the project has changes that are not published")]
     UnpublishedChanges,
     /// `path` is relative to the register folder.
@@ -115,6 +154,8 @@ pub enum VersionsError {
     Link(String),
     #[error("some files of the project are no longer stored")]
     MissingContent,
+    #[error("it was cancelled before anything on this computer changed")]
+    Cancelled,
     #[error("version {number} of the project is damaged: {reason}")]
     DamagedVersion {
         project: ProjectId,
@@ -160,6 +201,9 @@ impl Register {
             author,
             locks: Arc::default(),
             erased: Arc::default(),
+            adds: Arc::default(),
+            claims: Arc::default(),
+            compared: Arc::default(),
         }
     }
 
@@ -173,44 +217,6 @@ impl Register {
 
     pub fn author(&self) -> &Author {
         &self.author
-    }
-
-    /// Makes `folder`, a folder directly inside the register, a new project and publishes it
-    /// as version 1.
-    pub async fn add_project(
-        &self,
-        folder: &str,
-        message: &str,
-        rules: &IgnoreRules,
-        progress: Progress<'_>,
-    ) -> Result<Version> {
-        let name = project_name(folder)?;
-        let path = self.root.join(folder);
-        if resolves_into_local_dir(&self.root, &path) {
-            return Err(local_dir_name(folder));
-        }
-        let is_folder = (tokio::fs::symlink_metadata(&path).await).is_ok_and(|m| m.is_dir());
-        if !is_folder {
-            return Err(VersionsError::FolderNotFound(folder.to_owned()));
-        }
-        if state::folders(&self.root)
-            .await?
-            .iter()
-            .any(|existing| same_name(existing, folder))
-        {
-            return Err(VersionsError::AlreadyAProject(folder.to_owned()));
-        }
-        if self
-            .projects()
-            .await?
-            .projects
-            .iter()
-            .any(|project| !project.trashed && same_name(&project.name, &name))
-        {
-            return Err(VersionsError::NameTaken(name));
-        }
-        let mut copy = self.working_copy(ProjectId(Ulid::new())).await?;
-        copy.add(folder, name, message, rules, progress).await
     }
 
     /// Publishes a version marked as deleted. The project's files stay stored, so any member
@@ -303,6 +309,22 @@ impl Register {
     pub(super) async fn lock_project(&self, project: ProjectId) -> ProjectLock {
         let here = self.project_lock(project).lock_owned().await;
         let path = lock_path(&self.root, project);
+        let elsewhere = tokio::task::spawn_blocking(move || {
+            let file = open_lock_file(&path)?;
+            file.lock().ok()?;
+            Some(file)
+        });
+        ProjectLock {
+            _here: here,
+            _elsewhere: elsewhere.await.ok().flatten(),
+        }
+    }
+
+    /// Waits until no folder name is being claimed for a project, in this app or in another
+    /// process on this register folder.
+    pub(super) async fn lock_claims(&self) -> ProjectLock {
+        let here = self.claims.clone().lock_owned().await;
+        let path = self.root.join(LOCAL_DIR).join("locks").join("claims");
         let elsewhere = tokio::task::spawn_blocking(move || {
             let file = open_lock_file(&path)?;
             file.lock().ok()?;

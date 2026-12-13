@@ -1,11 +1,11 @@
-import { Archive, CircleAlert, CircleCheck, Undo2 } from "lucide-react";
+import { Archive, CircleCheck, Undo2 } from "lucide-react";
 import { useState } from "react";
+import { useTasks } from "../app/tasks";
 import { useEngine, useLive } from "../engine/context";
 import type { ProjectSummary, RegisterInfo } from "../engine/types";
 import { formatSize, plural } from "../format";
-import { FileList, Modal, Notice, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
+import { FileList, Modal, Notice, Skeleton, errorMessage } from "../ui/ui";
 import { NoteField } from "./NoteField";
-import { useOperation } from "./useOperation";
 
 export function RestoreDialog({
   register,
@@ -23,10 +23,9 @@ export function RestoreDialog({
     (e) => e.previewRestore(register.id, project.id, version),
     `restore:${project.id}:${version}`,
   );
-  const operation = useOperation(project.id, "restore");
+  const tasks = useTasks();
   const [message, setMessage] = useState(`Back to version ${version}`);
   const ready = preview.state === "ready" ? preview.data : null;
-  const busy = Boolean(operation.running);
   const next = project.latest.number + 1;
 
   return (
@@ -37,26 +36,28 @@ export function RestoreDialog({
       footer={
         <>
           <button type="button" className="button" onClick={onClose}>
-            {busy ? "Hide" : "Cancel"}
+            Cancel
           </button>
           <button
             type="button"
             className="button button-primary"
-            disabled={!ready || busy || !message.trim()}
+            disabled={!ready || !message.trim()}
             onClick={() => {
-              operation.start(
-                (onProgress) =>
-                  engine.restore(register.id, project.id, version, message.trim(), onProgress),
+              const note = message.trim();
+              tasks.start(
+                project.id,
+                "restore",
+                (onProgress) => engine.restore(register.id, project.id, version, note, onProgress),
                 {
-                  message: (restored) =>
+                  done: (restored) =>
                     (restored.published
                       ? `${project.name}: version ${version} is back, shared as version ${restored.version.number}.`
                       : `${project.name}: your folder matches version ${version} again.`) +
                     (restored.backup ? " Your replaced changes are in Backups." : ""),
-                  then: onClose,
+                  failed: (error) => `Couldn’t restore ${project.name}. ${errorMessage(error)}`,
                 },
-                (error) => `Couldn’t restore ${project.name}. ${errorMessage(error)}`,
               );
+              onClose();
             }}
           >
             <Undo2 aria-hidden size={18} />
@@ -100,20 +101,9 @@ export function RestoreDialog({
             </Notice>
           )}
           {ready.publishes && (
-            <NoteField
-              label="Note for the new version"
-              value={message}
-              disabled={busy}
-              onChange={setMessage}
-            />
+            <NoteField label="Note for the new version" value={message} onChange={setMessage} />
           )}
         </>
-      )}
-      {operation.running && <ProgressBar progress={operation.running.progress} label="Restoring" />}
-      {operation.error !== null && (
-        <Notice tone="problem" icon={CircleAlert}>
-          {errorMessage(operation.error)}
-        </Notice>
       )}
     </Modal>
   );

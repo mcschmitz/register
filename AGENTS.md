@@ -27,14 +27,28 @@ moon toolchain plugins.
 - Comments and doc comments only where a name cannot say it. No header comments restating the
   file or function name.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
+- Every pull request keeps the documentation true. When behaviour or the window changes, update
+  `README.md`, `docs/user-guide.md` and `docs/how-it-works.md` in the same change, and retake the
+  screenshots it affects with `pnpm --filter @register/desktop screenshots hero clash …` (the
+  script's names; no names retakes all). Look at each new image before committing it.
 - User-facing text avoids Git vocabulary and cloud jargon.
+- Documentation does not refer to issue or pull request numbers unless nothing else can say it:
+  describe the thing instead.
 - Never log, print or serialize credentials or invite codes.
+- Keep prompts, transcripts, session links and private discussions out of tracked files,
+  commit messages, pull requests, issues and comments. Check generated text and screenshots
+  before sharing. AI attribution is welcome without a session link.
 - Every pull request runs the core and UI unit tests on Ubuntu when opened, reopened or
   updated with new commits. Pull requests targeting `main` also run full Linux, macOS and
-  Windows checks and the storage emulator suite on Linux.
+  Windows checks and the storage emulator suite on Linux. Pushes to `development` and `main`
+  run the unit tests, and the full checks too while the repository is public (they are skipped
+  while it is private, since macOS and Windows minutes cost money then).
   Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
   that already contains this manual trigger.
   Code touching paths, file metadata or the keychain must work on all three.
+- `Dependency audit` runs `cargo audit --file Cargo.lock --deny yanked` and `pnpm audit` on
+  Mondays, on pull requests changing either lockfile or the workflow, and on manual runs.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag
-  must match the version in `Cargo.toml` and also gets a draft release. `docs/releasing.md`
+  must match the version in `Cargo.toml` and also publishes a release, and with update
+  publishing set up uploads the update files. `docs/releasing.md`
   covers signing, updates and their secrets.

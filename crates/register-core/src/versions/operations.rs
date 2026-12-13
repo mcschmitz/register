@@ -1,12 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::Local;
 
 use super::apply::{Target, step};
 use super::backups::{Backup, BackupDir, remove_staging};
-use super::plan::{self, Choices, ConflictNames, Plan, UpdatePlan};
+use super::plan::{self, Choice, Choices, ConflictNames, Plan, UpdatePlan};
+use super::state::StateFile;
 use super::working_copy::{scan_folder, unpublished_changes};
 use super::{
     PARALLEL_TRANSFERS, PublishOutcome, Result, VersionsError, WorkingCopy, same_name, state,
@@ -60,17 +61,19 @@ struct PreparedRestore {
     already: Option<Version>,
 }
 
-struct Prepared {
-    from: Option<u64>,
-    target: Version,
-    folder: String,
-    local: Vec<FileEntry>,
-    known: HashSet<ContentHash>,
-    plan: Plan,
+pub(super) struct Prepared {
+    pub from: Option<u64>,
+    pub target: Version,
+    pub folder: String,
+    pub local: Vec<FileEntry>,
+    pub known: HashSet<ContentHash>,
+    pub plan: Plan,
+    /// Hashes of the folder's files to keep once the version is checked out.
+    pub cache: ScanCache,
 }
 
 impl Prepared {
-    fn update_plan(&self) -> UpdatePlan {
+    pub(super) fn update_plan(&self) -> UpdatePlan {
         UpdatePlan {
             from: self.from,
             to: self.target.number,
@@ -126,14 +129,16 @@ impl WorkingCopy {
     }
 
     /// Fetches the latest version into a folder named after it, which must be missing, empty
-    /// or hold only files of that version, as an interrupted download leaves it.
+    /// or hold only files of that version, as an interrupted download leaves it. A project
+    /// whose folder is missing is downloaded again; nothing else on this computer changes.
     pub async fn download(
         &mut self,
         rules: &IgnoreRules,
         progress: Progress<'_>,
     ) -> Result<Applied> {
         self.resolve().await?;
-        if self.checked_out().is_some() {
+        let again = self.folder_missing().await?;
+        if self.checked_out().is_some() && !again {
             return Err(VersionsError::AlreadyDownloaded);
         }
         let latest =
@@ -143,6 +148,11 @@ impl WorkingCopy {
             return Err(VersionsError::InTrash);
         }
         let local = self.claim_folder(&target, rules).await?;
+        if again {
+            // Should the download stop part way, the new folder is one an interrupted download
+            // left, not the old version with files removed.
+            self.forget().await?;
+        }
         let plan = self.plan(
             &target.name,
             &[],
@@ -158,6 +168,7 @@ impl WorkingCopy {
             target: target.clone(),
             local,
             plan,
+            cache: ScanCache::default(),
         };
         self.finish(prepared, target, progress).await
     }
@@ -342,7 +353,8 @@ impl WorkingCopy {
         let (from, folder, local) = match self.checked_out().cloned() {
             Some(base) => {
                 known.extend(hashes(&base.files));
-                let scan = self.scan(rules).await?;
+                let rules = rules.keeping(source.files.iter().map(|file| &file.path));
+                let scan = self.scan(&rules).await?;
                 if !scan.problems.is_empty() {
                     return Err(VersionsError::Blocked(scan.problems));
                 }
@@ -373,6 +385,7 @@ impl WorkingCopy {
                 local,
                 known,
                 plan,
+                cache: ScanCache::default(),
             },
             latest,
             already,
@@ -399,7 +412,8 @@ impl WorkingCopy {
         if target.deleted {
             return Err(VersionsError::InTrash);
         }
-        let scan = self.scan(rules).await?;
+        let rules = rules.keeping(target.files.iter().map(|file| &file.path));
+        let scan = self.scan(&rules).await?;
         let folder = self.state.as_ref().map(|state| state.folder.clone());
         let folder = folder.ok_or(VersionsError::NotDownloaded)?;
         let plan = self.plan(
@@ -417,10 +431,11 @@ impl WorkingCopy {
             folder,
             local: scan.files,
             plan,
+            cache: ScanCache::default(),
         })
     }
 
-    fn plan(
+    pub(super) fn plan(
         &self,
         folder: &str,
         base: &[FileEntry],
@@ -438,13 +453,36 @@ impl WorkingCopy {
         plan::plan(base, local, problems, target, choices, &names).map_err(VersionsError::Blocked)
     }
 
-    /// Carries out the plan, then records `version` as checked out.
-    async fn finish(
+    /// Carries out the plan, then records `version` as checked out. Local files the plan keeps
+    /// at paths the version lacks are recorded as kept before anything moves, so that they stay
+    /// listed whatever the ignore rules say, also after an interruption.
+    pub(super) async fn finish(
         &mut self,
-        prepared: Prepared,
+        mut prepared: Prepared,
         version: Version,
         progress: Progress<'_>,
     ) -> Result<Applied> {
+        let kept: Vec<RelPath> = (prepared.plan.copies.iter().map(|(_, copy)| copy.clone()))
+            .chain(
+                (prepared.plan.conflicts.iter())
+                    .filter(|c| c.mine.is_some() && c.theirs.is_none())
+                    .filter(|c| c.choice != Choice::TakeTheirs)
+                    .map(|c| c.path.clone()),
+            )
+            .collect();
+        if !kept.is_empty() {
+            let state = self.state.get_or_insert_with(|| StateFile {
+                folder: prepared.folder.clone(),
+                checked_out: None,
+                publishing: None,
+                cache: ScanCache::default(),
+                kept: BTreeSet::new(),
+                gone: false,
+                seen: None,
+            });
+            state.kept.extend(kept);
+            self.save().await?;
+        }
         let target = Target {
             register: &self.register,
             project: self.project,
@@ -453,8 +491,18 @@ impl WorkingCopy {
             known: &prepared.known,
         };
         let (backup, placed) = target.apply(&prepared.plan, progress).await?;
+        // A version without files moves nothing in, so nothing else makes its folder. For any
+        // other version a folder gone by now was renamed or moved meanwhile, and stays missing.
+        if version.files.is_empty() {
+            match tokio::fs::create_dir(self.register.root.join(&prepared.folder)).await {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+        }
         step();
-        self.record_checked_out(&prepared.folder, version.clone(), placed)
+        let mut cache = std::mem::take(&mut prepared.cache);
+        cache.extend(placed);
+        self.record_checked_out(&prepared.folder, version.clone(), cache)
             .await?;
         remove_staging(&self.register.root, self.project).await?;
         Ok(Applied {
@@ -468,22 +516,31 @@ impl WorkingCopy {
     /// files of that version already in it.
     async fn claim_folder(&self, version: &Version, rules: &IgnoreRules) -> Result<Vec<FileEntry>> {
         let name = &version.name;
-        let folders = state::folders(&self.register.root).await?;
+        let Some(path) = self.unclaimed_folder(name).await? else {
+            return Ok(Vec::new());
+        };
+        let rules = rules.keeping(version.files.iter().map(|file| &file.path));
+        let scan = scan_folder(path, name, &rules, ScanCache::default()).await?;
+        only_files_of(version, scan).ok_or_else(|| VersionsError::FolderInUse(name.clone()))
+    }
+
+    /// The folder `name` in the register when no other project or add claims it; `None` when
+    /// there is nothing of that name.
+    pub(super) async fn unclaimed_folder(&self, name: &str) -> Result<Option<PathBuf>> {
+        let folders = state::folders(&self.register.root, Some(self.project)).await?;
         if folders.iter().any(|folder| same_name(folder, name)) {
-            return Err(VersionsError::AlreadyAProject(name.clone()));
+            return Err(VersionsError::AlreadyAProject(name.to_owned()));
         }
         let path = self.register.root.join(name);
         if resolves_into_local_dir(&self.register.root, &path) {
             return Err(super::local_dir_name(name));
         }
         match tokio::fs::symlink_metadata(&path).await {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Err(VersionsError::FolderInUse(name.clone())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e.into()),
+            Ok(metadata) if metadata.is_dir() => Ok(Some(path)),
+            Ok(_) => Err(VersionsError::FolderInUse(name.to_owned())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
         }
-        let scan = scan_folder(path, name, rules, ScanCache::default()).await?;
-        only_files_of(version, scan).ok_or_else(|| VersionsError::FolderInUse(name.clone()))
     }
 }
 
@@ -496,6 +553,6 @@ fn only_files_of(version: &Version, scan: crate::scan::Scan) -> Option<Vec<FileE
     (scan.problems.is_empty() && !foreign).then_some(scan.files)
 }
 
-fn hashes(files: &[FileEntry]) -> impl Iterator<Item = ContentHash> + '_ {
+pub(super) fn hashes(files: &[FileEntry]) -> impl Iterator<Item = ContentHash> + '_ {
     files.iter().map(|file| file.hash)
 }

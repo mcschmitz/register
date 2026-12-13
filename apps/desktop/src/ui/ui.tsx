@@ -1,9 +1,14 @@
 import {
   ArrowDownToLine,
+  ArrowUpFromLine,
+  CircleAlert,
   CircleCheck,
+  CirclePause,
+  Clock,
   FilePen,
   FileMinus,
   FilePlus,
+  FolderSearch,
   FolderX,
   Sparkles,
   Trash2,
@@ -11,7 +16,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import type { FileChange, Member, ProjectStatus, Progress } from "../engine/types";
+import type { FileChange, Member, ProjectStatus, ProjectSummary, Progress } from "../engine/types";
+import { describeTimeLeft } from "../app/timeLeft";
 import { formatSize, plural, splitPath } from "../format";
 
 export function Modal({
@@ -83,6 +89,8 @@ export const statusText: Record<ProjectStatus, string> = {
   "local-changes-and-update": "New version + your changes",
   "in-trash": "In the trash",
   "folder-unavailable": "Folder unavailable",
+  "folder-missing": "Folder missing",
+  "folder-returned": "Folder is back",
 };
 
 const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
@@ -93,11 +101,33 @@ const statusIcons: Record<ProjectStatus, LucideIcon[]> = {
   "local-changes-and-update": [Sparkles, FilePen],
   "in-trash": [Trash2],
   "folder-unavailable": [FolderX],
+  "folder-missing": [FolderSearch],
+  "folder-returned": [FolderSearch],
+};
+
+/** Where a folder being shared for the first time is. */
+export type AddingStatus = "sharing-first" | "waiting-turn" | "add-stopped" | "add-failed";
+
+export const addingText: Record<AddingStatus, string> = {
+  "sharing-first": "Sharing for the first time",
+  "waiting-turn": "Waiting its turn",
+  "add-stopped": "Not finished",
+  "add-failed": "Couldn’t share it",
+};
+
+const addingIcons: Record<AddingStatus, LucideIcon[]> = {
+  "sharing-first": [ArrowUpFromLine],
+  "waiting-turn": [Clock],
+  "add-stopped": [CirclePause],
+  "add-failed": [CircleAlert],
 };
 
 /** Small coloured symbol; the words next to it say the same. */
-export function StatusSymbol({ status }: { status: ProjectStatus }) {
-  const icons = statusIcons[status];
+export function StatusSymbol({ status }: { status: ProjectStatus | AddingStatus }) {
+  const icons =
+    status in addingIcons
+      ? addingIcons[status as AddingStatus]
+      : statusIcons[status as ProjectStatus];
   return (
     <span className={`signal signal-${status}`} aria-hidden>
       {icons.map((Icon, index) => (
@@ -108,19 +138,36 @@ export function StatusSymbol({ status }: { status: ProjectStatus }) {
 }
 
 const phaseText: Record<Progress["phase"], string> = {
+  waiting: "Waiting its turn",
   preparing: "Getting ready",
+  reading: "Reading your folder",
   uploading: "Sending",
   downloading: "Downloading",
   finishing: "Finishing up",
 };
 
-export function ProgressBar({ progress, label }: { progress?: Progress; label: string }) {
+export function ProgressBar({
+  progress,
+  label,
+  secondsLeft,
+  showLeft = false,
+}: {
+  progress?: Progress;
+  label: string;
+  secondsLeft?: number;
+  /** Also says how much is left and, once known, about how long it takes. */
+  showLeft?: boolean;
+}) {
   const fraction =
     progress && progress.totalBytes > 0 ? progress.doneBytes / progress.totalBytes : undefined;
-  const detail =
-    progress && (progress.phase === "uploading" || progress.phase === "downloading")
-      ? `${formatSize(progress.doneBytes)} of ${formatSize(progress.totalBytes)} · ${progress.doneFiles} of ${plural(progress.totalFiles, "file")}`
-      : undefined;
+  const transferring =
+    progress &&
+    (progress.phase === "reading" ||
+      progress.phase === "uploading" ||
+      progress.phase === "downloading");
+  const detail = transferring
+    ? `${formatSize(progress.doneBytes)} of ${formatSize(progress.totalBytes)} · ${progress.doneFiles} of ${plural(progress.totalFiles, "file")}`
+    : undefined;
   return (
     <div className="progress">
       <div className="progress-text">
@@ -140,6 +187,12 @@ export function ProgressBar({ progress, label }: { progress?: Progress; label: s
           style={{ width: fraction === undefined ? undefined : `${fraction * 100}%` }}
         />
       </div>
+      {showLeft && transferring && (
+        <p className="muted small">
+          {formatSize(progress.totalBytes - progress.doneBytes)} to go
+          {secondsLeft !== undefined && ` · ${describeTimeLeft(secondsLeft).toLowerCase()}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -240,6 +293,18 @@ export function Skeleton({ lines }: { lines: number }) {
       ))}
     </div>
   );
+}
+
+/** The project's folder name on this computer, or its name when it has no folder here. */
+export function folderNameOf(project: { name: string; folder: string | null }): string {
+  return project.folder?.split(/[\\/]/).filter(Boolean).at(-1) ?? project.name;
+}
+
+/** Where the project's folder on this computer is named differently from the project. */
+export function otherFolderName(project: ProjectSummary): string | null {
+  if (!project.folder || project.status === "folder-missing") return null;
+  const folder = folderNameOf(project);
+  return folder === project.name ? null : folder;
 }
 
 export function errorMessage(error: unknown): string {

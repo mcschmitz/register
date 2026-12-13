@@ -398,6 +398,9 @@ thread_local! {
     /// Steps left before a simulated crash.
     pub(super) static CRASH_AFTER: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
+    /// Runs at every step, as another program changing the folder meanwhile.
+    pub(super) static AT_STEP: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// A point where the process could stop, leaving the disk for the next run to handle.
@@ -410,6 +413,12 @@ pub(super) fn step() {
         }
         Some(n) => left.set(Some(n - 1)),
         None => {}
+    });
+    #[cfg(test)]
+    AT_STEP.with_borrow_mut(|meanwhile| {
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
     });
 }
 

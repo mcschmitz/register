@@ -1,6 +1,6 @@
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -22,7 +22,7 @@ use crate::model::{ActivityState, Author, MemberId, Version};
 use crate::profile::{Ableton, Profile};
 use crate::scan::IgnoreRules;
 use crate::store::{RemoteStore, Transferred, keys};
-use crate::versions::Register;
+use crate::versions::{Choices, Register};
 
 fn no_progress(_: Transferred) {}
 
@@ -250,6 +250,114 @@ async fn local_changes_open_activity_and_publishing_closes_it() {
 }
 
 #[tokio::test]
+async fn a_folder_that_went_missing_closes_activity_and_stays_watched_under_its_name() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    tracker.poll(Utc::now()).await;
+    write(&alex, "Song/Song.als", "set 2");
+    check(&mut tracker, project, Utc::now()).await;
+    assert_eq!(working_on(&store, project).await, ["Alex"]);
+
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    let updates = check(&mut tracker, project, Utc::now()).await;
+
+    assert!(
+        matches!(
+            &updates[..],
+            [Update::LocalChanges {
+                has_changes: false,
+                ..
+            }]
+        ),
+        "{updates:?}"
+    );
+    assert_eq!(working_on(&store, project).await, Vec::<String>::new());
+    let returned = alex.root().join("Song/Song.als");
+    assert_eq!(tracker.folders.project_of(&returned), Some(project));
+}
+
+#[tokio::test]
+async fn a_folder_without_changes_going_missing_and_coming_back_is_reported_both_times() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    check(&mut tracker, project, Utc::now()).await;
+    let (song, renamed) = (alex.root().join("Song"), alex.root().join("Song 2"));
+    let unchanged = |updates: &[Update]| {
+        matches!(
+            updates,
+            [Update::LocalChanges {
+                has_changes: false,
+                ..
+            }]
+        )
+    };
+
+    std::fs::rename(&song, &renamed).unwrap();
+    let gone = check(&mut tracker, project, Utc::now()).await;
+    std::fs::rename(&renamed, &song).unwrap();
+    let back = check(&mut tracker, project, Utc::now()).await;
+
+    assert!(unchanged(&gone), "{gone:?}");
+    assert!(unchanged(&back), "{back:?}");
+}
+
+#[tokio::test]
+async fn a_folder_back_with_other_files_counts_as_unchanged_until_compared() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    tracker.poll(Utc::now()).await;
+    check(&mut tracker, project, Utc::now()).await;
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    check(&mut tracker, project, Utc::now()).await;
+
+    write_at(&alex, "Song/Song.als", "someone else's", an_hour_ago());
+    let back = check(&mut tracker, project, Utc::now()).await;
+
+    assert!(
+        matches!(
+            &back[..],
+            [Update::LocalChanges {
+                has_changes: false,
+                ..
+            }]
+        ),
+        "{back:?}"
+    );
+    assert_eq!(working_on(&store, project).await, Vec::<String>::new());
+    let changed = alex.root().join("Song/Song.als");
+    assert_eq!(tracker.folders.project_of(&changed), Some(project));
+}
+
+#[tokio::test]
+async fn a_project_given_its_folder_under_a_new_name_is_watched_there() {
+    let store = RemoteStore::in_memory();
+    let (_alex_dir, alex) = member("Alex", &store);
+    let project = add_song(&alex).await.project;
+    let mut tracker = Tracker::new(alex.clone(), Settings::default());
+    check(&mut tracker, project, Utc::now()).await;
+    std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
+    check(&mut tracker, project, Utc::now()).await;
+
+    let mut copy = alex.working_copy(project).await.unwrap();
+    let (rules, stop) = (IgnoreRules::default(), Arc::new(AtomicBool::new(false)));
+    let choices = Choices::new();
+    (copy.compare_renamed("Song 2", &choices, None, &rules, &|_| {}, stop))
+        .await
+        .unwrap();
+    drop(copy);
+    check(&mut tracker, project, Utc::now()).await;
+
+    let changed = alex.root().join("Song 2/Song.als");
+    assert_eq!(tracker.folders.project_of(&changed), Some(project));
+}
+
+#[tokio::test]
 async fn a_file_being_written_counts_as_changed_without_being_read() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
@@ -425,6 +533,8 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
         checked_out: 1,
         has_changes: false,
         settled: true,
+        missing: false,
+        returned: false,
         rules: Ableton.ignore_rules(),
     };
     folders.set(project, Some(&inspection));
@@ -446,6 +556,28 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
     ] {
         assert_eq!(folders.project_of(&at(unrelated)), None, "{unrelated}");
     }
+}
+
+#[tokio::test]
+async fn a_shared_file_its_profile_ignores_still_counts_as_a_change_in_the_project() {
+    let store = RemoteStore::in_memory();
+    let (_dir, alex) = member("Alex", &store);
+    write_at(&alex, "Song/take.wav.asd", "analysis", an_hour_ago());
+    let project = add_song(&alex).await.project;
+
+    let inspection = (inspect(&alex, project, SystemTime::now(), Duration::ZERO).await)
+        .unwrap()
+        .unwrap();
+    let mut folders = FolderMap::new(alex.root());
+    folders.set(project, Some(&inspection));
+
+    assert!(!inspection.has_changes);
+    let at = |path: &str| {
+        path.split('/')
+            .fold(alex.root().to_path_buf(), |p, c| p.join(c))
+    };
+    assert_eq!(folders.project_of(&at("Song/take.wav.asd")), Some(project));
+    assert_eq!(folders.project_of(&at("Song/other.wav.asd")), None);
 }
 
 #[tokio::test]

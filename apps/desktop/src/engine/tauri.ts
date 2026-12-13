@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import {
+  type AbsentAnswer,
+  type AddingProject,
   EngineError,
   type Applied,
   type AppInfo,
@@ -10,6 +12,8 @@ import {
   type Engine,
   type EngineEvent,
   type ErasePreview,
+  type FileProblem,
+  type FolderComparison,
   type InviteDetails,
   type InviteMade,
   type InvitePart,
@@ -129,23 +133,71 @@ export class TauriEngine implements Engine {
     return call<NewFolder[]>("list_new_folders", { register });
   }
 
+  listFoldersFor(register: RegisterId, project: string) {
+    return call<NewFolder[]>("list_folders_for", { register, project });
+  }
+
   previewAddProject(register: RegisterId, folder: string) {
     return call<SharePreview>("preview_add", { register, folder });
   }
 
-  addProject(register: RegisterId, folder: string, message: string, onProgress: OnProgress) {
-    return this.change<ProjectSummary>(register, "add_project", {
+  startAdd(register: RegisterId, folder: string, message: string) {
+    return this.change<AddingProject>(register, "start_add", { register, folder, message });
+  }
+
+  continueAdd(register: RegisterId, project: string, onProgress: OnProgress) {
+    return this.change<ProjectSummary>(register, "continue_add", {
       register,
-      folder,
-      message,
+      project,
       onProgress: progress(onProgress),
     });
+  }
+
+  cancelAdd(register: RegisterId, project: string) {
+    return this.change<boolean>(register, "cancel_add", { register, project });
   }
 
   download(register: RegisterId, project: string, onProgress: OnProgress) {
     return this.change<Applied>(register, "download", {
       register,
       project,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  /** Changes nothing, except that a folder that came back as it was is the project's again. */
+  compareFolder(
+    register: RegisterId,
+    project: string,
+    folder: string | null,
+    onProgress: OnProgress,
+  ) {
+    return this.change<FolderComparison>(register, "compare_folder", {
+      register,
+      project,
+      folder,
+      onProgress: progress(onProgress),
+    });
+  }
+
+  cancelCompare(register: RegisterId, project: string) {
+    return call<undefined>("cancel_compare", { register, project });
+  }
+
+  useFolder(
+    register: RegisterId,
+    project: string,
+    to: number,
+    shown: string,
+    choices: Record<string, ConflictChoice>,
+    absent: AbsentAnswer | null,
+    folder: string | null,
+    onProgress: OnProgress,
+  ) {
+    return this.change<Applied>(register, "use_folder", {
+      register,
+      project,
+      settled: { to, shown, choices, absent, folder },
       onProgress: progress(onProgress),
     });
   }
@@ -326,7 +378,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-/** Commands fail with `{ kind, message }`; anything else is a bug or a rejected argument. */
+/** Commands fail with `{ kind, message, problems? }`; anything else is a bug or a rejected argument. */
 function asEngineError(error: unknown): EngineError {
   if (
     typeof error === "object" &&
@@ -336,7 +388,8 @@ function asEngineError(error: unknown): EngineError {
     typeof error.kind === "string" &&
     typeof error.message === "string"
   ) {
-    return new EngineError(error.kind, error.message);
+    const problems = "problems" in error && Array.isArray(error.problems) ? error.problems : [];
+    return new EngineError(error.kind, error.message, problems as FileProblem[]);
   }
   return new EngineError("unknown", "Something went wrong. Try again, or restart Register.");
 }

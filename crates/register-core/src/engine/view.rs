@@ -1,7 +1,7 @@
 //! What the engine hands to an application. The JSON form follows the field names of the
 //! desktop app's `src/engine/types.ts`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -13,7 +13,7 @@ use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, 
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
 use crate::store::{Bucket, RemoteLocation};
-use crate::versions::{Backup, Choice};
+use crate::versions::{self, Absent, Backup, Choice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,6 +107,14 @@ pub enum ProjectStatus {
     /// The project folder, or a folder in it, is a link, so Register leaves it alone; see
     /// [`ProjectSummary::link`].
     FolderUnavailable,
+    /// Nothing is at the project folder's name any more: it was renamed, moved or deleted.
+    /// [`ProjectSummary::folder`] says where it was. Downloading the project again makes a new
+    /// folder.
+    FolderMissing,
+    /// The folder was missing and a folder is at its name again that differs from what it
+    /// held. Nothing uses it until it is compared with the version on this computer
+    /// ([`ProjectSummary::local_version`]); there are no local changes until then.
+    FolderReturned,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -189,10 +197,15 @@ pub struct ProjectSummary {
     /// When every member's app erases the project for good: present for projects in the trash,
     /// unless the register kept them until erased by hand when they were moved there.
     pub erased_on: Option<DateTime<Utc>>,
-    /// The project folder, when the project is on this computer.
+    /// The project folder, when the project is on this computer; for
+    /// [`ProjectStatus::FolderMissing`], where it was.
     pub folder: Option<PathBuf>,
     /// For [`ProjectStatus::FolderUnavailable`]: the link, relative to the register folder.
     pub link: Option<String>,
+    /// For [`ProjectStatus::NotDownloaded`]: a folder of the project's name is in the register
+    /// with files in it, to compare with the shared version before it becomes the project's
+    /// folder.
+    pub existing_folder: bool,
     /// Other members with unshared changes in the project.
     pub activity: Vec<Activity>,
 }
@@ -212,6 +225,21 @@ pub struct ProjectList {
     /// Including those in the trash, sorted by name.
     pub projects: Vec<ProjectSummary>,
     pub unreadable: Vec<UnreadableProject>,
+    /// Folders being shared for the first time, in the order they were chosen. Nobody else
+    /// sees them until their version 1 exists.
+    pub adding: Vec<AddingProject>,
+}
+
+/// A folder being shared for the first time on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddingProject {
+    /// The project's id once it is shared.
+    pub id: ProjectId,
+    pub name: String,
+    pub folder: PathBuf,
+    /// The note for version 1.
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -371,6 +399,60 @@ impl LiveSetInfo {
     }
 }
 
+/// What happens to the files a folder that came back lacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AbsentFiles {
+    /// They are written from the version on this computer again.
+    BringBack,
+    /// They were removed on purpose and stay removed, as unshared changes.
+    KeepRemoved,
+}
+
+impl From<AbsentFiles> for Absent {
+    fn from(absent: AbsentFiles) -> Self {
+        match absent {
+            AbsentFiles::BringBack => Self::BringBack,
+            AbsentFiles::KeepRemoved => Self::KeepRemoved,
+        }
+    }
+}
+
+/// The answer for the files a folder that came back lacks, and the files the person was shown:
+/// the comparison's `only_shared`. When the folder lacks others by the time it is used, nothing
+/// changes.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AbsentAnswer {
+    pub choice: AbsentFiles,
+    pub files: Vec<RelPath>,
+}
+
+/// What the person settled in a comparison of a folder, for
+/// [`Register::use_folder`](super::Register::use_folder).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settled {
+    /// The comparison's `target_version`.
+    pub to: u64,
+    /// The comparison's `shown`, so that the person's decision applies only to what they saw.
+    pub shown: String,
+    /// Choices for the files that differ; those without one keep both.
+    pub choices: BTreeMap<RelPath, ConflictChoice>,
+    pub absent: Option<AbsentAnswer>,
+    /// The folder under a new name a project whose folder is missing was compared with.
+    pub folder: Option<String>,
+}
+
+impl From<AbsentAnswer> for versions::AbsentAnswer {
+    fn from(answer: AbsentAnswer) -> Self {
+        Self {
+            choice: answer.choice.into(),
+            shown: answer.files.into_iter().collect(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConflictChoice {
@@ -437,6 +519,61 @@ pub struct ChangePreview {
     pub publishes: bool,
 }
 
+/// A folder of a project's name, compared with the shared version before it becomes the
+/// project's folder. Nothing in it has changed yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderComparison {
+    /// The version compared with; using the folder makes it this version.
+    pub target_version: u64,
+    /// The folder compared, directly in the register.
+    pub folder: String,
+    /// The project's own folder, back after it was missing, compared with the version on this
+    /// computer. `only_shared` are then the files it lacks, and using it needs an
+    /// [`AbsentFiles`] choice when there are any.
+    pub folder_returned: bool,
+    /// The folder that came back was read in full and found as it was: it is the project's
+    /// folder again and nothing needs choosing.
+    pub reconnected: bool,
+    /// The same content on both sides.
+    pub same: Vec<ComparedFile>,
+    /// Added to the folder, unless the folder came back and they stay removed.
+    pub only_shared: Vec<ComparedFile>,
+    /// Stay as they are and become unshared changes.
+    pub only_here: Vec<ComparedFile>,
+    /// Files both sides have with different content, settled as chosen. `theirs` is the
+    /// author of the compared version.
+    pub conflicts: Vec<Conflict>,
+    /// At most this much; content found in the folder under any name is copied instead.
+    pub download_bytes: u64,
+    /// False when no file in the folder holds content of the shared version, under any name,
+    /// as when it is another project with the same name. A folder that came back counts files
+    /// at the version's paths too.
+    pub in_common: bool,
+    /// The kind of project the shared version is, as `profile::Profile::id` names it.
+    pub profile: String,
+    /// Identifies the files the comparison read in the folder, for [`Settled::shown`].
+    pub shown: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparedFile {
+    pub path: RelPath,
+    pub size_bytes: u64,
+}
+
+impl ComparedFile {
+    pub(super) fn list<'a>(files: impl IntoIterator<Item = &'a FileEntry>) -> Vec<Self> {
+        (files.into_iter())
+            .map(|file| Self {
+                path: file.path.clone(),
+                size_bytes: file.size,
+            })
+            .collect()
+    }
+}
+
 /// A folder inside the register that is not a project yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -444,6 +581,11 @@ pub struct NewFolder {
     pub name: String,
     pub file_count: u64,
     pub size_bytes: u64,
+    /// A project whose folder is missing and whose files, by name, are all in this folder:
+    /// probably that folder, renamed or moved. Adding it would share the files a second time.
+    pub missing_project: Option<String>,
+    /// That project, which can use this folder instead.
+    pub missing_project_id: Option<ProjectId>,
 }
 
 /// After a download or an update.

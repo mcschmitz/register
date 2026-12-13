@@ -265,8 +265,8 @@ fn secrets_stay_out_of_debug_output() {
     let code = InviteCode::parse(&plain_code()).unwrap();
     let entry = KeychainEntry::of(&invite.credential);
     let debug = format!("{invite:?} {code:?} {entry:?}");
-    assert!(!debug.contains("PRIVATE KEY"), "{debug}");
-    assert!(!debug.contains(code.expose()), "{debug}");
+    assert!(!debug.contains("PRIVATE KEY"));
+    assert!(!debug.contains(code.expose()));
 }
 
 #[test]

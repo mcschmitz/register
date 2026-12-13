@@ -33,7 +33,14 @@ function explain(problem: FileProblem): [what: string, fix: string] {
   }
 }
 
-export function ProblemList({ problems }: { problems: FileProblem[] }) {
+export function ProblemList({
+  problems,
+  until = "Nothing is shared until they’re sorted out.",
+}: {
+  problems: FileProblem[];
+  /** What waits for them. */
+  until?: string;
+}) {
   return (
     <Notice tone="problem" icon={CircleAlert}>
       <p>
@@ -42,7 +49,7 @@ export function ProblemList({ problems }: { problems: FileProblem[] }) {
             ? "One file needs your attention first."
             : `${problems.length} files need your attention first.`}
         </strong>{" "}
-        Nothing is shared until they’re sorted out.
+        {until}
       </p>
       <ul className="problem-list">
         {problems.map((problem) => {

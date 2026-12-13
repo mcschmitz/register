@@ -55,10 +55,6 @@ export function formatFull(iso: string): string {
   return full.format(new Date(iso));
 }
 
-export function daysSince(iso: string, now = Date.now()): number {
-  return Math.floor((now - new Date(iso).getTime()) / 86_400_000);
-}
-
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }

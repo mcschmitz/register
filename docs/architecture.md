@@ -26,8 +26,11 @@ does not exist*.
 
 ## Remote layout
 
-All keys live under the register's prefix. **Apps only ever create objects and never overwrite
-one; they delete only when erasing.**
+All keys live under the register's prefix. Invariant 1 requires create-only writes and limits
+deletion to erased projects and the app's own clock objects. Version records use conditional
+creation. There is a known gap for file content over 32 MiB. The app checks for an existing
+object before starting a multipart upload and verifies the hash before finishing, but the
+finish cannot exclude another write in between. See [the threat model](threat-model.md).
 
 ```
 register.json                         written once by the owner: {format, id, name}
@@ -58,6 +61,11 @@ clock/<ulid>.json                     written and deleted again to read the stor
   erasing one cannot affect another. A new version uploads only files whose hash is not in the
   project's `blobs/<project id>/` yet. Content lives outside `projects/`, so that listing every
   version record stays one request per 1,000 versions.
+- A version lists each file with its path, size and content hash, and nothing else. Empty
+  folders, the executable flag and other permission or attribute flags, extended attributes
+  (Finder tags, resource forks) and creation and modification dates are not recorded.
+  The scan uses a file's modification time to reuse hashes and to tell when it
+  changed, but a version does not carry it.
 - Wire types are in `crates/register-core/src/model.rs`.
 
 ## Local layout
@@ -67,7 +75,9 @@ clock/<ulid>.json                     written and deleted again to read the stor
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     pending.json            a config not confirmed yet: a register being created or a member joining again
-    projects/<id>.json      checked-out version, version being published, scan cache
+    projects/<id>.json      checked-out version, version being published, scan cache, whether
+                            the folder was found missing
+    adding/<id>.json        a folder being shared for the first time and the note for its version 1
     backups/<timestamp>/<project folder>/…
                             files the app replaced or removed while they held unpublished content
     staging/<project id>/…  verified content waiting to be moved into a project folder; removed
@@ -83,7 +93,97 @@ process on the same register folder (the command line next to the app) waits for
 file system cannot lock files, processes are not kept apart.
 
 A project is in one of these local states: not downloaded, up to date, local changes, newer
-version available, or both of the last two. Scan problems count as local changes.
+version available, or both of the last two. Scan problems count as local changes. Three more
+say that the folder cannot be used: *folder unavailable* (a link, see below), *folder missing*
+and *folder returned*.
+
+A project's folder is missing when its local record names a folder of which nothing is left in
+the register folder under that name (renamed, moved or deleted), while the register's own
+`.register` folder is there; without `.register` (a drive not connected) the register itself is
+gone and nothing is decided. A missing folder is never read as an empty one: the project list
+shows the project as *folder missing*, with no local changes, and lists the others as usual;
+sharing, updating and restoring are refused with the folder's name before anything is uploaded
+or changed; the activity monitor counts the project as having no unpublished changes, so it
+starts no activity and closes one it had open, and keeps watching the old name so the folder is
+noticed when it comes back; nothing is deleted. Downloading the project again (see Download)
+starts it afresh, in a folder named after the project. Names are compared as the file system
+does: on macOS and Windows a folder renamed only in letter case (`Song` to `song`) is still
+there; on Linux it is missing, and since project names are compared ignoring case it is not
+offered as a new folder either.
+
+A project whose folder is missing can take another folder directly in the register folder as its
+folder on this computer: the folder under its new name. Offered are folders that no other
+project's record and no add claims and that are not named like another project, ignoring case
+(the project's own name in another case is offered, as it can only be a different folder where
+names are compared exactly); one holding the project's files comes first, tested against that
+project before any other whose folder is missing. Under the project's lock the chosen folder is
+compared with the checked-out version like a folder that came back (see Use an existing
+folder), reading every file: the saved hashes are for the record's folder and cannot vouch
+for another one, even one with the same files, sizes and times. When that shows it as it was,
+the record points at it at once, unless an answer given would change it (files to bring back,
+conflicts to settle), which using it applies; otherwise the person settles the comparison.
+Using a settled comparison applies it, conflicts without a choice keeping both files, and only
+to the files it showed (see Use an existing folder). Hashes are kept from the last comparison
+only (one for the whole register), for that folder only, and only while it is the same folder:
+the comparison holds the folder open and compares its identity, so a folder put in its place
+under that name is read afresh. They are kept only by a comparison that returns a result still
+to be decided; one that ends in an error, a stop or by taking the folder keeps nothing open.
+Every answer is checked and a stop is honoured before the record changes. The record then points at the new name only while
+the register's claim lock is held (`.register/locks/claims`, which adds take as well, in this
+app and other processes on the register folder). Under it the claim checks again that no
+other project's record or add claims the folder, that it is still the folder the comparison
+held open, and that it still holds what the comparison read (read again with the comparison's
+hashes, so a folder put in its place meanwhile is refused, even with files of the same sizes and
+times), and that it was not stopped before or while that read ran. After that read it checks
+again that the name still holds the folder held open and that the project's folder is still
+missing (one back meanwhile keeps the project at it). The record changes only once that is
+saved, and a record
+that cannot be written leaves the project missing. Using a compared folder claims it that way
+before anything in it changes, marked as come back, so an interruption leaves it to be compared
+again, also when the same folder is named again. The command line checks an answer against a
+preview that never takes a folder, so a stale answer changes nothing. Nothing in it
+is uploaded or deleted. Only the
+record's folder changes: versions keep the project's name, so the name others see stays, and the
+project list and page show the folder's name where it differs. Everything that works on the
+project afterwards uses the record's folder: scans, operations, backups (named after it) and the
+activity monitor, which watches it once the record changes. Downloading again, should it go
+missing too, makes a folder named after the project. Its old name is free; a folder there is
+not the project's, and since it is named like the project it is not offered for adding. A folder
+that a record claims is never offered as a new folder, never offered for comparison as another
+project's folder of that name, and a download into it is refused.
+
+The first time any operation, the project list, the activity monitor or the listing of folders
+to add finds the folder missing (every one of them takes the project's working copy, which
+checks), the local record notes it (`gone`), so it holds across restarts. The note is written under the project's lock, which the
+command line and the app on the same register share, and atomically; where it cannot be written
+(a read-only drive) nothing is noted and the folder is treated as before. A folder that appears
+under the name again is the project's folder only when it is as it was: it holds the
+checked-out version's files, or exactly the files, with the same content, that the last scan
+without problems found before the folder went missing. That scan's files are recorded as a
+digest of every path, size and hash (`seen`); the scan cache alone cannot say, since it leaves
+out files modified in the seconds before a scan. Operations that change the folder clear the
+digest until the next scan. Where the record cannot be written, a scan still succeeds when all it
+had to record was a first digest; one that would replace a digest the record holds fails the
+scan, and is tried again by the next one, since the old digest would vouch for files the folder
+no longer has. Until a scan can record it, the record keeps that older digest: a folder that
+goes missing in that time and comes back holding exactly those older files is taken as it was. Whenever the folder is about to be scanned this is decided from file
+metadata against the saved hashes alone, without reading any file, since the project list and the activity monitor do it and a project can be gigabytes: when
+every file's size and time match a saved hash and the files are as it was, the note is cleared
+and the project is back, unshared changes included. Otherwise the folder is *folder returned*:
+every scan of it is refused (`FolderReturned`), so sharing, updating, restoring and freeing up
+space are refused before anything changes, the project list shows no local changes, and the
+activity monitor counts it as having none and reports the change. Nothing it holds is written
+to the record, so checking it again cannot make it "as it was". The person compares it with the
+checked-out version (see Use an existing folder), which reads every file; when that finds it as
+it was (as for a file modified too recently before the folder left to have a saved hash), the
+note is cleared and nothing is asked, unless the comparison already carries an answer that would
+change the folder, such as bringing back files it lacks: using it then applies the answer. Using it otherwise clears the note in the same save that
+records the result. Downloading again and freeing up space also clear it, with the record;
+nothing else does, so a stopped comparison or an interrupted use leaves the folder to be compared
+again. A folder that is renamed away and replaced while no copy of Register looks is not noticed:
+it is the project's folder with local changes, as when files are changed or removed while
+Register is closed, and the share preview lists every file it would remove. Register 0.1.0 does
+not know the note and takes such a folder as the project's.
 
 A version being published is recorded locally before it is created. The next operation on the
 project reads that key back: if the identical record is there it becomes the checked-out
@@ -96,7 +196,20 @@ version.
 
 Scanning a project folder skips operating-system junk, temporary files, `.register/`, partial
 downloads and the profile's ignore patterns (globs, case-insensitive; no `/` matches a name at
-any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Links
+any depth, a `/` anchors to the project folder, a trailing `/` matches folders only). Tracked
+paths are listed whatever the profile's patterns say, and so are the folders on their way, so a
+file that is already shared never reads as removed when the folder's profile changes, for
+example once a Live Set is added to a project that had none; only the built-in patterns always
+apply. Tracked are the checked-out version's paths, the local files the app kept next to a
+version's file under a conflict name or in place of a file that version removed (recorded with
+the project's local state before anything moves, so an interruption cannot lose them, and
+dropped once a version recorded on this computer lists that path), and,
+while an operation plans, the paths of the version it brings: an update or restore, a download
+claiming a folder, and comparing, sizing or offering an existing folder. A folder for a project
+not on this computer is judged with the profile it gets once it holds that version, the same
+for offering a comparison and for a download's claim. They match ignoring case, as
+the update plan compares paths, so a local name that differs only by case from a tracked one
+is listed and reported as a clash instead of being hidden. Links
 (symbolic links, and junctions on Windows) are not followed and are reported even where an
 ignore rule matches their name. Invalid names, links, unreadable files and files that change
 while being read are reported and left out of `L`; names that clash by case are reported and
@@ -107,6 +220,17 @@ they write to ten seconds before it was written, just before moving it into the 
 and keep its hash: the folder is known to match the version without reading the files again, the
 app's own writes do not count as changes, and any later change still gives the file a new time.
 Deleting a file from a backup never relies on these hashes (invariant 2).
+
+Each file that download, update and restore write is a new file with the system's default
+permissions, so it has no executable flag and no extended attributes, and the modification time
+is the one above; no empty folders come from the version. Files they do not write keep their properties; one an update removes is moved aside like a
+replaced one, and a local copy kept under a conflict name is only renamed. A file an update
+replaces loses its own flags and extended attributes in the project folder: the old copy is
+moved aside, and removed again once the update finishes only if its content is confirmed stored
+in the register, otherwise it stays in Backups. A folder left empty
+because an update removed its last file is removed; a person's other empty folders stay, and the
+folder of the person who shares is never changed. A change to only a file's flags or dates is not a change: the project
+stays up to date and there is nothing to share.
 
 Every read, move, write and deletion below a project folder first checks that neither the
 project folder nor a folder between it and the path is a link, and is refused otherwise, naming
@@ -129,13 +253,115 @@ folder swapped for a link in the microseconds between them is still followed
 
 - **Add project**: pick a folder in the register, assign an id, publish v1. Refused when the
   folder is already a project or a project in the register has the same name, ignoring case.
+  It takes two steps. The first assigns the id and records the folder and the note in
+  `.register/adding/<id>.json`; nothing is stored yet. The record only claims the folder, which
+  is then not offered or added again and no download goes into it. It is not a project, for
+  anyone: the project list, the activity monitor and every operation on projects read
+  `projects/` and the storage, so they do not see it, and the app lists it apart as being added.
+  The second step scans the folder, checks the name again, uploads the content and creates v1
+  like a publish (recorded as being published first), then removes the record. Adding the
+  folder again while its record exists continues that add. Adds take turns, one at a time per
+  register in a process: one upload already moves several files at once and fills a home
+  connection, so a second would only make the first finish later.
+
+  An add that stops part way (the app closed, the connection lost, a failed request) keeps its
+  record, and the app shows it as not finished. Continuing it uploads only content that is not
+  stored under `blobs/<id>/` yet, because every upload checks that first; a create whose outcome
+  never arrived is settled as for any publish. Until its upload is done, an add can be
+  cancelled: the upload stops where it is, the record is removed, and the folder is not
+  touched. Once the upload is done it finishes. Content an add uploaded before it was cancelled
+  (or abandoned) stays under `blobs/<id>/`: no record refers to it, no app deletes it
+  (invariant 1), and adding the folder again gets a new id and uploads everything again. A large
+  file cut off in the middle leaves an unfinished multipart upload, which the Google Cloud
+  bucket's lifecycle rule aborts after 7 days.
+
+  A cancel waits for the project's lock, which the add holds from its scan until version 1 is
+  recorded, so it answers only once the add has stopped or finished; an add already creating
+  its version finishes, and the cancel reports the project as shared.
+
+  Folders offered for adding are those directly in the register folder that are not a project's
+  folder on this computer, being added, or named like a project, ignoring case. One that holds
+  every file a project whose folder is missing last had, by path (content is not read, and a path
+  through a link does not count), is marked with that project's name: it is most likely that
+  folder renamed or moved, and adding it would share the same files as a second project, so the
+  project is offered to use it instead. An add whose folder went missing fails with the folder's name and keeps its
+  record, so it can be continued once the folder is back or cancelled.
+
+  Register 0.1.0 does not know `adding/`. Opened on the same computer after a newer copy left an
+  add unfinished, it offers the folder as new, and adding it there makes a project under another
+  id; the newer copy then refuses to finish its own add because the name is taken, and the
+  person cancels it. A download from 0.1.0 into that folder name goes ahead only where the folder
+  is empty or holds just that version's files, as for any folder. Nothing on this computer is
+  lost either way: 0.1.0 never deletes or replaces files because of `adding/`, and the content
+  the unfinished add uploaded stays unreferenced in the storage, like a cancelled one's. Other
+  computers never see `adding/`.
 - **Download**: fetch the latest version of a project that is not on disk yet, into a folder
   named after it that is missing, empty, or holds only files of that version (as an interrupted
-  download leaves it).
+  download leaves it). A project whose folder is missing downloads again the same way: once the
+  latest version is read and the folder claimed, its local record is forgotten (so a download
+  that stops part way leaves an interrupted download, not the old version with files removed),
+  and the new folder is filled. Nothing else changes; a renamed copy stays as it is. A version
+  without files moves nothing in, so download, update and restore make its folder; for any other
+  version a folder that is gone once the files are in place was renamed or moved meanwhile, and
+  stays missing.
+- **Use an existing folder**: for a project that is not on this computer, a folder named after
+  it that holds other files (someone joining with the copy they already had) is read as the
+  shared version plus that person's own changes. Nothing happens to it by itself: the project
+  stays *not downloaded*, and its summary says that such a folder is there (`existing_folder`,
+  never for a folder another project's record claims; from folder listings only, stopping at the first entry a scan would list or report, links and
+  names that cannot be shared included; an empty folder still downloads as before). Comparing it is an Update from a version with no files: `B` is
+  empty, `L` the scanned folder and `R` the latest version (or the one a comparison showed).
+  Under the update rules below, a path only in `R` is taken (added, never read as removed by the person),
+  a path only in `L` stays as an unshared change, the same content on both sides needs nothing,
+  and a path both have with different content is a conflict, settled per path with the same
+  choices and conflict names. The comparison reads every file once, reports each file's size
+  as it goes, can be stopped, and changes nothing; it lists the files that are the same, only
+  shared, only here and different, what content is downloaded, and whether any file in the
+  folder holds content of that version at all. The folder must not be a link, checked before
+  anything in it is listed or counted. It is scanned with the ignore rules of the profile the
+  folder gets once it holds the version (detected from the folder and from the version's
+  paths); the version's own paths stay listed, as for any scan. A choice for a path that is not
+  one of the differing ones is refused, so choices made for another comparison cannot apply.
+  Any scan problem blocks it, as it blocks publishing, and its
+  problems are shown; so do names that differ only by case from the version's (the plan's
+  clash check), on every system. The comparison returns `shown`, a digest of every path, size
+  and hash it read. Using the folder runs the comparison again (reusing the hashes it read,
+  kept in memory for that same folder) and is refused (`ChangedSinceCompared`), changing
+  nothing, unless it finds exactly what `shown` names, whatever ran in between, so the person's
+  answers only ever apply to what they saw; the window then asks to compare again. The command
+  line's `--use` compares (with the version `--to` names, if any) and uses in one go, binding
+  the use to that comparison. Then it
+  carries out its plan like an update: content is staged
+  first, copied from any local file with the same hash, so nothing the folder holds under any
+  name is downloaded; files that make way go to a backup unless their content is stored; and
+  the version is recorded as checked out only after every file is in place, with the scan's
+  hashes. An interruption before that records no checked-out version: the project stays *not
+  downloaded*, with at most the names of the files it was keeping saved in its local record,
+  which claims no folder name; comparing again finds the files placed so far as the same,
+  keeps those saved names listed, and finishes. Afterwards the person's own files are local changes, shared
+  with the normal publish on top of that version.
+
+  A project's own folder that came back differing after it was missing (*folder returned*, see
+  Local layout) is compared the same way, but with the version checked out on this computer, not
+  the latest, and from the record's folder: nothing about the folder is assumed to descend from
+  that version, which a comparison against it as a base would do (every path would read as kept
+  local). Paths only in that version are the files the folder lacks. Using the folder then needs
+  one answer for all of them, refused without it: they come back from the version (written, as
+  above), or they were removed on purpose and stay out (not written; afterwards they read as the
+  person's removals). The answer names the files it was given for, the ones the comparison
+  showed; if the folder lacks others by the time it is used, nothing changes and it is compared
+  again. The command line prints a short code for those files with the comparison and takes it
+  back with the answer (`--missing`), and refuses the answer for a folder that did not come back.
+  Files kept removed are planned as if they came back and only their writes are left out, so
+  names that differ only by case from them block, and conflict copies never take their names. A file at one of the version's paths counts as something in common
+  with it, whatever its content: the folder held this project. The project stays at the
+  checked-out version; a newer one then shows as
+  available as usual. Nothing is uploaded or deleted; files that make way go to a backup unless
+  their content is stored.
 - **Publish**: only when `B` is the latest version. Build version `n+1` from `L` and check
   that its encoded record stays within the size apps read (32 MiB); if not, stop with "too many
   files for one version" before anything is uploaded. Then upload missing blobs and create the
-  record. If the create fails, run Update and let the user publish again. Add project checks
+  record. If someone else shared first, offer Update and let the user publish again. Add project checks
   the same way; restore builds its record and checks it before it changes the folder. The limit
   covers the whole record, so a long note counts too: when the record would fit with a
   one-byte note (the shortest the app accepts), the message asks for a shorter note instead of
@@ -145,7 +371,7 @@ folder swapped for a link in the microseconds between them is still followed
   - `R == B` → keep the local file; it stays an unpublished change.
   - `L == R` → nothing to do.
   - all three differ → conflict. Default resolution keeps both: `R`'s file takes the path, the
-    local file is renamed `name (conflict, <member>, <date>).ext`, numbered if that name is
+    local file is renamed `name (conflict, <local member>, <date>).ext`, numbered if that name is
     taken. When only one side still has a file, keeping both keeps that file. The user may instead
     pick one. Project files such as `.als` are opaque binaries; there is no content merge.
 
@@ -168,10 +394,15 @@ folder swapped for a link in the microseconds between them is still followed
   read and on a project that is not on this computer. When the latest version already has that
   content, nothing is published. A preview reports what it would replace and whether it would
   publish, from the same plan.
-- **Open a copy**: write an old version into a separate folder that is not a project.
+- **Open a copy**: write an old version into a separate folder that is not a project. The
+  `versions` module implements it (`open_copy`); neither the `engine` facade, the app nor the
+  command line offers it yet.
 - **Free up space**: remove a project's local files. Allowed without warning only when there are
   no unpublished changes. The folder is moved into a backup and the files whose content is
   confirmed as stored are deleted from it; unpublished changes and ignored files stay there.
+  When the folder is missing there is nothing to move: the project's staged content and local
+  record are removed, and it is not downloaded on this computer any more. The app does not offer
+  it for a missing folder; the command line does.
 - **Delete project**: any member publishes a version with `deleted: true`. The project leaves
   everyone's list and sits in the trash, from where any member can bring it back: that
   publishes the last version before the trash again, with `restored_from` set, once its blobs
@@ -214,7 +445,10 @@ folder swapped for a link in the microseconds between them is still followed
   than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
   storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. Checking a project after a change reads file metadata only; files whose metadata
+  member. A project whose folder is missing, or came back differing, counts as having no
+  unpublished changes; the folder going missing, coming back and being compared are reported to
+  the app, so its window shows them. Checking
+  a project after a change reads file metadata only; files whose metadata
   changed are hashed once nobody has modified them for 30 seconds, so files being recorded are
   never read, and until then the project counts as changed. Apps poll the bucket every minute,
   less often when the app asks: one poll lists all version keys (one request per 1,000 versions
@@ -285,8 +519,12 @@ credential per member:
 | Provider | Member credential | Allows |
 | --- | --- | --- |
 | Google Cloud Storage | service account key | role `registerMemberFiles` on the bucket: read, list, create, delete |
-| Amazon S3 | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
-| Azure Blob Storage | SAS token | permissions read, list, create, delete (not write) |
+| Amazon S3 (planned) | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
+| Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
+
+Only Google Cloud is set up by the app today. The engine reads and writes S3 and Azure
+locations in invite codes, and the emulator suite tests them, but nothing creates their buckets
+or member credentials yet.
 
 Members need delete because any member's app erases expired trash. With it a key can also
 replace an object by deleting and creating it, which apps never do (invariant 1). Only the
@@ -470,6 +708,20 @@ are invited and their access removed. The trash retention chosen when creating a
 setting right after the register exists; if that fails, the default stays and the owner sees it in
 the register's settings, where they can change it later.
 
+Comparing an existing folder runs in the background too, with its progress and a stop button on
+the project's panel; its result opens a dialog that shows the four groups and asks for the
+choices before anything changes. A comparison that finishes while another dialog is open waits
+until that one closes, and each starts with no choices made. Files that block a comparison or a
+share are listed on the project's panel with its failure. Adding projects, sharing changes, getting the latest version,
+restoring, downloading and using a compared folder run in the background: their dialog closes when they start, and the project's row and panel show the
+progress, how much is left and, once a transfer has run for 20 seconds, a coarse time left from
+the speed of the last minute, leaving out its first 10 seconds, in which content that was already
+stored counts as sent at once. Several folders can be added at once with one note; those
+whose files need attention are left out. Folders being added are listed apart, from their
+records, as sharing, waiting their turn, not finished or failed, with Continue or Try again and
+Cancel on their panel. A failure stays on the project's panel with Try again until it is
+retried or dismissed; when someone shared first, the panel offers the latest version instead.
+
 Each open register runs one activity monitor; its updates and the progress of transfers reach the
 window through Tauri channels. Polling slows to every five minutes while the window is in the
 background and runs at once when it returns. Engine errors become a kind and a plain message that
@@ -530,8 +782,9 @@ the bucket (`engine::local`), swap them out. The `two_members` test runs two mem
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
-CI starts them on Linux for pull requests targeting `main`. Every pull request runs the core
-and UI unit tests on Ubuntu before merge. A plain `cargo test` skips the emulator suite.
+CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
+for pushes to `development` and `main`. Every pull request and every push to those branches runs
+the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
 The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
 It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).

@@ -1,68 +1,179 @@
-# Register
+<p align="center">
+  <img src="apps/desktop/public/icon.svg" width="88" height="88" alt="">
+</p>
 
-Version and share folders of files that belong together — an Ableton project, a video edit, a
-brand design package — without zipping them into a shared drive. The owner connects a cloud
-bucket (Google Cloud, AWS or Azure); everyone else joins with an invite code and needs no account
-anywhere.
+<h1 align="center">Register</h1>
 
-Status: early development. See [docs/architecture.md](docs/architecture.md), and
-[docs/releasing.md](docs/releasing.md) for installers, signing and updates.
+<p align="center">
+  Keep every version of the project folders you share with other people, in online storage you own.<br>
+  Made for Ableton Live projects first, and for any folder of files that belong together.
+</p>
 
-## Development
+<p align="center">
+  <a href="https://github.com/mcschmitz/register/actions/workflows/ci.yml?query=branch%3Adevelopment+event%3Apush"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mcschmitz/register/ci.yml?branch=development&event=push&label=CI"></a>
+  <a href="https://github.com/mcschmitz/register/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mcschmitz/register"></a>
+  <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-4c6e5a">
+  <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/github/license/mcschmitz/register"></a>
+</p>
 
-Requires Rust (via rustup), Node 22 and pnpm.
-On Linux, building the desktop app also needs the WebKitGTK packages
-(`libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu).
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="docs/user-guide.md">User guide</a> ·
+  <a href="docs/how-it-works.md">How it works</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+Register is a desktop app for macOS and Windows. One person, the owner, sets up storage in
+their own Google account once. Everyone else joins with an invite code and needs no account
+anywhere. Each project folder gets a history: who shared what, when, and with which note, and any
+earlier version can be brought back. There is no Register server in between, and no subscription.
+
+> [!NOTE]
+> Register is early software. Use it with people you trust and with projects you
+> also keep a copy of elsewhere.
+
+## What it does
+
+- **Share a version with a note.** Register lists what changed in your folder. Share it, and
+  everyone gets it as the next version, with your note next to it.
+- **Keep the whole history.** Until a project is erased, you can see who shared each version
+  and when, and bring an earlier version back.
+- **See who is working on what.** The project list shows who has changes they have not shared
+  yet, and Register tells you when you start changing a project someone else is changing too.
+- **Two people changed the same file.** Files like Live Sets cannot be combined, so Register
+  asks what to keep. **Keep both** puts your name on your copy. If one person removed the
+  file, the remaining copy keeps its original name.
+- **Add many projects at once** and keep working while they are sent. Each project shows
+  its progress.
+- **Join with the copy you already have.** Register compares your folder with the shared version
+  and keeps what differs: what you lack is added, what is only yours stays as your changes.
+- **A shared trash.** A project in the trash can be put back by anyone until it is erased for
+  good, 30 days later unless the owner chooses otherwise.
+- **Made for Ableton Live.** Register leaves out the analysis and backup files Live makes again
+  by itself, and warns before sharing when a set uses samples that are missing or lie outside the
+  project folder, so the others would not get them.
+
+## How it works
+
+Each person's copy of Register talks straight to the owner's storage at Google, with its own
+key. There is no Register server and no Register account: the owner pays Google for the space,
+decides who gets in, and can take anyone's access away again. A file that did not change is
+stored once per project, however many versions contain it.
+
+[How Register works](docs/how-it-works.md) explains versions, sharing at the same time and the
+trash in more detail.
+
+## Getting started
+
+### Download
+
+Installers for macOS 12 or later (Apple silicon and Intel) and Windows 10 and 11 (64-bit) are on
+the [releases page](https://github.com/mcschmitz/register/releases). They are not signed yet, so
+the first start needs one confirmation: on macOS, *System Settings → Privacy & Security → Open
+Anyway*; on Windows, *More info → Run anyway*.
+
+If you have 0.1.0, install 0.2.0 manually. Your projects stay in place. See
+[Updating Register](docs/user-guide.md#updating-register).
+
+### If you set up a register
+
+You are the owner: the projects are kept in your Google account and you invite the others.
+
+1. In Register, choose **Create a register**. It walks you through setting up storage at Google:
+   you copy one command into a Google page and paste one code back. It takes about ten minutes
+   and needs a Google account with a payment method.
+2. Name the register and choose a folder on your computer for it.
+3. Open **People** and invite each person. Send them the invite code, and its passphrase a
+   different way, for example by phone.
+
+### If you were invited
+
+1. Install Register.
+2. Choose **Join with an invite code**, paste the code and the passphrase, and choose a folder.
+   That is all: you need no account.
+
+The [user guide](docs/user-guide.md) covers each step, everyday use, and what to do when
+something goes wrong.
+
+### Look around first
+
+The app's screens run in a browser with made-up projects, and a trial mode keeps everything in a
+folder on one computer instead of at Google. Both need the source code; see
+[Trying Register without an account](CONTRIBUTING.md#trying-register-without-an-account).
+
+## What Register promises about your files
+
+- **It never throws away work nobody else has.** Before it replaces or removes a file with
+  changes that were never shared, it moves the file to *Backups*.
+- **Going back preserves history.** Restoring an older version adds a new one when the content
+  differs from the latest. Erasing a project removes its history.
+- **Nobody's sharing silently replaces yours.** When two people share at the same time, the
+  second is told and gets the other version first. Where both changed the same file, they choose
+  what to keep.
+- **Register 0.2.0 pauses sharing** when it notices a missing project folder. You can
+  reconnect a renamed folder or compare a replacement with your last version.
+  In 0.1.0, keep the original folder name and location. See
+  [Renaming and moving](docs/user-guide.md#everyday-use).
+- **Every file it downloads is checked** against what was shared before it goes into your folder.
+- **Register keeps its keys in your computer's password storage.** Setup and invite codes
+  contain keys too. Keep them private, including any invite you save as a file.
+
+And where its limits are:
+
+- Files are not encrypted on your computer before they are sent. Google, and anyone holding the
+  owner's access, can read them.
+- Everyone in a register can read every project in it, and could delete files even without the
+  app. Deleted files can be brought back for 7 days afterwards: Google keeps them that long, and
+  the owner can restore them.
+- Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
+  the owner removes them.
+- Empty folders, and some file properties such as the executable flag, are not kept in a
+  version; the [user guide](docs/user-guide.md#everyday-use) says what that means.
+
+The [threat model](docs/threat-model.md) goes through who could do harm, what Register stops,
+and how the owner recovers.
+
+## What it costs
+
+Register itself is free. Google bills the owner directly for the storage, at Google's prices
+(December 2026, for storage in North America):
+
+| | Price |
+| --- | --- |
+| Space the projects take | about $0.02 per GB a month |
+| Downloads | about $0.12 per GB |
+
+Before free allowances, storing 50 GB and downloading 50 GB in a month comes to about $7
+plus a small charge for requests. Google's [free allowance](https://cloud.google.com/storage/pricing)
+covers some usage in three US regions. Members pay nothing. See
+[setup/google/README.md](setup/google/README.md#what-it-costs).
+
+## Building from source and contributing
+
+Register is written in Rust (the engine, the command line and the app's back end) and
+TypeScript with React (the app's window), on [Tauri](https://tauri.app). With Rust, Node 22 and
+pnpm installed:
 
 ```bash
 pnpm install
 pnpm moon run :format :lint :test
+pnpm --filter @register/desktop tauri build
 ```
 
-`pnpm --filter @register/desktop dev` serves the app's screens in a browser with made-up projects
-(add `?trial` to the address to see the trial banner, `?scenario=empty` for a first start,
-`?newer=0.2.0` for an available update, `?others` for other members starting and sharing work a
-few seconds in).
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details and how pull requests work here.
+[docs/](docs/README.md) says what to read for which question.
 
-Ubuntu runs the Rust core and UI unit tests on every pull request, including each new push.
-Pull requests targeting `main` also run full checks on Linux, macOS and Windows and the Linux
-storage emulator suite. The `checks / Required CI` job reports their combined result.
-Run **CI** manually for `development`, or for a branch that already contains this manual trigger,
-to get the same full checks without a pull request.
-See the [pull request guidelines](.agents/rules/pull-requests.md).
+## Security
 
-To build installers, tag the release commit on `main` `v<version>` (the version in `Cargo.toml`,
-for example `v0.1.0`) and push the tag: **Desktop app** builds the macOS disk image and Windows
-installer and creates a draft release with them. Run **Desktop app** manually for a selected ref
-to get the same files from the workflow run's artifacts within 14 days. Signing and updates are
-optional; [docs/releasing.md](docs/releasing.md) says what each needs.
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), not in a
+public issue.
 
-## Trying the app without a cloud account
+## Licence
 
-Started with `--local-storage` and `--local-keychain`, the app keeps registers in a folder on this
-computer instead of a bucket, and marks its window as a trial. It refuses real setup and invite
-codes in this mode. Each `--local-keychain` folder stands for one computer and holds its list of
-registers, so two members can run side by side:
+Copyright (C) 2026 mcschmitz
 
-```bash
-cd apps/desktop
-pnpm tauri build --debug --no-bundle
-../../target/debug/register-desktop --local-storage /tmp/trial/storage --local-keychain /tmp/trial/alex
-```
-
-Create a register in the app (no setup code is needed in a trial), open "People" and invite
-someone: copy the invite code or save it as a file. Start a second window as the other computer
-
-```bash
-../../target/debug/register-desktop --local-storage /tmp/trial/storage --local-keychain /tmp/trial/mia
-```
-
-and paste the code into "Join with an invite code" there. Removing someone's access in a trial
-only takes them off the list: a local folder cannot turn anyone away.
-
-To see who is working on what, download a project in both windows and change a file in it in
-one member's folder. Within a minute the other window shows them working on it; change a file in
-that member's folder too and their window says both of you are changing it. Share from one
-window and the other tells about the new version. While a window is in the background, it also
-uses the system's notifications (each trial window looks in every minute while in front, every
-five minutes behind).
+Register is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License, version 3, as published by the Free Software Foundation. It is
+distributed in the hope that it will be useful, but without any warranty; without even the
+implied warranty of merchantability or fitness for a particular purpose. See
+[LICENSE](LICENSE) for the full text.

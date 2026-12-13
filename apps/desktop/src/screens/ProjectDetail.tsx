@@ -1,26 +1,29 @@
 import {
+  CircleAlert,
   Eraser,
   FileWarning,
   FolderOpen,
+  FolderSearch,
   HardDriveDownload,
   History,
+  RotateCw,
   Trash2,
   Undo2,
 } from "lucide-react";
 import { href } from "../app/route";
-import { useTasks } from "../app/tasks";
+import { useTasks, type FailedTask, type TaskKind } from "../app/tasks";
 import { useLive } from "../engine/context";
 import { ProblemList } from "../dialogs/ProblemList";
-import type {
-  ProjectDetail as Detail,
-  RegisterInfo,
-  UnreadableVersion,
-  VersionInfo,
+import {
+  EngineError,
+  type ProjectDetail as Detail,
+  type RegisterInfo,
+  type UnreadableVersion,
+  type VersionInfo,
 } from "../engine/types";
 import {
   describeCounts,
   fileManagerName,
-  formatClock,
   formatDay,
   formatFull,
   formatSize,
@@ -31,14 +34,18 @@ import {
 import {
   Avatar,
   FileList,
+  Notice,
   ProgressBar,
   Skeleton,
   StatusSymbol,
   errorMessage,
+  folderNameOf,
+  otherFolderName,
   statusText,
 } from "../ui/ui";
-import { changingToo, primaryAction } from "./primaryAction";
-import type { Actions } from "./RegisterScreen";
+import { primaryAction } from "./primaryAction";
+import { ProjectActivity } from "./ProjectActivity";
+import type { Actions } from "./useRegisterActions";
 
 export function ProjectDetail({
   register,
@@ -85,10 +92,11 @@ function Loaded({
   project: Detail;
   actions: Actions;
 }) {
-  const { running } = useTasks();
+  const { running, failed } = useTasks();
   const task = running[project.id];
-  const action = primaryAction(project, actions);
-  const folder = project.folder;
+  const failure = task ? undefined : failed[project.id];
+  const missing = project.status === "folder-missing";
+  const returned = project.status === "folder-returned";
   const trashed = project.status === "in-trash";
   const timeline: (VersionInfo | UnreadableVersion)[] = [
     ...project.versions,
@@ -99,41 +107,19 @@ function Loaded({
     <>
       <header className="detail-header">
         <h2 className="detail-title">{project.name}</h2>
+        {otherFolderName(project) && (
+          <p className="muted small">
+            On this computer it’s in the folder “{otherFolderName(project)}”. Everyone else still
+            sees it as “{project.name}”.
+          </p>
+        )}
       </header>
 
       <Facts register={register} project={project} />
 
-      <div className={`status-card status-card-${project.status}`}>
-        <StatusSymbol status={project.status} />
-        <div className="status-card-text">
-          <p className="status-card-label">{statusText[project.status]}</p>
-          <StatusExplanation register={register} project={project} />
-          {project.activity.map((activity) => (
-            <p key={activity.member.id} className="activity">
-              <span className="activity-dot" aria-hidden />
-              {activity.member.name} has been working on this since {formatClock(activity.since)}{" "}
-              and hasn’t shared it yet.
-            </p>
-          ))}
-          {changingToo(project) && (
-            <p className="activity-overlap">
-              You’re changing it too. Whoever shares second will be asked what to keep.
-            </p>
-          )}
-          {task && <ProgressBar progress={task.progress} label={`Working on ${project.name}`} />}
-        </div>
-        {!task && action && (
-          <div className="status-card-action">
-            <button type="button" className="button button-primary" onClick={action.run}>
-              <action.icon aria-hidden size={18} />
-              {action.label}
-            </button>
-            {project.status === "local-changes-and-update" && (
-              <span className="muted small">Then you can share your changes.</span>
-            )}
-          </div>
-        )}
-      </div>
+      <ProjectStatusCard register={register} project={project} actions={actions} />
+
+      {failure && <Failure projectId={project.id} failure={failure} />}
 
       {project.problems.length > 0 && <ProblemList problems={project.problems} />}
 
@@ -161,8 +147,8 @@ function Loaded({
                 register={register}
                 version={version}
                 isLatest={version.number === project.latest.number}
-                isLocal={version.number === project.localVersion}
-                canRestore={!trashed && !task && !version.deleted}
+                isLocal={!missing && version.number === project.localVersion}
+                canRestore={!trashed && !missing && !returned && !task && !version.deleted}
                 onRestore={() => {
                   actions.open({ kind: "restore", project, version: version.number });
                 }}
@@ -172,63 +158,212 @@ function Loaded({
         </ol>
       </section>
 
-      {(!trashed || folder || register.isOwner) && (
-        <section className="detail-section manage">
-          <h3>More</h3>
+      <ManageProject
+        project={project}
+        actions={actions}
+        isOwner={register.isOwner}
+        busy={Boolean(task)}
+      />
+    </>
+  );
+}
+
+function ProjectStatusCard({
+  register,
+  project,
+  actions,
+}: {
+  register: RegisterInfo;
+  project: Detail;
+  actions: Actions;
+}) {
+  const task = useTasks().running[project.id];
+  const action = primaryAction(project, actions);
+  const missing = project.status === "folder-missing";
+  return (
+    <div className={`status-card status-card-${project.status}`}>
+      <StatusSymbol status={project.status} />
+      <div className="status-card-text">
+        <p className="status-card-label">{statusText[project.status]}</p>
+        <StatusExplanation register={register} project={project} />
+        <ProjectActivity project={project} detailed />
+        {task && (
+          <ProgressBar
+            progress={task.progress}
+            label={`Working on ${project.name}`}
+            secondsLeft={task.secondsLeft}
+            showLeft
+          />
+        )}
+        {task?.kind === "compare" && (
           <div className="button-row">
-            {folder && (
-              <button
-                type="button"
-                className="button button-quiet"
-                onClick={() => {
-                  actions.showInFileManager(folder);
-                }}
-              >
-                <FolderOpen aria-hidden size={18} />
-                Show in {fileManagerName}
-              </button>
-            )}
-            {folder && (
-              <button
-                type="button"
-                className="button button-quiet"
-                disabled={Boolean(task)}
-                onClick={() => {
-                  actions.open({ kind: "free", project });
-                }}
-              >
-                <HardDriveDownload aria-hidden size={18} />
-                Free up space
-              </button>
-            )}
-            {!trashed && (
-              <button
-                type="button"
-                className="button button-quiet button-danger"
-                disabled={Boolean(task)}
-                onClick={() => {
-                  actions.open({ kind: "trash", project });
-                }}
-              >
-                <Trash2 aria-hidden size={18} />
-                Move to trash
-              </button>
-            )}
-            {trashed && register.isOwner && (
-              <button
-                type="button"
-                className="button button-quiet button-danger"
-                disabled={Boolean(task)}
-                onClick={() => {
-                  actions.open({ kind: "erase", project });
-                }}
-              >
-                <Eraser aria-hidden size={18} />
-                Erase now…
-              </button>
-            )}
+            <button
+              type="button"
+              className="button button-small"
+              onClick={() => {
+                actions.cancelCompare(project);
+              }}
+            >
+              Stop comparing
+            </button>
           </div>
-        </section>
+        )}
+      </div>
+      {!task && action && (
+        <div className="status-card-action">
+          <button type="button" className="button button-primary" onClick={action.run}>
+            <action.icon aria-hidden size={18} />
+            {action.label}
+          </button>
+          {project.status === "local-changes-and-update" && (
+            <span className="muted small">Then you can share your changes.</span>
+          )}
+          {missing && (
+            <button
+              type="button"
+              className="button button-quiet button-small"
+              onClick={() => {
+                actions.open({ kind: "use-folder", project });
+              }}
+            >
+              <FolderSearch aria-hidden size={16} />
+              Use another folder…
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManageProject({
+  project,
+  actions,
+  isOwner,
+  busy,
+}: {
+  project: Detail;
+  actions: Actions;
+  isOwner: boolean;
+  busy: boolean;
+}) {
+  const folder = project.status === "folder-missing" ? null : project.folder;
+  const returned = project.status === "folder-returned";
+  const trashed = project.status === "in-trash";
+  if (trashed && !folder && !isOwner) return null;
+  return (
+    <section className="detail-section manage">
+      <h3>More</h3>
+      <div className="button-row">
+        {folder && (
+          <button
+            type="button"
+            className="button button-quiet"
+            onClick={() => {
+              actions.showInFileManager(folder);
+            }}
+          >
+            <FolderOpen aria-hidden size={18} />
+            Show in {fileManagerName}
+          </button>
+        )}
+        {folder && !returned && (
+          <button
+            type="button"
+            className="button button-quiet"
+            disabled={busy}
+            onClick={() => {
+              actions.open({ kind: "free", project });
+            }}
+          >
+            <HardDriveDownload aria-hidden size={18} />
+            Free up space
+          </button>
+        )}
+        {!trashed && (
+          <button
+            type="button"
+            className="button button-quiet button-danger"
+            disabled={busy}
+            onClick={() => {
+              actions.open({ kind: "trash", project });
+            }}
+          >
+            <Trash2 aria-hidden size={18} />
+            Move to trash
+          </button>
+        )}
+        {trashed && isOwner && (
+          <button
+            type="button"
+            className="button button-quiet button-danger"
+            disabled={busy}
+            onClick={() => {
+              actions.open({ kind: "erase", project });
+            }}
+          >
+            <Eraser aria-hidden size={18} />
+            Erase now…
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const unfinished: Record<TaskKind, string> = {
+  download: "Downloading didn’t finish.",
+  compare: "Comparing didn’t finish.",
+  "use-folder": "Using your folder didn’t finish.",
+  share: "Sharing didn’t finish.",
+  update: "Getting the latest version didn’t finish.",
+  restore: "Restoring didn’t finish.",
+  add: "Sharing didn’t finish.",
+  other: "That didn’t work.",
+};
+
+function Failure({ projectId, failure }: { projectId: string; failure: FailedTask }) {
+  const tasks = useTasks();
+  const files = failure.error instanceof EngineError ? failure.error.problems : [];
+  return (
+    <>
+      <Notice tone="problem" icon={CircleAlert}>
+        <p>
+          <strong>{unfinished[failure.kind]}</strong> {errorMessage(failure.error)}
+        </p>
+        <div className="button-row">
+          {failure.retry && (
+            <button
+              type="button"
+              className="button button-small"
+              onClick={() => {
+                failure.retry?.();
+              }}
+            >
+              <RotateCw aria-hidden size={16} />
+              Try again
+            </button>
+          )}
+          <button
+            type="button"
+            className="button button-quiet button-small"
+            onClick={() => {
+              tasks.dismissFailure(projectId);
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      </Notice>
+      {files.length > 0 && (
+        <ProblemList
+          problems={files}
+          until={
+            failure.kind === "compare" || failure.kind === "use-folder"
+              ? "Your folder can’t be compared until they’re sorted out."
+              : undefined
+          }
+        />
       )}
     </>
   );
@@ -251,9 +386,18 @@ function Facts({ register, project }: { register: RegisterInfo; project: Detail 
           note: plural(changed, "changed file"),
         };
       case "not-downloaded":
-        return { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
+        return project.existingFolder
+          ? { value: "A folder of this name", note: "Not compared with the shared version yet" }
+          : { value: "Not downloaded", note: `Needs ${formatSize(latest.sizeBytes)} of space` };
       case "folder-unavailable":
         return { value: "Folder unavailable", note: "Register won’t change it" };
+      case "folder-missing":
+        return { value: "Folder missing", note: "Nothing is shared or changed" };
+      case "folder-returned":
+        return {
+          value: "A folder of this name",
+          note: `Not compared with version ${project.localVersion} yet`,
+        };
       case "in-trash":
         if (!project.folder) return { value: "Not downloaded", note: undefined };
         return changed > 0
@@ -327,7 +471,54 @@ function StatusExplanation({ register, project }: { register: RegisterInfo; proj
           again.
         </p>
       );
+    case "folder-missing": {
+      const folder = folderNameOf(project);
+      return (
+        <>
+          <p>
+            There’s no folder “{folder}” in the register folder anymore, so Register can’t see your
+            copy of this project.
+          </p>
+          <p>
+            If you renamed or moved it, give it back its old name, “{folder}”, inside the register
+            folder. Register then picks the project up again, with any changes you made. Or keep the
+            new name: choose <strong>Use another folder</strong> and pick it.
+          </p>
+          <p>
+            If you deleted it, download the project again: version {latest.number} goes into a new
+            folder “{project.name}”, and nothing else is touched.
+          </p>
+        </>
+      );
+    }
+    case "folder-returned": {
+      const folder = folderNameOf(project);
+      return (
+        <>
+          <p>
+            There’s a folder “{folder}” in the register folder again, but it isn’t what this
+            computer had when the folder went missing. It could be your own copy with changes, or
+            someone else’s.
+          </p>
+          <p>
+            Compare it with version {project.localVersion}, the version you had, to make sure it’s
+            the folder you mean before Register treats its differences as your changes. You see
+            what’s the same and what’s different, and choose what to keep. Until then nothing in it
+            is shared or changed.
+          </p>
+        </>
+      );
+    }
     case "not-downloaded":
+      if (project.existingFolder) {
+        return (
+          <p>
+            There’s already a folder called “{project.name}” in your register folder, maybe your own
+            copy. Compare it with the shared version to see what’s the same and what’s different.
+            Nothing in it changes until you confirm.
+          </p>
+        );
+      }
       return (
         <p>
           This project isn’t on this computer yet. It needs {formatSize(latest.sizeBytes)} of space.

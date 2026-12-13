@@ -38,6 +38,15 @@ impl Profile for Ableton {
         })
     }
 
+    fn detects_files(&self, files: &[FileEntry]) -> bool {
+        files
+            .iter()
+            .any(|file| match file.path.as_str().split_once('/') {
+                Some((folder, _)) => folder.eq_ignore_ascii_case(PROJECT_INFO),
+                None => is_set(file.path.as_str()),
+            })
+    }
+
     /// Only what Live recreates on its own. "Ableton Project Info", frozen tracks and
     /// everything under "Samples" stay: Live reports missing media without them.
     fn ignore_patterns(&self) -> &'static [&'static str] {
@@ -174,6 +183,13 @@ mod tests {
         assert!(Ableton.detects(with_info.path()));
         assert!(Ableton.detects(with_set.path()));
         assert!(!Ableton.detects(nested.path()));
+    }
+
+    #[test]
+    fn detects_project_info_or_a_set_at_the_top_from_file_paths() {
+        assert!(Ableton.detects_files(&entries(&["ableton project info/Project8_1.cfg"])));
+        assert!(Ableton.detects_files(&entries(&["Song.ALS"])));
+        assert!(!Ableton.detects_files(&entries(&["Old/Song.als", "take.wav"])));
     }
 
     #[test]

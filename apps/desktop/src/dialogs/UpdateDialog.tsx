@@ -1,5 +1,6 @@
 import { Archive, CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useTasks } from "../app/tasks";
+import { useState, type ReactNode } from "react";
 import { useEngine, useLive } from "../engine/context";
 import type {
   ChangePreview,
@@ -9,8 +10,7 @@ import type {
   RegisterInfo,
 } from "../engine/types";
 import { formatClock, formatSize, plural, splitPath } from "../format";
-import { FileList, Modal, Notice, PathList, ProgressBar, Skeleton, errorMessage } from "../ui/ui";
-import { useOperation } from "./useOperation";
+import { FileList, Modal, Notice, PathList, Skeleton, errorMessage } from "../ui/ui";
 
 export function UpdateDialog({
   register,
@@ -27,26 +27,27 @@ export function UpdateDialog({
     (e) => e.previewUpdate(register.id, project.id, {}),
     `update:${project.id}`,
   );
-  const operation = useOperation(project.id, "update");
+  const tasks = useTasks();
   const [step, setStep] = useState<"preview" | "conflicts">("preview");
   const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
 
   const ready = preview.state === "ready" ? preview.data : null;
-  const busy = Boolean(operation.running);
 
   const getLatest = () => {
     if (!ready) return;
-    operation.start(
-      (onProgress) =>
-        engine.update(register.id, project.id, ready.targetVersion, choices, onProgress),
+    const to = ready.targetVersion;
+    tasks.start(
+      project.id,
+      "update",
+      (onProgress) => engine.update(register.id, project.id, to, choices, onProgress),
       {
-        message: (applied) =>
+        done: (applied) =>
           `${project.name} now matches version ${applied.version}.` +
           (applied.backup ? " Your replaced changes are in Backups." : ""),
-        then: onClose,
+        failed: (error) => `Couldn’t get the latest ${project.name}. ${errorMessage(error)}`,
       },
-      (error) => `Couldn’t get the latest ${project.name}. ${errorMessage(error)}`,
     );
+    onClose();
   };
 
   const needsDecision = ready && ready.conflicts.length > 0 && step === "preview";
@@ -63,7 +64,7 @@ export function UpdateDialog({
       wide
       footer={
         <>
-          {step === "conflicts" && !busy ? (
+          {step === "conflicts" ? (
             <button
               type="button"
               className="button"
@@ -75,7 +76,7 @@ export function UpdateDialog({
             </button>
           ) : (
             <button type="button" className="button" onClick={onClose}>
-              {busy ? "Hide" : "Cancel"}
+              Cancel
             </button>
           )}
           {needsDecision ? (
@@ -92,7 +93,7 @@ export function UpdateDialog({
             <button
               type="button"
               className="button button-primary"
-              disabled={!ready || busy}
+              disabled={!ready}
               onClick={getLatest}
             >
               <RefreshCw aria-hidden size={18} />
@@ -108,21 +109,12 @@ export function UpdateDialog({
         <ConflictChoices
           conflicts={ready.conflicts}
           choices={choices}
-          disabled={busy}
           onChange={(path, choice) => {
             setChoices((all) => ({ ...all, [path]: choice }));
           }}
         />
       ) : (
         <UpdateSummary preview={ready} />
-      )}
-      {operation.running && (
-        <ProgressBar progress={operation.running.progress} label="Getting the latest version" />
-      )}
-      {operation.error !== null && (
-        <Notice tone="problem" icon={CircleAlert}>
-          {errorMessage(operation.error)}
-        </Notice>
       )}
     </Modal>
   );
@@ -187,19 +179,45 @@ function names(conflicts: Conflict[]) {
   return new Intl.ListFormat(undefined, { type: "conjunction" }).format(unique);
 }
 
-function choiceText(choice: ConflictChoice, conflict: Conflict, file: string): string {
-  const theirs = conflict.theirs.name;
+/** How the other side's file is named in a sentence, such as "Alex’s version". */
+export interface TheirSide {
+  file: (conflict: Conflict) => string;
+  /** The same, where "version" was just said. */
+  short: (conflict: Conflict) => string;
+  choice: (conflict: Conflict) => string;
+}
+
+const sharedBy: TheirSide = {
+  file: (conflict) => `${conflict.theirs.name}’s version`,
+  short: (conflict) => `${conflict.theirs.name}’s`,
+  choice: (conflict) => `Use ${conflict.theirs.name}’s`,
+};
+
+function choiceText(
+  choice: ConflictChoice,
+  conflict: Conflict,
+  file: string,
+  side: TheirSide,
+): string {
+  const theirs = side.file(conflict);
   const copy = conflict.copy ? splitPath(conflict.copy)[0] : null;
+  if (conflict.mineModifiedAt === null) {
+    return choice === "keep-mine"
+      ? `“${file}” stays removed on this computer.`
+      : `${theirs} comes back as “${file}”.`;
+  }
+  if (conflict.theirsSizeBytes === null) {
+    return choice === "take-theirs"
+      ? `“${file}” is removed. Your version goes to Backups.`
+      : `Your version keeps the name “${file}”.`;
+  }
   switch (choice) {
     case "keep-both":
-      if (conflict.mineModifiedAt === null) return `${theirs}’s version comes back as “${file}”.`;
-      if (conflict.theirsSizeBytes === null)
-        return `Your version stays, renamed${copy ? ` to “${copy}”` : ""}.`;
-      return `${theirs}’s version takes the name “${file}”. Yours stays next to it${copy ? ` as “${copy}”` : ""}.`;
+      return `${theirs} takes the name “${file}”. Yours stays next to it${copy ? ` as “${copy}”` : ""}.`;
     case "keep-mine":
-      return `Your version stays. ${theirs}’s is still in the version history.`;
+      return `Your version stays. ${side.short(conflict)} is still in the version history.`;
     case "take-theirs":
-      return `${theirs}’s version replaces yours. Yours is put aside under Backups.`;
+      return `${theirs} replaces yours. Yours is put aside under Backups.`;
   }
 }
 
@@ -211,40 +229,46 @@ function whatHappened(conflict: Conflict): string {
   return `${mine}; ${theirs} shared a different change.`;
 }
 
-function ConflictChoices({
+/** One choice per file that differs on both sides; "keep-both" when there is none. */
+export function ConflictChoices({
   conflicts,
   choices,
-  disabled,
   onChange,
+  intro,
+  explain = whatHappened,
+  side = sharedBy,
 }: {
   conflicts: Conflict[];
   choices: Record<string, ConflictChoice>;
-  disabled: boolean;
   onChange: (path: string, choice: ConflictChoice) => void;
+  intro?: ReactNode;
+  explain?: (conflict: Conflict) => string;
+  side?: TheirSide;
 }) {
   return (
     <>
-      <p>
-        You and {names(conflicts)} both changed{" "}
-        {conflicts.length === 1 ? "this file" : "these files"}. Files like these can’t be combined,
-        so choose what to keep.
-      </p>
+      {intro ?? (
+        <p>
+          You and {names(conflicts)} both changed{" "}
+          {conflicts.length === 1 ? "this file" : "these files"}. Files like these can’t be
+          combined, so choose what to keep.
+        </p>
+      )}
       {conflicts.map((conflict) => {
         const [name, folder] = splitPath(conflict.path);
         const selected = choices[conflict.path] ?? "keep-both";
-        const theirs = conflict.theirs.name;
         const options: [ConflictChoice, string][] = [
           ["keep-both", "Keep both"],
           ["keep-mine", "Keep mine"],
-          ["take-theirs", `Use ${theirs}’s`],
+          ["take-theirs", side.choice(conflict)],
         ];
         return (
-          <fieldset key={conflict.path} className="conflict" disabled={disabled}>
+          <fieldset key={conflict.path} className="conflict">
             <legend>
               <span className="conflict-file">{name}</span>
               {folder && <span className="muted small"> in {folder}</span>}
             </legend>
-            <p className="muted small">{whatHappened(conflict)}</p>
+            <p className="muted small">{explain(conflict)}</p>
             <div className="choice-list">
               {options.map(([value, label]) => (
                 <label key={value} className={selected === value ? "option selected" : "option"}>
@@ -262,7 +286,7 @@ function ConflictChoices({
                       {label}
                       {value === "keep-both" && <span className="muted"> (safest)</span>}
                     </strong>
-                    <span className="muted small">{choiceText(value, conflict, name)}</span>
+                    <span className="muted small">{choiceText(value, conflict, name, side)}</span>
                   </span>
                 </label>
               ))}
@@ -270,7 +294,7 @@ function ConflictChoices({
           </fieldset>
         );
       })}
-      {conflicts.some((c) => choices[c.path] === "take-theirs") && (
+      {conflicts.some((c) => c.mineModifiedAt !== null && choices[c.path] === "take-theirs") && (
         <p className="muted small">
           You can find your replaced version under Backups in the project list later.
         </p>

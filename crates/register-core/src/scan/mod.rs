@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use rayon::prelude::*;
@@ -66,6 +67,32 @@ pub enum Problem {
 /// Fails only when `root` itself cannot be read; everything below it is reported in
 /// [`Scan::problems`].
 pub fn scan(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result<Scan> {
+    scan_watched(
+        root,
+        rules,
+        cache,
+        &Watch {
+            on_file: &|_| {},
+            stop: &AtomicBool::new(false),
+        },
+    )
+}
+
+/// Follows a [`scan_watched`] that reads every file of a large folder.
+pub struct Watch<'a> {
+    /// Called with each file's size once it is read or found in the cache.
+    pub on_file: &'a (dyn Fn(u64) + Sync),
+    /// Once set, the scan stops reading and fails with [`io::ErrorKind::Interrupted`].
+    pub stop: &'a AtomicBool,
+}
+
+/// Like [`scan`], reporting each file and stopping when asked.
+pub fn scan_watched(
+    root: &Path,
+    rules: &IgnoreRules,
+    cache: &ScanCache,
+    watch: &Watch<'_>,
+) -> io::Result<Scan> {
     let started = SystemTime::now();
     let mut walk = Walk {
         rules,
@@ -79,10 +106,20 @@ pub fn scan(root: &Path, rules: &IgnoreRules, cache: &ScanCache) -> io::Result<S
         .files
         .into_par_iter()
         .map(|(path, native)| {
+            if watch.stop.load(Ordering::Relaxed) {
+                return (path, Err(HashError::Changed));
+            }
             let result = hash_with_cache(root, &path, &native, cache);
+            (watch.on_file)(result.as_ref().map_or(0, |(stamp, _)| stamp.size));
             (path, result)
         })
         .collect();
+    if watch.stop.load(Ordering::Relaxed) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "the scan was stopped",
+        ));
+    }
 
     let mut files = Vec::with_capacity(hashed.len());
     let mut new_cache = ScanCache::default();

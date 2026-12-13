@@ -175,19 +175,24 @@ impl<A: GoogleApi> GoogleProvisioner<A> {
         .await
     }
 
+    /// Takes the account out of the member role only: the setup lets the owner key change nothing
+    /// else in the policy, so a write that also touched another role would be refused whole.
     async fn remove_from_policy(&self, email: &str) -> Result<(), ApiError> {
         let principal = format!("serviceAccount:{email}");
         let deleted = format!("deleted:serviceAccount:{email}?");
+        let role = self.member_role();
         self.edit_policy(|policy| {
             let mut changed = false;
-            for binding in &mut policy.bindings {
+            for binding in policy.bindings.iter_mut().filter(|b| b.role == role) {
                 let before = binding.members.len();
                 binding
                     .members
                     .retain(|m| *m != principal && !m.starts_with(&deleted));
                 changed |= binding.members.len() != before;
             }
-            policy.bindings.retain(|b| !b.members.is_empty());
+            policy
+                .bindings
+                .retain(|b| b.role != role || !b.members.is_empty());
             changed
         })
         .await
@@ -293,21 +298,21 @@ impl<A: GoogleApi> Provisioner for GoogleProvisioner<A> {
     /// answer, as when the project's Resource Manager API is off, or an answer without a right
     /// the setup grants under a condition, leaves the rights unconfirmed.
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
-        let member_account = match self.api.service_accounts(&self.project).await {
-            Ok(accounts) => accounts.into_iter().find(|a| member_of(a).is_some()),
-            Err(_) => None,
-        };
-        let on_accounts = match member_account {
-            Some(account) => {
-                (self.api)
-                    .account_permissions(&self.project, &account.email, ACCOUNT_PERMISSIONS)
-                    .await
-            }
-            None => {
-                (self.api)
-                    .project_permissions(&self.project, ACCOUNT_PERMISSIONS)
-                    .await
-            }
+        // A list that fails leaves the account rights unasked, not answered by the project.
+        let on_accounts = match self.api.service_accounts(&self.project).await {
+            Ok(accounts) => match accounts.into_iter().find(|a| member_of(a).is_some()) {
+                Some(account) => {
+                    (self.api)
+                        .account_permissions(&self.project, &account.email, ACCOUNT_PERMISSIONS)
+                        .await
+                }
+                None => {
+                    (self.api)
+                        .project_permissions(&self.project, ACCOUNT_PERMISSIONS)
+                        .await
+                }
+            },
+            Err(e) => Err(e),
         };
         let answers = [
             (

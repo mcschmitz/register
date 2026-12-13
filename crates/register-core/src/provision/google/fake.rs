@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -34,11 +34,17 @@ pub(crate) struct State {
     pub withheld: Vec<&'static str>,
     /// The project's Resource Manager API is off, so the project cannot be asked.
     pub project_unanswered: bool,
+    /// The project's answer leaves out the rights on accounts that the setup grants under a
+    /// condition, as Google may.
+    pub project_omits_account_rights: bool,
+    /// Listing the project's accounts fails without an answer.
+    pub list_fails: bool,
 }
 
 impl Default for FakeGoogle {
     fn default() -> Self {
         let admin_role = format!("projects/{PROJECT}/roles/registerBucket");
+        let admin_access_role = format!("projects/{PROJECT}/roles/registerMemberAccess");
         Self(Mutex::new(State {
             settings: BucketSettings {
                 uniform_access: true,
@@ -47,11 +53,23 @@ impl Default for FakeGoogle {
                 aborts_incomplete_uploads: true,
             },
             policy: Policy {
-                bindings: vec![super::Binding {
-                    role: admin_role,
-                    members: vec![format!("serviceAccount:{ADMIN}")],
-                    condition: None,
-                }],
+                bindings: vec![
+                    super::Binding {
+                        role: admin_role,
+                        members: vec![format!("serviceAccount:{ADMIN}")],
+                        condition: None,
+                    },
+                    super::Binding {
+                        role: admin_access_role,
+                        members: vec![format!("serviceAccount:{ADMIN}")],
+                        condition: Some(serde_json::json!({
+                            "title": "Only the member role",
+                            "expression": format!(
+                                "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['{MEMBER_ROLE}'])"
+                            ),
+                        })),
+                    },
+                ],
                 etag: None,
             },
             policy_version: 0,
@@ -63,6 +81,8 @@ impl Default for FakeGoogle {
             bucket_denied: false,
             withheld: Vec::new(),
             project_unanswered: false,
+            project_omits_account_rights: false,
+            list_fails: false,
         }))
     }
 }
@@ -91,6 +111,18 @@ impl FakeGoogle {
             .flat_map(|b| b.members.clone())
             .collect()
     }
+}
+
+pub(crate) const MEMBER_ROLE: &str = "projects/register-band-k3x9/roles/registerMemberFiles";
+
+/// Who holds each role, whatever the binding's condition.
+fn grants(policy: &Policy) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut grants: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for binding in &policy.bindings {
+        (grants.entry(binding.role.as_str()).or_default())
+            .extend(binding.members.iter().map(String::as_str));
+    }
+    grants
 }
 
 pub(crate) fn key_file(email: &str) -> String {
@@ -160,10 +192,19 @@ impl GoogleApi for FakeGoogle {
         permissions: &[&str],
     ) -> Result<Vec<String>, ApiError> {
         assert_eq!(project, PROJECT);
-        if self.state().project_unanswered {
+        let state = self.state();
+        if state.project_unanswered {
             return Err(ApiError::Denied);
         }
-        Ok(self.held(permissions))
+        let omits = state.project_omits_account_rights;
+        drop(state);
+        let mut held = self.held(permissions);
+        if omits {
+            held.retain(|p| {
+                p != "iam.serviceAccounts.delete" && p != "iam.serviceAccountKeys.create"
+            });
+        }
+        Ok(held)
     }
 
     async fn set_bucket_policy(&self, bucket: &str, policy: &Policy) -> Result<(), ApiError> {
@@ -179,6 +220,16 @@ impl GoogleApi for FakeGoogle {
         }
         if policy.etag.as_deref() != Some(&state.policy_version.to_string()) {
             return Err(ApiError::Conflict);
+        }
+        // The setup's condition on the owner key: a write may change who holds the member role
+        // and nothing else.
+        let (before, after) = (grants(&state.policy), grants(policy));
+        let roles: BTreeSet<&str> = before.keys().chain(after.keys()).copied().collect();
+        if roles
+            .into_iter()
+            .any(|role| role != MEMBER_ROLE && before.get(role) != after.get(role))
+        {
+            return Err(ApiError::Denied);
         }
         state.policy = Policy {
             etag: None,
@@ -226,6 +277,12 @@ impl GoogleApi for FakeGoogle {
         let state = self.state();
         if state.withheld.contains(&"iam.serviceAccounts.list") {
             return Err(ApiError::Denied);
+        }
+        if state.list_fails {
+            return Err(ApiError::Failed {
+                status: 503,
+                message: "unavailable".into(),
+            });
         }
         Ok(state
             .accounts

@@ -584,7 +584,8 @@ able to invite, list and remove members (`Provisioner::check_member_management`)
 Cloud the app asks Google which rights the key holds (`testIamPermissions`), which changes
 nothing: on the bucket, reading and changing its access policy; on a member account, or on the
 project when there is none yet, deleting accounts and creating their keys (the setup leaves the
-owner account itself out of these, so asking on it would say no); on the project, through its
+owner account itself out of these, so asking on it would say no; when the accounts cannot be
+listed, these are left unasked); on the project, through its
 Resource Manager API, which the setup turns on, creating and listing accounts. An answer without
 reading the access policy, creating or listing accounts refuses the code. An answer without one
 of the rights the setup grants under a condition (changing the access policy, deleting accounts,
@@ -654,15 +655,18 @@ also covers taking a role away.
 So the admin key can create accounts, issue keys for them and for the member accounts, delete
 them, and give or take the member role on the bucket, to any principal. It cannot make keys for
 itself or delete itself, grant any other role or more of its own right, take another role away,
-delete the bucket or change its settings. It reaches nothing outside the project. Both conditions
-were tried once in a throwaway project: every way the IAM API accepts of naming the admin account,
-key upload included, was refused for creating its keys and for deleting it, while member accounts
-and accounts created after the grant worked; on the bucket, granting and removing the member role
-worked and every other change was refused. Storage set up with an earlier version of the script
-(release 0.1.0) keeps the broader roles: `registerMembers` on the project (account creation,
-deletion, listing and key creation without a condition) and `setIamPolicy` inside
-`registerBucket`. Nothing switches it over; setting the storage up again gives the narrower
-roles.
+delete the bucket or change its settings. It reaches nothing outside the project.
+
+Both conditions were tried once in a throwaway project, separately, each on its own test account.
+With the first, creating keys for that account and deleting it were refused in all four ways of
+naming it (address or number, under the project or under `-`), and uploading a key in two of the
+four ways Google documents, while member accounts and an account created after the grant worked.
+With the second, granting and removing the member role worked and every other change was refused.
+
+Storage set up with an earlier version of the script (release 0.1.0) keeps the broader roles:
+`registerMembers` on the project (account creation, deletion, listing and key creation without a
+condition) and `setIamPolicy` inside `registerBucket`. Nothing switches it over; setting the
+storage up again gives the narrower roles.
 
 Each member is a service account `m-<member id>` with the setup script's custom role
 `registerMemberFiles` on the bucket: `storage.objects.get`, `.list`, `.create`, `.delete` and

@@ -344,10 +344,18 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    - **Member keys:** each member account should have one key
      (`gcloud iam service-accounts keys list --iam-account=m-…@PROJECT.iam.gserviceaccount.com --managed-by=user`).
      For an account with more, remove that member in the app later and invite them again.
-   - **Bucket access:** `gcloud storage buckets get-iam-policy gs://BUCKET` must list only
-     `registerBucket` and `registerMemberAccess` for `register-admin`, `registerMemberFiles` for
-     the `m-…` accounts, and Google's own `projectOwner:`, `projectEditor:` and `projectViewer:`
-     entries. Remove anything else with `gcloud storage buckets remove-iam-policy-binding`.
+   - **Bucket access:** `gcloud storage buckets get-iam-policy gs://BUCKET --format=json` must
+     list only `registerMemberFiles` for the `m-…` accounts, Google's own `projectOwner:`,
+     `projectEditor:` and `projectViewer:` entries, and for `register-admin`:
+     - on storage set up with this version on, `registerBucket` without a condition and
+       `registerMemberAccess` with the condition titled "Only the member role", whose expression
+       is `api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([...registerMemberFiles'])`.
+       The same role without that condition would let the key change anything in the bucket's
+       access: remove it and grant it again with the condition from `setup/google/setup.sh`;
+     - on storage set up with release 0.1.0, `registerBucket` alone, which there includes
+       changing the bucket's access.
+
+     Remove anything else with `gcloud storage buckets remove-iam-policy-binding`.
    - **Bucket settings:**
      `gcloud storage buckets describe gs://BUCKET --format="yaml(soft_delete_policy,public_access_prevention,uniform_bucket_level_access)"`
      must show 7 days or more of soft delete, `enforced` and `true`. Restore what is missing
@@ -359,10 +367,12 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    owner account, turns the account back on if step 1 turned it off, makes one new key and
    prints a setup code; it changes nothing in the storage or the members' accounts. Paste the
    code into Register. It works only for this register's storage, and replaces what your app
-   held before only once the new key has opened the register, and refuses a key that Google says
-   cannot list, add or remove members or change the bucket's access. When Google cannot be asked
-   (for a project set up before the setup script turned on its Resource Manager API), the key is
-   accepted and Register says that it could not confirm this. If the command was run twice,
+   held before only once the new key has opened the register. It refuses a key that Google says
+   cannot read the bucket's access, create accounts or list them. It accepts the key but says it
+   could not confirm that it can manage members when Google's answer leaves out issuing keys,
+   removing accounts or changing the bucket's access (rights the setup grants under a condition,
+   which Google may not report), or when Google cannot be asked at all (for a project set up
+   before the setup script turned on its Resource Manager API). If the command was run twice,
    only the last code works. With the command line, in the register folder:
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.
@@ -383,10 +393,13 @@ conditions as the setup script:
 
 - the earlier owner key could make keys for itself and grant itself any role on the bucket,
   which is why the setup now grants it less;
-- with the setup's two conditions, the owner key was refused keys for itself and deleting itself
-  in every way the IAM API accepts of naming it, key upload included, while member accounts and
-  accounts created after the grant worked; on the bucket it could give and take the member role,
-  to member accounts and others, and every other change was refused;
+- each of the setup's two conditions, tried on its own test account with only the roles that
+  test needed: with the first, creating a key for its own account was refused in all four ways of
+  naming it (by address or number, under the project or under `-`), uploading a key in two of
+  them (address under the project, number under `-`; Google documents four), and deleting it in
+  all four, while member accounts and an account created after the grant worked; with the second,
+  it could give and take the member role, to member accounts and others, and was refused any
+  other role for itself or others, more of its own right, and taking another role away;
 - Google's answer to which rights a key holds on a member account included these rights, and on
   the owner account itself left them out;
 - a test account's deleted key got no new access at once, but a token issued before the deletion

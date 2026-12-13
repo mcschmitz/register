@@ -305,8 +305,14 @@ a leaked setup code) or Register says it stopped working: open the register's **
 choose **Replace owner access…**, or choose it next to the register in the list. Register opens
 Google Cloud Shell with one command; it makes a new setup code and turns off every older one.
 Paste the code into Register. Your projects and members stay as they are. This needs the
-register's folder on your computer. The [threat model](threat-model.md#replace-the-owner-key)
-explains what else to check afterwards.
+register's folder on your computer. If someone else may have your owner access, first turn the
+old access off, which stops it at once, then check what it changed, then replace it: the
+[threat model](threat-model.md#replace-the-owner-key) gives these steps in that order.
+
+If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
+new access is saved all the same: Google doesn't always answer that question in full. Invite or
+remove someone to see that it works; if that fails, run the command again and paste the new
+setup code.
 
 Opening a register as its owner on a second computer is not possible yet.
 

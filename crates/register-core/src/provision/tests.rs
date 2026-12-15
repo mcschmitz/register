@@ -606,6 +606,8 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
 /// would clear a terminal.
 struct Lost {
     store: RemoteStore,
+    /// Kim's two versions.
+    song: ProjectId,
     provisioner: GoogleProvisioner<FakeGoogle>,
     kim: Author,
     alex: Author,
@@ -652,6 +654,7 @@ async fn lost_computer() -> Lost {
     }
     Lost {
         store,
+        song,
         provisioner,
         kim: config.member,
         alex,
@@ -701,6 +704,7 @@ async fn the_owner_opens_their_register_on_another_computer_as_the_same_person()
         .unwrap();
     let (config, checked) = open_as_owner(
         &replacement(),
+        None,
         &Identity::Known(lost.kim.id),
         root.path(),
         &lost.provisioner,
@@ -736,6 +740,7 @@ async fn the_owner_can_be_someone_new_on_another_computer() {
 
     let (config, _) = open_as_owner(
         &replacement(),
+        None,
         &Identity::New(" Kimberly ".into()),
         root.path(),
         &lost.provisioner,
@@ -757,6 +762,7 @@ async fn the_owner_cannot_take_a_members_identity() {
 
     let error = open_as_owner(
         &replacement(),
+        None,
         &Identity::Known(lost.alex.id),
         root.path(),
         &lost.provisioner,
@@ -808,6 +814,7 @@ async fn a_members_invite_code_or_key_is_not_owner_access() {
     let parsed = OwnerSetup::parse(code.expose()).unwrap_err();
     let error = open_as_owner(
         &member_key,
+        None,
         &Identity::Known(lost.kim.id),
         root.path(),
         &google_with(as_member),
@@ -841,6 +848,7 @@ async fn a_key_narrower_than_owner_access_is_refused() {
 
     let error = open_as_owner(
         &replacement(),
+        None,
         &Identity::Known(lost.kim.id),
         root.path(),
         &google_with(narrower),
@@ -882,6 +890,7 @@ async fn a_code_for_storage_that_copies_a_register_this_computer_has_changes_not
 
     let error = open_as_owner(
         &crafted,
+        None,
         &Identity::New("Kim".into()),
         root.path(),
         &google(),
@@ -914,6 +923,7 @@ async fn a_folder_of_another_register_is_refused() {
 
     let error = open_as_owner(
         &replacement(),
+        None,
         &Identity::Known(lost.kim.id),
         other.path(),
         &lost.provisioner,
@@ -961,6 +971,7 @@ async fn storage_without_a_register_or_with_a_newer_or_unreadable_one_is_refused
 
         let error = open_as_owner(
             &replacement(),
+            None,
             &Identity::New("Kim".into()),
             root.path(),
             &google(),
@@ -1002,6 +1013,7 @@ async fn opening_again_finishes_an_attempt_that_stopped_after_saving_the_key() {
 
     let (config, _) = open_as_owner(
         &replacement(),
+        None,
         &Identity::Known(lost.kim.id),
         root.path(),
         &lost.provisioner,
@@ -1051,6 +1063,7 @@ async fn a_stopped_attempt_leaves_a_register_joined_meanwhile_alone() {
 
     let error = open_as_owner(
         &crafted,
+        None,
         &Identity::New("Kim".into()),
         stopped.path(),
         &google(),
@@ -1091,4 +1104,44 @@ async fn creating_again_leaves_a_register_joined_meanwhile_alone() {
         "{error:?}"
     );
     assert_eq!(keychain.get(config.register).unwrap(), saved);
+}
+
+#[tokio::test]
+async fn opening_after_a_check_keeps_its_list_and_checks_membership_again() {
+    let lost = lost_computer().await;
+    let keychain = MemoryKeychain::default();
+    let earlier = owned_register(&lost.provisioner, &lost.store, &keychain)
+        .await
+        .unwrap();
+    for number in [1, 2] {
+        let key = keys::version(lost.song, number);
+        lost.store.delete(&key).await.unwrap();
+    }
+    lost.provisioner.add_member(&lost.sam).await.unwrap();
+    let open = |me: Identity, root: tempfile::TempDir| {
+        let (earlier, lost, keychain) = (&earlier, &lost, &keychain);
+        async move {
+            let opened = open_as_owner(
+                &replacement(),
+                Some(earlier),
+                &me,
+                root.path(),
+                &lost.provisioner,
+                &lost.store,
+                keychain,
+            )
+            .await;
+            (opened, root)
+        }
+    };
+
+    let (as_sam, _) = open(Identity::Known(lost.sam.id), tempfile::tempdir().unwrap()).await;
+    let (as_kim, _) = open(Identity::Known(lost.kim.id), tempfile::tempdir().unwrap()).await;
+
+    let error = as_sam.unwrap_err();
+    assert!(
+        matches!(error, ProvisionError::UnknownIdentity),
+        "{error:?}"
+    );
+    assert_eq!(as_kim.unwrap().0.member, lost.kim);
 }

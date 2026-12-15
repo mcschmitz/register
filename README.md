@@ -86,6 +86,9 @@ You are the owner: the projects are kept in your Google account and you invite t
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 
+If the computer with your register is lost, choose **Open a register you own** on another one:
+a new setup code from your Google account is all it needs.
+
 ### If you were invited
 
 1. Install Register.

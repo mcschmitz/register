@@ -769,4 +769,32 @@ describe("App", () => {
     expect(joinAgain).toHaveBeenCalledWith("/Users/mia/Registers/Spring Catalogue");
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
   });
+
+  it("warns before asking for a setup code, then opens the owner’s register as the name they chose", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    const openAsOwner = vi.spyOn(engine, "openAsOwner");
+    const forget = vi.spyOn(engine, "forgetSetupCode");
+    const main = within(await screen.findByRole("main"));
+    const warning = main.getByText(/Only paste a setup code you made yourself/);
+    const codeField = main.getByLabelText("Setup code");
+    expect(
+      warning.compareDocumentPosition(codeField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(main.getByText(/ends your owner access on every other computer/)).toBeInTheDocument();
+
+    await user.type(codeField, "register-setup1-abcdefghijklmnopqrstuvwxyz");
+    await user.click(main.getByRole("button", { name: "Check the code" }));
+    await user.click(await main.findByRole("button", { name: "Choose folder…" }));
+    const open = main.getByRole("button", { name: "Open Riverside Sessions" });
+    expect(open).toBeDisabled();
+    await user.click(main.getByRole("radio", { name: /Mia.*23 versions/ }));
+    await user.click(open);
+
+    expect(await screen.findByRole("heading", { name: "Riverside Sessions" })).toBeInTheDocument();
+    expect(openAsOwner).toHaveBeenCalledWith(
+      { kind: "known", member: "mem-mia" },
+      "/Users/mia/Projects/Register",
+    );
+    expect(forget).not.toHaveBeenCalled();
+  });
 });

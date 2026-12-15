@@ -441,7 +441,7 @@ async fn run(cli: &Cli) -> Outcome {
             };
             match me {
                 Some(me) => {
-                    let opened = engine.open_as_owner(&setup, &me, folder).await?;
+                    let opened = engine.open_as_owner(&setup, None, &me, folder).await?;
                     let info = opened.register.info();
                     let done = format!(
                         "Opened {} as its owner on this computer, as {}",

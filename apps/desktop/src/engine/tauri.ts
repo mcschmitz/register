@@ -14,6 +14,7 @@ import {
   type ErasePreview,
   type FileProblem,
   type FolderComparison,
+  type IdentityChoice,
   type InviteDetails,
   type InviteMade,
   type InvitePart,
@@ -22,6 +23,7 @@ import {
   type NewFolder,
   type NotificationSettings,
   type OnProgress,
+  type OwnedDetails,
   type OwnerAccessReplaced,
   type Progress,
   type ProjectDetail,
@@ -91,6 +93,18 @@ export class TauriEngine implements Engine {
 
   replaceOwnerAccess(folder: string) {
     return call<OwnerAccessReplaced>("replace_owner_access", { folder });
+  }
+
+  openOwnedRegisterSetup() {
+    return call<StorageSetup>("open_owned_register_setup");
+  }
+
+  checkOwnedSetupCode(setupCode: string) {
+    return call<OwnedDetails>("check_owned_setup_code", { setupCode });
+  }
+
+  openAsOwner(identity: IdentityChoice, folder: string) {
+    return call<OwnerAccessReplaced>("open_as_owner", { identity, folder });
   }
 
   checkInvite(inviteCode: string, passphrase: string | null) {

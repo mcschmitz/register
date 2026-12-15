@@ -127,6 +127,21 @@ const shots = [
     },
     clip: "main",
   },
+  {
+    name: "own",
+    hash: "#/open-own",
+    act: async (page) => {
+      await page
+        .getByLabel("Setup code")
+        .fill("register-setup1-made-up-sample-code-for-the-preview");
+      await page.getByRole("button", { name: "Check the code" }).click();
+      await page.getByRole("radio", { name: /Mia/ }).check();
+      await page.getByRole("button", { name: "Choose folder…" }).click();
+      await page.getByText("/Users/mia/Projects/Register").waitFor();
+    },
+    viewport: { width: 760, height: 1000 },
+    clip: "main",
+  },
 ];
 
 async function take(browser, base, shot) {

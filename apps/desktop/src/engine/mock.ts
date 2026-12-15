@@ -17,6 +17,7 @@ import {
   type FileChange,
   type FileProblem,
   type FolderComparison,
+  type IdentityChoice,
   type InviteDetails,
   type InviteMade,
   type LeftOver,
@@ -26,6 +27,7 @@ import {
   type NotificationSettings,
   type OnProgress,
   type Progress,
+  type OwnedDetails,
   type OwnerAccessReplaced,
   type ProjectDetail,
   type ProjectList,
@@ -140,6 +142,7 @@ interface MockOptions {
 }
 
 const INVITED_REGISTER = "Spring Catalogue";
+const OWNED_REGISTER = "Riverside Sessions";
 
 export class MockEngine implements Engine {
   private registers: MockRegister[];
@@ -151,6 +154,7 @@ export class MockEngine implements Engine {
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private ownerSetup: string | null = null;
+  private checkedOwned: OwnedDetails | null = null;
   private created: InviteMade | null = null;
   private notifications: NotificationSettings = { enabled: true, blocked: false };
   private nextId = 1;
@@ -251,7 +255,68 @@ export class MockEngine implements Engine {
   forgetSetupCode(): Promise<void> {
     this.setup = null;
     this.ownerSetup = null;
+    this.checkedOwned = null;
     return this.settle(undefined);
+  }
+
+  openOwnedRegisterSetup(): Promise<StorageSetup> {
+    return this.settle({
+      url: "https://shell.cloud.google.com/?show=terminal",
+      command: 'bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup --replace-owner-key',
+    });
+  }
+
+  async checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails> {
+    this.checkedOwned = null;
+    if (!this.trial) {
+      await this.checkSetupCode(setupCode);
+      this.setup = null;
+    }
+    await this.wait(600);
+    this.checkedOwned = {
+      registerName: OWNED_REGISTER,
+      storage: this.trial
+        ? { provider: "amazon", name: "local-folder", host: "local-folder.invalid" }
+        : { provider: "google", name: "register-r7w2m4kd", host: null },
+      identities: [
+        { member: ME, versions: 23, lastShared: daysAgo(4) },
+        { member: { id: "mem-noor", name: "Noor" }, versions: 6, lastShared: daysAgo(61) },
+      ],
+      storageProblems: [],
+      membersConfirmed: true,
+    };
+    return structuredClone(this.checkedOwned);
+  }
+
+  async openAsOwner(identity: IdentityChoice, folder: string): Promise<OwnerAccessReplaced> {
+    await this.wait(600);
+    const owned = this.checkedOwned;
+    if (!owned) {
+      throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
+    }
+    const me =
+      identity.kind === "known"
+        ? owned.identities.find((known) => known.member.id === identity.member)?.member
+        : { id: this.id("mem"), name: identity.name.trim() };
+    if (!me) {
+      throw new EngineError("not-an-identity", "Choose one of the names shown, or someone new.");
+    }
+    this.checkedOwned = null;
+    const register = emptyRegister({
+      id: this.id("reg"),
+      name: owned.registerName,
+      folder,
+      me,
+      isOwner: true,
+      storage: owned.storage,
+    });
+    this.registers.push(register);
+    this.emit({ type: "registers-changed" });
+    return structuredClone({
+      register: register.info,
+      storageProblems: [],
+      membersConfirmed: true,
+    });
   }
 
   openOwnerAccessSetup(): Promise<StorageSetup> {

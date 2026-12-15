@@ -765,7 +765,15 @@ shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined
 (also when joining again), so the window can drop it. A setup code that replaces the owner's access is kept the same way, with
 the register folder it was checked for, until it is used or the window lets go of it; a failed
-attempt keeps it, so the owner can try again once Google applies a new key. An invite code the owner makes never reaches the window: the app keeps the
+attempt keeps it, so the owner can try again once Google applies a new key. A setup code for
+opening a register the owner has elsewhere is kept the same way, together with what checking it
+found (the register and who the owner can be), so that opening does not read the register's
+history a second time; opening checks everything else again, and the window only ever sees the
+register's name, its storage and the names offered. Both are dropped once the register opens
+or the window lets go of them. The app also refuses such a code for a register in its list,
+naming that folder, also one it cannot open for lack of access, which the engine alone cannot
+see since that folder's keychain entry is gone. An invite code the owner makes never reaches
+the window: the app keeps the
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
 dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
 set to owner-only even when the person chose an existing file; on Windows the file keeps the

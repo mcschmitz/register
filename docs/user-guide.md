@@ -330,22 +330,31 @@ check the storage's access as in step 3 of
 [Replace the owner key](threat-model.md#replace-the-owner-key).
 
 **You are the owner and the computer that had the register is lost.** You can open your
-register on another computer with a new setup code; nothing from the old computer is needed. A
-setup code is your owner access, so only paste one that you made yourself, in your own Google
-account. Making it ends your owner access on every other computer. So far this works with the
-command line:
+register on another computer with a new setup code; nothing from the old computer is needed.
+Turn the lost computer's access off first, as above.
 
-1. `register open-as-owner --steps` shows a command for Google Cloud Shell. It finds your
-   Register storage in your Google account, asks which register if you have several, shows the
-   one it will use, and once you type `yes` prints a setup code.
-2. `register open-as-owner FOLDER --check`, with the code pasted, shows the register and the
-   names in its history. FOLDER is a new folder for the register on this computer.
-3. `register open-as-owner FOLDER --as ID`, with the code pasted again and the ID shown next to
-   your name, opens the register as you, so the versions you shared stay yours. Use
-   `--me NAME` instead to be someone new.
+1. Choose **Open a register you own** in the list of registers.
+2. Read the warning at the top. A setup code is your owner access: only paste one that you made
+   yourself, in your own Google account. A code someone sent you can lead you into their
+   storage. Making the code ends your owner access on every other computer.
+3. Choose **Open Google Cloud**, copy the command into the dark panel there and press Enter. It
+   finds your Register storage, asks which register if you have several, shows the one it will
+   use, and once you type `yes` prints a setup code.
+4. Paste the code and choose **Check the code**. Register shows the register and where it is
+   kept.
+5. Choose who you are: your own name from the register's history, so the versions you shared
+   stay yours, or **Someone new**. Choose a new folder on this computer, then open the register.
+
+<img src="images/own.png" width="560" alt="A setup code checked: it opens Riverside Sessions as its owner, and asks who you are and which folder to use">
 
 The register opens with every project not yet downloaded. Changes that were never shared from
-the lost computer are gone with it. Turn the lost computer's access off first, as above.
+the lost computer are gone with it. If this computer already has the register, Register says in
+which folder; use it from there.
+
+On the command line: `register open-as-owner --steps` shows the command,
+`register open-as-owner FOLDER --check` reads the code and shows the register and the names in
+its history, and `register open-as-owner FOLDER --as ID` (or `--me NAME`) reads the code again
+and opens the register.
 
 Using one register as its owner on two computers at the same time is not possible yet.
 

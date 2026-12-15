@@ -130,8 +130,17 @@ fn owner_access_steps_at(
     }
 }
 
+/// The register in `folder`, also while its setup is pending. Changes nothing and needs no access.
+pub fn register_in(folder: &Path) -> Result<RegisterId> {
+    match RegisterConfig::load_pending(folder)? {
+        Some(pending) => Ok(pending.register),
+        None => Ok(RegisterConfig::load(folder)?.register),
+    }
+}
+
 /// What a setup code for an existing register leads to, for showing before opening the register
 /// as its owner on this computer. Holds nothing secret.
+#[derive(Clone)]
 pub struct OwnedRegister {
     pub register: RegisterId,
     pub register_name: String,
@@ -143,6 +152,7 @@ pub struct OwnedRegister {
     /// Unconfirmed when the provider could not be asked whether the access may invite and
     /// remove members.
     pub member_rights: MemberRights,
+    checked: provision::OwnedRegister,
 }
 
 /// A register opened with owner access from a new setup code: on the computer that lost it, or
@@ -240,29 +250,40 @@ impl Engine {
         let owned = provision::owned_register(&*provisioner, &store, &*self.keychain).await?;
         Ok(OwnedRegister {
             register: owned.record.id,
-            register_name: owned.record.name,
+            register_name: owned.record.name.clone(),
             storage: Storage::of(&setup.location),
-            identities: owned.identities.into_iter().map(Into::into).collect(),
-            storage_problems: owned.checked.storage_problems,
+            identities: owned.identities.iter().cloned().map(Into::into).collect(),
+            storage_problems: owned.checked.storage_problems.clone(),
             member_rights: owned.checked.member_rights,
+            checked: owned,
         })
     }
 
     /// Opens the register a setup code with owner access leads to, as its owner, with `folder`
     /// as its folder on this computer, which does not have it yet. Nothing from another computer
-    /// is needed, and nothing is written to the storage. When this stops part-way, doing it again
+    /// is needed, and nothing is written to the storage. `earlier`, what
+    /// [`Self::owned_register`] found for the same setup code, saves reading the register's
+    /// history again; everything else is checked again. When this stops part-way, doing it again
     /// in the same folder with the same setup code finishes it.
     pub async fn open_as_owner(
         &self,
         setup: &OwnerSetup,
+        earlier: Option<&OwnedRegister>,
         me: &Identity,
         folder: &Path,
     ) -> Result<OwnerAccessReplaced> {
         let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
         let store = self.provider.store(&setup.location, &setup.credential)?;
-        let (_, checked) =
-            provision::open_as_owner(setup, me, folder, &*provisioner, &store, &*self.keychain)
-                .await?;
+        let (_, checked) = provision::open_as_owner(
+            setup,
+            earlier.map(|earlier| &earlier.checked),
+            me,
+            folder,
+            &*provisioner,
+            &store,
+            &*self.keychain,
+        )
+        .await?;
         Ok(OwnerAccessReplaced {
             register: self.open(folder)?,
             storage_problems: checked.storage_problems,

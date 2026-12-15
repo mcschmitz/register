@@ -1,0 +1,409 @@
+import { CircleAlert, ExternalLink, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { TopBar } from "../app/TopBar";
+import { href, navigate } from "../app/route";
+import { useTasks } from "../app/tasks";
+import { useAppInfo, useEngine } from "../engine/context";
+import {
+  type IdentityChoice,
+  type OwnedDetails,
+  type OwnerAccessReplaced,
+  type StorageSetup,
+} from "../engine/types";
+import { describeStorage, formatDay, plural } from "../format";
+import { Notice, errorMessage } from "../ui/ui";
+import { FolderPicker, SetupCommand } from "./CreateRegister";
+
+/** For an owner whose register is not on this computer, as after losing the one that had it. */
+export function OpenOwnRegister() {
+  const engine = useEngine();
+  const tasks = useTasks();
+  const { trial } = useAppInfo();
+  const [details, setDetails] = useState<OwnedDetails | null>(null);
+  const [done, setDone] = useState<OwnerAccessReplaced | null>(null);
+  const opened = useRef(false);
+
+  // The engine holds the checked code until the register opens; leaving lets go of it.
+  useEffect(
+    () => () => {
+      if (!opened.current) void engine.forgetSetupCode();
+    },
+    [engine],
+  );
+
+  const onOpened = (result: OwnerAccessReplaced) => {
+    opened.current = true;
+    if (result.storageProblems.length > 0 || !result.membersConfirmed) {
+      setDone(result);
+      return;
+    }
+    tasks.notify(`${result.register.name} is open on this computer.`);
+    navigate({ screen: "register", registerId: result.register.id });
+  };
+
+  return (
+    <>
+      <TopBar back={{ href: href({ screen: "registers" }), label: "Back" }} />
+      <main className="page narrow">
+        <h1>Open a register you own</h1>
+        <p className="lead">
+          For a register you set up that isn’t on this computer, for example because the computer
+          that had it was lost. Register gets it back from your online storage; nothing from the old
+          computer is needed.
+        </p>
+        {done ? (
+          <Opened result={done} />
+        ) : details ? (
+          <ChooseAndOpen
+            details={details}
+            onOpened={onOpened}
+            onAnotherCode={() => {
+              void engine.forgetSetupCode();
+              setDetails(null);
+            }}
+          />
+        ) : (
+          <>
+            {!trial && <BeforeYouStart />}
+            <GetTheCode trial={trial} onChecked={setDetails} />
+          </>
+        )}
+      </main>
+    </>
+  );
+}
+
+function BeforeYouStart() {
+  return (
+    <Notice tone="warn" icon={ShieldAlert}>
+      <p>
+        <strong>Only paste a setup code you made yourself, in your own Google account.</strong> A
+        setup code is your owner access: whoever has one can open your register as its owner. A code
+        someone else sent you can lead you into their storage, and what you share there is theirs.
+      </p>
+      <p>
+        Making the code ends your owner access on every other computer. Afterwards only this
+        computer works as the owner.
+      </p>
+    </Notice>
+  );
+}
+
+function GetTheCode({
+  trial,
+  onChecked,
+}: {
+  trial: boolean;
+  onChecked: (details: OwnedDetails) => void;
+}) {
+  const engine = useEngine();
+  const [setup, setSetup] = useState<StorageSetup | null>(null);
+  const [code, setCode] = useState("");
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const ids = { code: useId(), hint: useId() };
+
+  const check = () => {
+    setWorking(true);
+    setError(null);
+    engine.checkOwnedSetupCode(code).then(
+      (checked) => {
+        setCode("");
+        onChecked(checked);
+      },
+      (caught: unknown) => {
+        setError(caught);
+        setWorking(false);
+      },
+    );
+  };
+
+  const problem = error !== null && (
+    <Notice tone="problem" icon={CircleAlert}>
+      {errorMessage(error)}
+    </Notice>
+  );
+
+  if (trial) {
+    return (
+      <>
+        <p className="muted">In this trial no setup code is needed.</p>
+        {problem}
+        <div className="button-row">
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={working}
+            onClick={check}
+          >
+            {working ? "Looking…" : "Look for the register"}
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <ol className="expect-list owner-access-steps">
+      <li>
+        <p>Open Google Cloud and sign in with the Google account you set up the register with.</p>
+        <div className="button-row">
+          <button
+            type="button"
+            className={setup ? "button" : "button button-primary"}
+            onClick={() => {
+              setError(null);
+              engine.openOwnedRegisterSetup().then(setSetup, setError);
+            }}
+          >
+            <ExternalLink aria-hidden size={18} />
+            {setup ? "Open it again" : "Open Google Cloud"}
+          </button>
+        </div>
+      </li>
+      <li>
+        <p>
+          Copy this command, click into the dark panel on the Google page, paste it and press Enter.
+          It finds your registers and asks which one if you have several. It then names the register
+          and waits until you type <strong>yes</strong>, and shows a setup code; copy all of it.
+        </p>
+        {setup ? (
+          <SetupCommand command={setup.command} />
+        ) : (
+          <p className="muted small">The command appears here once Google Cloud is open.</p>
+        )}
+      </li>
+      <li>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (code.trim()) check();
+          }}
+        >
+          <div className="field">
+            <label className="field-label" htmlFor={ids.code}>
+              Setup code
+            </label>
+            <textarea
+              id={ids.code}
+              rows={4}
+              value={code}
+              spellCheck={false}
+              autoComplete="off"
+              aria-describedby={ids.hint}
+              onChange={(event) => {
+                setCode(event.target.value);
+              }}
+            />
+            <span id={ids.hint} className="muted small">
+              It starts with “register-setup1-”. Keep it to yourself.
+            </span>
+          </div>
+          {problem}
+          <div className="button-row">
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={working || !code.trim()}
+            >
+              {working ? "Checking…" : "Check the code"}
+            </button>
+          </div>
+        </form>
+      </li>
+    </ol>
+  );
+}
+
+function ChooseAndOpen({
+  details,
+  onOpened,
+  onAnotherCode,
+}: {
+  details: OwnedDetails;
+  onOpened: (result: OwnerAccessReplaced) => void;
+  onAnotherCode: () => void;
+}) {
+  const engine = useEngine();
+  const { trial } = useAppInfo();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [folder, setFolder] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const ids = { name: useId(), legend: useId() };
+  const someoneNew = chosen === "new";
+  const identity: IdentityChoice | null =
+    chosen === null
+      ? null
+      : someoneNew
+        ? newName.trim()
+          ? { kind: "new", name: newName.trim() }
+          : null
+        : { kind: "known", member: chosen };
+
+  const open = () => {
+    if (!identity || !folder) return;
+    setWorking(true);
+    setError(null);
+    engine.openAsOwner(identity, folder).then(onOpened, (caught: unknown) => {
+      setError(caught);
+      setWorking(false);
+    });
+  };
+
+  return (
+    <form
+      className="steps"
+      onSubmit={(event) => {
+        event.preventDefault();
+        open();
+      }}
+    >
+      <section className="card invite-details" aria-label="Where this code leads">
+        <ShieldCheck aria-hidden size={22} />
+        <div>
+          <p>
+            This code opens <strong>{details.registerName}</strong> as its owner.
+          </p>
+          <p className="muted">Its files are kept {describeStorage(details.storage, trial)}.</p>
+          <p className="muted small">
+            Go on only if this is your register and you made the code yourself.
+          </p>
+        </div>
+      </section>
+      <AccessNotes problems={details.storageProblems} confirmed={details.membersConfirmed} />
+      <div className="step plain">
+        <fieldset aria-describedby={ids.legend}>
+          <legend>
+            <h2>Who are you in this register?</h2>
+          </legend>
+          <p id={ids.legend} className="muted">
+            Choose your own name, so the versions you shared stay yours.
+          </p>
+          <div className="choice-list">
+            {details.identities.map((known) => (
+              <label
+                key={known.member.id}
+                className={chosen === known.member.id ? "option selected" : "option"}
+              >
+                <input
+                  type="radio"
+                  name="identity"
+                  value={known.member.id}
+                  checked={chosen === known.member.id}
+                  onChange={() => {
+                    setChosen(known.member.id);
+                  }}
+                />
+                <span>
+                  <strong>{known.member.name}</strong>
+                  <span className="muted small">
+                    {plural(known.versions, "version")}, the last on {formatDay(known.lastShared)}
+                  </span>
+                </span>
+              </label>
+            ))}
+            <label className={someoneNew ? "option selected" : "option"}>
+              <input
+                type="radio"
+                name="identity"
+                value="new"
+                checked={someoneNew}
+                onChange={() => {
+                  setChosen("new");
+                }}
+              />
+              <span>
+                <strong>Someone new</strong>
+                <span className="muted small">
+                  Your earlier versions keep the name they were shared under.
+                </span>
+              </span>
+            </label>
+          </div>
+          {someoneNew && (
+            <div className="field">
+              <label className="field-label" htmlFor={ids.name}>
+                Your name
+              </label>
+              <input
+                id={ids.name}
+                value={newName}
+                autoComplete="given-name"
+                onChange={(event) => {
+                  setNewName(event.target.value);
+                }}
+              />
+              <span className="muted small">Others see this next to your versions.</span>
+            </div>
+          )}
+        </fieldset>
+      </div>
+      <div className="step plain">
+        <h2>Choose a folder on this computer</h2>
+        <p className="muted">
+          Choose an empty folder or make a new one. Projects are downloaded into it when you want
+          them.
+        </p>
+        <FolderPicker folder={folder} onChange={setFolder} />
+      </div>
+      {error !== null && (
+        <Notice tone="problem" icon={CircleAlert}>
+          {errorMessage(error)}
+        </Notice>
+      )}
+      <div className="button-row">
+        <button type="button" className="button" disabled={working} onClick={onAnotherCode}>
+          Use another code
+        </button>
+        <button
+          type="submit"
+          className="button button-primary"
+          disabled={!identity || !folder || working}
+        >
+          {working ? "Opening…" : `Open ${details.registerName}`}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function AccessNotes({ problems, confirmed }: { problems: string[]; confirmed: boolean }) {
+  return (
+    <>
+      {problems.length > 0 && (
+        <Notice tone="warn" icon={TriangleAlert}>
+          The online storage is missing safety settings: {problems.join(", ")}. Restore them in
+          Google Cloud.
+        </Notice>
+      )}
+      {!confirmed && (
+        <Notice tone="warn" icon={TriangleAlert}>
+          Google Cloud couldn’t confirm that this access can add and remove people. It is used
+          anyway. If adding or removing someone keeps failing, the user guide explains what to
+          check.
+        </Notice>
+      )}
+    </>
+  );
+}
+
+function Opened({ result }: { result: OwnerAccessReplaced }) {
+  return (
+    <>
+      <Notice tone="info" icon={ShieldCheck}>
+        {result.register.name} is open on this computer, with you as its owner.
+      </Notice>
+      <AccessNotes problems={result.storageProblems} confirmed={result.membersConfirmed} />
+      <div className="button-row">
+        <a
+          className="button button-primary"
+          href={href({ screen: "register", registerId: result.register.id })}
+        >
+          Go to {result.register.name}
+        </a>
+      </div>
+    </>
+  );
+}

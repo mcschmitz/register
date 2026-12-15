@@ -1,7 +1,7 @@
 use data_encoding::BASE32_NOPAD;
 use serde::Deserialize;
 
-use crate::access::is_google_issued_key;
+use crate::access::{is_google_issued_key, is_host_label};
 use crate::store::{Bucket, Credential, RemoteLocation, Secret};
 
 const PREFIX: &str = "register-setup";
@@ -42,6 +42,14 @@ enum Payload {
     Gcs {
         bucket: String,
         service_account_key: String,
+    },
+    /// Amazon S3, with the key of one of the owner's devices. No endpoint: the code is for
+    /// Amazon's own service only.
+    S3 {
+        bucket: String,
+        region: String,
+        access_key_id: String,
+        secret_access_key: String,
     },
 }
 
@@ -104,9 +112,55 @@ impl Payload {
                     credential: Credential::GcsServiceAccountKey(Secret::new(service_account_key)),
                 })
             }
-            Self::Gcs { .. } => Err(SetupCodeError::Damaged),
+            Self::S3 {
+                bucket,
+                region,
+                access_key_id,
+                secret_access_key,
+            } if is_s3_bucket_name(&bucket)
+                && is_host_label(&region)
+                && is_access_key_id(&access_key_id)
+                && is_secret_access_key(&secret_access_key) =>
+            {
+                Ok(OwnerSetup {
+                    location: RemoteLocation {
+                        bucket: Bucket::S3 {
+                            bucket,
+                            region: Some(region),
+                            endpoint: None,
+                        },
+                        prefix: String::new(),
+                    },
+                    credential: Credential::S3AccessKey {
+                        access_key_id,
+                        secret_access_key: Secret::new(secret_access_key),
+                    },
+                })
+            }
+            Self::Gcs { .. } | Self::S3 { .. } => Err(SetupCodeError::Damaged),
         }
     }
+}
+
+/// Without dots, so that the bucket's own host name is covered by Amazon's certificate.
+fn is_s3_bucket_name(name: &str) -> bool {
+    (3..=63).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && (name.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A long-term key of an IAM user; a temporary key (`ASIA…`) would need a session token and
+/// stop working within hours.
+fn is_access_key_id(id: &str) -> bool {
+    id.len() == 20
+        && id.starts_with("AKIA")
+        && (id.bytes()).all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+fn is_secret_access_key(secret: &str) -> bool {
+    secret.len() == 40
+        && (secret.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'+')
 }
 
 pub(super) fn is_bucket_name(name: &str) -> bool {

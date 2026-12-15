@@ -46,7 +46,9 @@ clock/<ulid>.json                     written and deleted again to read the stor
 - Publishing version `n+1` is a create-if-absent of that key. If it already exists, somebody else
   published first: that is the only conflict signal, and it needs no locks or server. A create
   reported as existing still succeeded when the stored record is identical to the one sent (a
-  retried request whose first attempt went through).
+  retried request whose first attempt went through). A create reported as existing while nothing
+  is stored under the key is tried once more: Amazon S3 answers so (409) when a delete of the
+  same key ran at the same moment.
 - Every record is written with the size limit that reading applies (32 MiB), so no app writes
   what apps refuse to read. A version record grows with its file list (about 150 bytes a file,
   so around 200,000 files); a folder beyond that cannot be shared as one version, and the
@@ -524,11 +526,13 @@ credential per member:
 | Provider | Member credential | Allows |
 | --- | --- | --- |
 | Google Cloud Storage | service account key | role `registerMemberFiles` on the bucket: read, list, create, delete |
-| Amazon S3 (planned) | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
+| Amazon S3 | IAM user access key | the members group's policy on the bucket, also the user's permissions boundary: read, list, create, delete |
 | Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
 
-Only Google Cloud is set up by the app today. The engine reads and writes S3 and Azure
-locations in invite codes, and the emulator suite tests them, but nothing creates their buckets
+Only Google Cloud is set up by the app today. For Amazon S3 the engine reads setup codes and
+invites, lists and removes members (see Amazon S3 below), but neither the app nor the command
+line offers the setup that makes the storage yet. The engine reads and writes S3 and Azure
+locations in invite codes, and the emulator suite tests them; nothing creates Azure containers
 or member credentials yet.
 
 Members need delete because any member's app erases expired trash. With it a key can also
@@ -615,7 +619,11 @@ of the rights the setup grants under a condition (changing the access policy, de
 creating keys) does not, since Google's answer may leave such a right out, and neither does a
 question that gets no answer (the API is off, the request fails): the old credential may be gone,
 so refusing would leave the owner without access. The key is then accepted and the app says that
-member management could not be confirmed. Only then is
+member management could not be confirmed. On Amazon the app asks IAM's policy simulator, which
+changes nothing, whether the key's own user may make a member with the member boundary, issue and
+delete its keys, delete it, and put it into, take it out of and list the members group. The
+simulator weighs the setup's conditions, so a refusal there refuses the code; a key that may not
+ask the simulator at all is accepted with member management unconfirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
 stays. Settings the bucket lacks are reported rather than refused, since the old credential may
 have changed them. Nothing on the way uses the old credential: opening a register folder never
@@ -745,6 +753,51 @@ files are billed for the window after erasing, about $0.005 per GB erased at 7 d
 would make that about $0.02 per GB and give the owner a month to notice. New service accounts and grants take up to a few
 minutes to apply; the app retries policy writes and key creation while a new account is not
 visible yet.
+
+### Amazon S3
+
+Everything a register has at Amazon is named after its bucket, `register-<suffix>`, so several
+registers fit in one account. Under the IAM path `/<bucket>/`:
+
+- each member is a user `m-<member id>` in `/<bucket>/members/`, in the group `<bucket>-members`,
+  with the member's name in its tag `register-name` (base64url, at most 100 bytes of the name,
+  since tag values allow few characters);
+- the managed policy `<bucket>-member-files` is that group's policy and every member's
+  permissions boundary: `s3:GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload` and
+  `ListMultipartUploadParts` on the bucket's objects, `s3:ListBucket` on the bucket;
+- each of the owner's devices is a user in `/<bucket>/owners/` with one access key, in the group
+  `<bucket>-owners`, whose policy `<bucket>-owner` allows the member rights, reading the bucket's
+  settings, `iam:CreateUser` and `iam:PutUserPermissionsBoundary` in the members path only with
+  the member policy as boundary (condition `iam:PermissionsBoundary`), tagging, listing, issuing
+  and deleting keys of and deleting the users there, adding to, removing from and listing the
+  members group, ending other owner devices (listing and deleting their keys, taking them out of
+  the owners group, deleting them), and asking the policy simulator about its own user. No owner
+  key can create an owner identity, make a key for one or add anyone to the owners group.
+- The bucket's policy refuses, to every user under `/<bucket>/`, any request with temporary
+  credentials (`aws:TokenIssueTime` present), and every bucket action except working with files
+  and reading the settings, so no register key can turn versioning off, change the lifecycle
+  rule or the policy, delete or read older versions or delete the bucket. It also refuses
+  requests without TLS.
+
+The bucket blocks public access, enforces bucket ownership (no access rules file by file), keeps
+versions, and has a lifecycle rule that removes an older version 7 days after it stopped being
+current, removes delete markers left without versions and aborts multipart uploads left
+unfinished for 7 days. A setup code for Amazon names the bucket, its region and one owner device's
+key; it carries no endpoint, the region must be a plain name and the bucket a name without dots,
+and the key must be a long-term one (`AKIA…`).
+
+Inviting creates the user with its boundary and name, adds it to the members group (retrying
+while IAM does not see a user created moments ago yet) and issues its key; when that fails, the
+user is removed again. Listing reads the members group, so it never sees other users in the
+account. Removing deletes the member's keys first, so access ends at the first step, then takes
+the user out of the group and deletes it; doing it again finishes a removal that stopped part
+way. The app reaches IAM, STS and the bucket's settings with requests signed by `object_store`'s
+own signer, and keeps only the error code of Amazon's answers, whose messages name the account.
+
+All of this was tried against a real account before it was taken up: the owner policy's limits,
+including keys and deletion for an owner identity named by user name only, the boundary
+condition, every refusal of the bucket policy, temporary credentials, create-if-absent with and
+without versions, and how long a new or deleted key takes (seconds).
 
 ## Desktop app
 

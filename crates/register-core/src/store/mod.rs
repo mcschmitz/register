@@ -208,9 +208,20 @@ impl RemoteStore {
         }
     }
 
+    /// Amazon answers a create that met a delete of the same key with a conflict, which reads
+    /// as existing although the key is free afterwards; the create is then tried once more.
+    async fn create(&self, key: &Path, payload: PutPayload) -> Result<()> {
+        match self.create_once(key, payload.clone()).await {
+            Err(StoreError::AlreadyExists(_)) if !self.exists(key).await? => {
+                self.create_once(key, payload).await
+            }
+            other => other,
+        }
+    }
+
     /// A member may not overwrite, so a provider can refuse a create on an
     /// existing key as denied rather than as existing; both mean it exists.
-    async fn create(&self, key: &Path, payload: PutPayload) -> Result<()> {
+    async fn create_once(&self, key: &Path, payload: PutPayload) -> Result<()> {
         let result = self
             .inner
             .put_opts(key, payload, PutMode::Create.into())

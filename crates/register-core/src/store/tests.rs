@@ -36,10 +36,13 @@ async fn create_json_does_not_replace_an_existing_object() {
 
 /// Refuses every write to an existing key as denied, the way a bucket may
 /// answer a member who lacks delete permission, and new keys when `read_only`.
+/// Answers its first `conflicts` creates as existing without storing anything, as Amazon
+/// answers a create that met a delete of the same key.
 #[derive(Debug, Default)]
 struct MemberBucket {
     inner: InMemory,
     read_only: bool,
+    conflicts: std::sync::atomic::AtomicU32,
 }
 
 impl std::fmt::Display for MemberBucket {
@@ -56,6 +59,16 @@ impl ObjectStore for MemberBucket {
         payload: PutPayload,
         opts: object_store::PutOptions,
     ) -> object_store::Result<object_store::PutResult> {
+        use std::sync::atomic::Ordering;
+        let conflict = (self.conflicts)
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if conflict {
+            return Err(object_store::Error::AlreadyExists {
+                path: location.to_string(),
+                source: "a delete of the same key was under way".into(),
+            });
+        }
         if self.read_only || self.inner.head(location).await.is_ok() {
             return Err(object_store::Error::PermissionDenied {
                 path: location.to_string(),
@@ -133,6 +146,22 @@ async fn create_refused_as_denied_reports_existing_and_missing_objects_apart() {
         read_only.create_json(&key, &"first").await,
         Err(StoreError::PermissionDenied(_))
     ));
+}
+
+#[tokio::test]
+async fn create_reported_as_existing_on_a_free_key_is_tried_once_more() {
+    let bucket = MemberBucket {
+        conflicts: 1.into(),
+        ..MemberBucket::default()
+    };
+    let store = RemoteStore::new(Arc::new(bucket), "").unwrap();
+    let key = keys::register();
+
+    assert_eq!(
+        store.create_json(&key, &"first").await.unwrap(),
+        CreateOutcome::Created
+    );
+    assert_eq!(store.read_json::<String>(&key).await.unwrap(), "first");
 }
 
 #[tokio::test]

@@ -1,0 +1,294 @@
+//! Amazon S3. The setup in `setup/amazon/`, run in the owner's CloudShell, names everything of a
+//! register after its bucket: under the IAM path `/<bucket>/`, each member is a user
+//! `m-<member id>` in `/<bucket>/members/` and the group `<bucket>-members`, whose policy
+//! `<bucket>-member-files` is also every member's permissions boundary. Each of the owner's
+//! devices is a user in `/<bucket>/owners/` and the group `<bucket>-owners`.
+
+mod api;
+mod http;
+
+use std::future::Future;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use data_encoding::BASE64URL_NOPAD;
+use ulid::Ulid;
+
+pub use api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, User};
+pub use http::HttpAmazonApi;
+
+use super::{BucketProblem, MemberAccess, MemberRights, ProvisionError, Provisioner};
+use crate::model::{Author, MemberId};
+use crate::store::Credential;
+
+const MEMBER_USER_PREFIX: &str = "m-";
+/// The member's name, base64url without padding: tag values allow too few characters for names.
+const NAME_TAG: &str = "register-name";
+const NAME_MAX_BYTES: usize = 100;
+
+/// How long to wait for a user created moments ago to become visible to the rest of IAM.
+#[derive(Clone, Copy, Debug)]
+pub struct Retry {
+    pub attempts: u32,
+    pub first_delay: Duration,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            attempts: 6,
+            first_delay: Duration::from_secs(1),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct AmazonProvisioner<A> {
+    api: A,
+    bucket: String,
+    retry: Retry,
+}
+
+impl AmazonProvisioner<HttpAmazonApi> {
+    /// `access_key_id` and `secret` are the key of one of the owner's devices.
+    pub fn connect(
+        bucket: &str,
+        region: &str,
+        access_key_id: &str,
+        secret: &crate::store::Secret,
+    ) -> Result<Self, ProvisionError> {
+        let api = HttpAmazonApi::new(region, access_key_id, secret)?;
+        Ok(Self::new(api, bucket.to_owned(), Retry::default()))
+    }
+}
+
+impl<A: AmazonApi> AmazonProvisioner<A> {
+    pub fn new(api: A, bucket: String, retry: Retry) -> Self {
+        Self { api, bucket, retry }
+    }
+
+    fn members_path(&self) -> String {
+        format!("/{}/members/", self.bucket)
+    }
+
+    fn members_group(&self) -> String {
+        format!("{}-members", self.bucket)
+    }
+
+    fn member_policy(&self, account: &str) -> String {
+        format!(
+            "arn:aws:iam::{account}:policy/{bucket}/{bucket}-member-files",
+            bucket = self.bucket
+        )
+    }
+
+    async fn retrying<T, F, Fut>(&self, mut call: F) -> Result<T, ApiError>
+    where
+        F: FnMut() -> Fut + Send,
+        Fut: Future<Output = Result<T, ApiError>> + Send,
+    {
+        let mut delay = self.retry.first_delay;
+        let mut attempt = 1;
+        loop {
+            match call().await {
+                Err(ApiError::NotFound) if attempt < self.retry.attempts => {
+                    tokio::time::sleep(delay).await;
+                    delay *= 2;
+                    attempt += 1;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn join_and_issue_key(&self, user: &str) -> Result<Credential, ApiError> {
+        let group = self.members_group();
+        self.retrying(|| self.api.add_user_to_group(&group, user))
+            .await?;
+        let (access_key_id, secret) = self.retrying(|| self.api.create_access_key(user)).await?;
+        Ok(Credential::S3AccessKey {
+            access_key_id,
+            secret_access_key: secret,
+        })
+    }
+
+    /// Keys first, so that access ends at the first step; the user stays listed until it is out
+    /// of the group, so calling this again finishes a removal that stopped part-way.
+    async fn remove_user(&self, user: &str) -> Result<(), ApiError> {
+        for key in absent_as_empty(self.api.access_keys(user).await)? {
+            absent_as_done(self.api.delete_access_key(user, &key).await)?;
+        }
+        absent_as_done(
+            self.api
+                .remove_user_from_group(&self.members_group(), user)
+                .await,
+        )?;
+        absent_as_done(self.api.delete_user(user).await)
+    }
+}
+
+fn absent_as_done(result: Result<(), ApiError>) -> Result<(), ApiError> {
+    match result {
+        Err(ApiError::NotFound) => Ok(()),
+        other => other,
+    }
+}
+
+fn absent_as_empty<T>(result: Result<Vec<T>, ApiError>) -> Result<Vec<T>, ApiError> {
+    match result {
+        Err(ApiError::NotFound) => Ok(Vec::new()),
+        other => other,
+    }
+}
+
+fn user_name(member: MemberId) -> String {
+    format!(
+        "{MEMBER_USER_PREFIX}{}",
+        member.0.to_string().to_ascii_lowercase()
+    )
+}
+
+fn member_of(user: &str) -> Option<MemberId> {
+    let id = user.strip_prefix(MEMBER_USER_PREFIX)?;
+    Ulid::from_string(&id.to_ascii_uppercase())
+        .ok()
+        .map(MemberId)
+}
+
+fn name_tag(name: &str) -> String {
+    let mut end = name.len().min(NAME_MAX_BYTES);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    BASE64URL_NOPAD.encode(&name.as_bytes()[..end])
+}
+
+/// The name a member was given, or nothing for a tag the app would not have written.
+fn name_of(tags: &[(String, String)]) -> Option<String> {
+    let (_, value) = tags.iter().find(|(key, _)| key == NAME_TAG)?;
+    let bytes = BASE64URL_NOPAD.decode(value.as_bytes()).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+#[async_trait]
+impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
+    async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError> {
+        let settings = self.api.bucket(&self.bucket).await?;
+        let checks = [
+            (settings.owner_enforced, BucketProblem::PerFileAccessRules),
+            (
+                settings.public_access_blocked,
+                BucketProblem::PublicAccessPossible,
+            ),
+            (settings.versioning, BucketProblem::NoDeletedFileRetention),
+            (
+                settings.aborts_incomplete_uploads,
+                BucketProblem::NoCleanupOfInterruptedUploads,
+            ),
+        ];
+        Ok(checks
+            .into_iter()
+            .filter(|(ok, _)| !ok)
+            .map(|(_, problem)| problem)
+            .collect())
+    }
+
+    /// Asks IAM's policy simulator, which changes nothing, whether the key's own identity may
+    /// make a member with the member boundary, issue and delete its key, and put it into and take
+    /// it out of the members group. The simulator weighs the setup's conditions, so its answer is
+    /// final; a key that may not ask it leaves the rights unconfirmed.
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        let caller = self.api.caller().await?;
+        let member = format!(
+            "arn:aws:iam::{}:user{}m-check",
+            caller.account,
+            self.members_path()
+        );
+        let group = format!(
+            "arn:aws:iam::{}:group/{}/{}",
+            caller.account,
+            self.bucket,
+            self.members_group()
+        );
+        let boundary = self.member_policy(&caller.account);
+        let questions = [
+            ("iam:CreateUser", &member, Some(boundary.as_str())),
+            ("iam:CreateAccessKey", &member, None),
+            ("iam:DeleteAccessKey", &member, None),
+            ("iam:DeleteUser", &member, None),
+            ("iam:AddUserToGroup", &group, None),
+            ("iam:RemoveUserFromGroup", &group, None),
+            ("iam:GetGroup", &group, None),
+        ];
+        for (action, resource, boundary) in questions {
+            match self
+                .api
+                .simulate(&caller.arn, action, resource, boundary)
+                .await
+            {
+                Ok(Decision::Allowed) => {}
+                Ok(Decision::Denied) => return Err(ProvisionError::PermissionDenied),
+                Err(ApiError::Denied) => return Ok(MemberRights::Unconfirmed),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(MemberRights::Confirmed)
+    }
+
+    async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
+        let account = self.api.caller().await?.account;
+        let name = user_name(member.id);
+        let tag = name_tag(&member.name);
+        self.api
+            .create_user(&NewUser {
+                name: &name,
+                path: &self.members_path(),
+                boundary: &self.member_policy(&account),
+                tags: &[(NAME_TAG, &tag)],
+            })
+            .await?;
+        match self.join_and_issue_key(&name).await {
+            Ok(credential) => Ok(credential),
+            Err(e) => {
+                // Best effort: the error that matters to the owner is `e`.
+                let _ = self.remove_user(&name).await;
+                Err(e.into())
+            }
+        }
+    }
+
+    async fn members(&self) -> Result<Vec<MemberAccess>, ProvisionError> {
+        let path = self.members_path();
+        let mut members = Vec::new();
+        for user in self.api.group_users(&self.members_group()).await? {
+            let Some(member) = member_of(&user.name).filter(|_| user.path == path) else {
+                continue;
+            };
+            let tags = absent_as_empty(self.api.user_tags(&user.name).await)?;
+            members.push(MemberAccess {
+                member,
+                name: name_of(&tags).unwrap_or_default(),
+            });
+        }
+        Ok(members)
+    }
+
+    async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError> {
+        Ok(self.remove_user(&user_name(member)).await?)
+    }
+}
+
+impl From<ApiError> for ProvisionError {
+    fn from(error: ApiError) -> Self {
+        match error {
+            ApiError::Denied => Self::PermissionDenied,
+            ApiError::Unreachable(source) => Self::Unreachable(source),
+            other => Self::Provider(Box::new(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fake;
+#[cfg(test)]
+mod tests;

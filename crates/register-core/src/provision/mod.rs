@@ -2,6 +2,7 @@
 //! and giving each member a credential of their own. Provider calls go through
 //! a [`Provisioner`], so this logic is tested without a cloud account.
 
+pub mod amazon;
 pub mod google;
 mod setup;
 
@@ -166,6 +167,22 @@ pub fn provisioner(
         (Bucket::Gcs { bucket }, Credential::GcsServiceAccountKey(key)) => {
             Ok(Box::new(google::GoogleProvisioner::connect(bucket, key)?))
         }
+        (
+            Bucket::S3 {
+                bucket,
+                region: Some(region),
+                endpoint: None,
+            },
+            Credential::S3AccessKey {
+                access_key_id,
+                secret_access_key,
+            },
+        ) if location.prefix.is_empty() => Ok(Box::new(amazon::AmazonProvisioner::connect(
+            bucket,
+            region,
+            access_key_id,
+            secret_access_key,
+        )?)),
         _ => Err(ProvisionError::Unsupported),
     }
 }

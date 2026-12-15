@@ -212,7 +212,7 @@ impl Payload {
 /// The S3 region and the Azure account become part of the storage's host name, which the join
 /// screen does not show for the providers' own services; anything but a plain label could
 /// send every request to another host.
-fn is_host_label(label: &str) -> bool {
+pub(crate) fn is_host_label(label: &str) -> bool {
     (1..=63).contains(&label.len())
         && (label.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }

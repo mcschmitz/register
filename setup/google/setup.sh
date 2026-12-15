@@ -87,6 +87,10 @@ replace_owner_key() {
     find_storage
     bucket="$storage"
     say "Register storage $bucket holds the register \"$(register_name "$bucket")\"."
+    echo "Going on ends Register's owner access to it on every other computer: only the computer you paste the new code into will be the owner's."
+    local answer=""
+    read -r -p "Type yes to go on: " answer || true
+    [[ "$answer" == yes ]] || fail "Nothing was changed."
   fi
   [[ "$bucket" =~ ^[a-z0-9_-]{3,63}$ ]] || fail "\"$bucket\" is not the name of Register storage. Copy the command from the Register app again."
   # The setup gives the project the bucket's name.

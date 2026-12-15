@@ -356,6 +356,29 @@ async fn join_refuses_a_bucket_holding_another_register_and_leaves_nothing() {
 }
 
 #[tokio::test]
+async fn join_refuses_a_register_whose_name_the_app_would_not_accept() {
+    let invite = invite();
+    let bucket = tempfile::tempdir().unwrap();
+    let store = RemoteStore::local(bucket.path()).unwrap();
+    let record = RegisterRecord {
+        format: crate::model::FORMAT_VERSION,
+        id: invite.register,
+        name: "Band\u{1b}[2J".into(),
+    };
+    store.create_json(&keys::register(), &record).await.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+
+    let error = join(&invite, root.path(), &store, &keychain)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, AccessError::WrongRegister), "{error:?}");
+    assert!(!root.path().join(LOCAL_DIR).exists());
+    assert_eq!(keychain.get(invite.register).unwrap(), None);
+}
+
+#[tokio::test]
 async fn join_does_not_replace_a_saved_credential() {
     let invite = invite();
     let (_bucket, store) = bucket_with_register(invite.register).await;

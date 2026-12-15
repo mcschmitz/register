@@ -132,7 +132,7 @@ fn replacing_the_owner_key_leaves_one_new_key_on_a_working_account_and_can_be_re
 }
 
 #[test]
-fn without_a_bucket_the_owner_chooses_among_the_registers_of_their_account() {
+fn without_a_bucket_the_owner_chooses_among_the_registers_of_their_account_and_confirms() {
     let state = fake_gcloud();
     let state = state.path();
     fs::write(
@@ -140,9 +140,18 @@ fn without_a_bucket_the_owner_chooses_among_the_registers_of_their_account() {
         "register-duo-a1b2\nregister-unrelated\nregister-band-k3x9\n",
     )
     .unwrap();
+    fs::write(state.join("keys/older"), "").unwrap();
 
-    let chosen = run_with(state, &["--replace-owner-key"], "2\n");
+    let declined = run_with(state, &["--replace-owner-key"], "2\nno\n");
+    let kept = keys(state);
+    let chosen = run_with(state, &["--replace-owner-key"], "2\nyes\n");
 
+    assert!(!declined.status.success());
+    let said = String::from_utf8_lossy(&declined.stdout);
+    assert!(said.contains("\"Band\""), "{said}");
+    assert!(said.contains("every other computer"), "{said}");
+    assert!(!said.contains("register-setup1-"), "{said}");
+    assert_eq!(kept, ["older"]);
     assert_eq!(printed(&chosen), (BUCKET.to_owned(), "key0".to_owned()));
     let menu = String::from_utf8_lossy(&chosen.stderr);
     assert!(menu.contains("1) Duo[2J (register-duo-a1b2)"), "{menu}");

@@ -208,6 +208,7 @@ pub async fn create_register(
     let resumed = pending.is_some();
     let config = match pending {
         Some(config) => {
+            leaves_other_access_alone(keychain, config.register, &setup.credential)?;
             keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
             config
         }
@@ -349,6 +350,9 @@ pub async fn open_as_owner(
     keychain: &dyn Keychain,
 ) -> Result<(RegisterConfig, OwnerAccessChecked), ProvisionError> {
     let pending = pending_in(root, &setup.location)?;
+    if let Some(pending) = &pending {
+        leaves_other_access_alone(keychain, pending.register, &setup.credential)?;
+    }
     let resuming = pending.as_ref().map(|config| config.register);
     let owned = owned(provisioner, store, keychain, resuming).await?;
     let member = match me {
@@ -379,6 +383,22 @@ pub async fn open_as_owner(
     }
     RegisterConfig::confirm(root)?;
     Ok((config, owned.checked))
+}
+
+/// Finishing a pending setup may save `credential` for its register only when nothing is saved
+/// for that register or exactly this, which the setup saved before it stopped. Anything else
+/// belongs to a folder that took the register meanwhile, as by joining it.
+fn leaves_other_access_alone(
+    keychain: &dyn Keychain,
+    register: RegisterId,
+    credential: &Credential,
+) -> Result<(), ProvisionError> {
+    match keychain.get(register)? {
+        Some(saved) if saved != KeychainEntry::of(credential) => {
+            Err(ProvisionError::AlreadyOnThisComputer)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// `resuming` is the register of an attempt to open it that stopped part-way, whose access this
@@ -419,11 +439,14 @@ async fn owned(
     })
 }
 
-/// The register the storage holds, read with the setup's credential.
+/// The register the storage holds, read with the setup's credential. A record the app cannot
+/// read, such as one with a name it would not accept, is no register.
 async fn read_register(store: &RemoteStore) -> Result<RegisterRecord, ProvisionError> {
     match store.read_json(&keys::register()).await {
         Ok(record) => Ok(record),
-        Err(StoreError::NotFound(_)) => Err(ProvisionError::NoRegister),
+        Err(StoreError::NotFound(_) | StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            Err(ProvisionError::NoRegister)
+        }
         Err(StoreError::PermissionDenied(_)) => Err(ProvisionError::SetupCodeRefused),
         Err(e) => Err(e.into()),
     }

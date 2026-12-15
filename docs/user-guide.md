@@ -336,8 +336,8 @@ account. Making it ends your owner access on every other computer. So far this w
 command line:
 
 1. `register open-as-owner --steps` shows a command for Google Cloud Shell. It finds your
-   Register storage in your Google account, asks which register if you have several, and prints
-   a setup code.
+   Register storage in your Google account, asks which register if you have several, shows the
+   one it will use, and once you type `yes` prints a setup code.
 2. `register open-as-owner FOLDER --check`, with the code pasted, shows the register and the
    names in its history. FOLDER is a new folder for the register on this computer.
 3. `register open-as-owner FOLDER --as ID`, with the code pasted again and the ID shown next to

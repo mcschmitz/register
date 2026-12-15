@@ -553,7 +553,9 @@ requests or switch authentication off. Custom S3 and Azure endpoints stay allowe
 S3-compatible services; the join screen shows their host. The S3 region and the Azure account,
 which otherwise become part of the host name, must be plain names, so the host shown is the host
 used. Joining checks that the bucket's `register.json` has the invited register id and refuses a
-register this computer has already joined, then stores the credential in the keychain and writes
+register this computer has already joined (a `register.json` whose name the app would not accept
+as a name, such as one with control characters, is not read as a register at all, by joining or
+by any other path, since the name reaches the config, the window and the terminal), then stores the credential in the keychain and writes
 `.register/config.json`.
 
 A member whose saved access is gone or refused (the owner removed it, or the keychain lost it)
@@ -633,7 +635,10 @@ holds access to a register with that id. That last check stops a crafted code wh
 copies the id and name of a register this computer has from taking that register's place: the
 existing folder, its config and its keychain entry stay as they were. The folder must hold no
 register, except a pending owner config for the same storage and register, which an attempt that
-stopped part-way left and which doing it again finishes. Before anything is written,
+stopped part-way left and which doing it again finishes. Finishing it, and finishing a pending
+creation, saves the credential only when the keychain holds nothing for that register or exactly
+this credential, which the stopped attempt saved; anything else belongs to a folder that took
+the register meanwhile, as by joining it, and is refused like a register this computer has. Before anything is written,
 `Engine::owned_register` shows the register's name and storage and who the owner can be on this
 computer: everyone whose versions the storage holds, with how many and when they last shared,
 leaving out the members the provider lists (`Provisioner::members`; a kind of storage that
@@ -673,7 +678,9 @@ put shell text into it. Without a bucket, as on a computer that does not have th
 script looks for the signed-in account's projects named `register-…` that hold
 `register-admin`, shows each with the register's name from its `register.json` (control
 characters removed, since a member can write that file), and asks which one when there are
-several. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
+several. Since the script chose the storage there, it then shows the register's name and storage,
+says that going on ends the owner's access on every other computer, and deletes nothing until
+the person types `yes`. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
 $0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
 allowance for small registers. The app walks the owner through this one step at a time, with

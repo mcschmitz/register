@@ -935,7 +935,7 @@ async fn a_folder_of_another_register_is_refused() {
 }
 
 #[tokio::test]
-async fn storage_without_a_register_or_with_a_newer_one_is_refused() {
+async fn storage_without_a_register_or_with_a_newer_or_unreadable_one_is_refused() {
     let newer = RemoteStore::in_memory();
     let record = RegisterRecord {
         format: FORMAT_VERSION + 1,
@@ -943,8 +943,19 @@ async fn storage_without_a_register_or_with_a_newer_one_is_refused() {
         name: "Band".into(),
     };
     newer.create_json(&keys::register(), &record).await.unwrap();
+    // A name that would clear a terminal and reach the folder's config.
+    let crafted_name = RemoteStore::in_memory();
+    let record = RegisterRecord {
+        format: FORMAT_VERSION,
+        id: RegisterId(Ulid::new()),
+        name: "Band\u{1b}[2J".into(),
+    };
+    crafted_name
+        .create_json(&keys::register(), &record)
+        .await
+        .unwrap();
     let mut errors = Vec::new();
-    for store in [RemoteStore::in_memory(), newer] {
+    for store in [RemoteStore::in_memory(), newer, crafted_name] {
         let root = tempfile::tempdir().unwrap();
         let keychain = CountingKeychain::default();
 
@@ -967,6 +978,7 @@ async fn storage_without_a_register_or_with_a_newer_one_is_refused() {
     let expected = [
         ProvisionError::NoRegister,
         ProvisionError::Access(AccessError::NewerFormat),
+        ProvisionError::NoRegister,
     ];
     assert_eq!(errors, expected.map(|e| e.to_string()));
 }
@@ -1001,4 +1013,82 @@ async fn opening_again_finishes_an_attempt_that_stopped_after_saving_the_key() {
 
     assert_eq!(config, stopped);
     assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
+}
+
+/// A folder in which opening `register` stopped after its pending config was written, for
+/// storage that copies the register's id.
+fn stopped_attempt(register: &RegisterConfig, crafted: &OwnerSetup) -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let stopped = RegisterConfig {
+        location: crafted.location.clone(),
+        ..register.clone()
+    };
+    stopped.save_pending(root.path()).unwrap();
+    root
+}
+
+#[tokio::test]
+async fn a_stopped_attempt_leaves_a_register_joined_meanwhile_alone() {
+    let existing = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+    let config = owner_register(existing.path(), &RemoteStore::in_memory(), &keychain).await;
+    let saved = keychain.get(config.register).unwrap();
+    let theirs = RemoteStore::in_memory();
+    let copied = RegisterRecord {
+        format: FORMAT_VERSION,
+        id: config.register,
+        name: config.name.clone(),
+    };
+    theirs
+        .create_json(&keys::register(), &copied)
+        .await
+        .unwrap();
+    let mut crafted = replacement();
+    crafted.location.bucket = Bucket::Gcs {
+        bucket: "register-theirs".into(),
+    };
+    let stopped = stopped_attempt(&config, &crafted);
+
+    let error = open_as_owner(
+        &crafted,
+        &Identity::New("Kim".into()),
+        stopped.path(),
+        &google(),
+        &theirs,
+        &keychain,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::AlreadyOnThisComputer),
+        "{error:?}"
+    );
+    assert_eq!(keychain.get(config.register).unwrap(), saved);
+    assert_eq!(RegisterConfig::load(existing.path()).unwrap(), config);
+}
+
+#[tokio::test]
+async fn creating_again_leaves_a_register_joined_meanwhile_alone() {
+    let existing = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+    let config = owner_register(existing.path(), &RemoteStore::in_memory(), &keychain).await;
+    keychain
+        .set(
+            config.register,
+            &KeychainEntry::of(&replacement().credential),
+        )
+        .unwrap();
+    let saved = keychain.get(config.register).unwrap();
+    let stopped = stopped_attempt(&config, &setup());
+
+    let error = create(stopped.path(), &RemoteStore::in_memory(), &keychain)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::AlreadyOnThisComputer),
+        "{error:?}"
+    );
+    assert_eq!(keychain.get(config.register).unwrap(), saved);
 }

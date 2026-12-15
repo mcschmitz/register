@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "./engine/types";
-import { describeStorage, summarizeStorage } from "./format";
+import { describeStorage, storageText, summarizeStorage } from "./format";
 
 const storage = (provider: Storage["provider"], host: string | null = null): Storage => ({
   provider,
@@ -33,14 +33,14 @@ describe("where a register is stored", () => {
       ],
     ];
     for (const [where, sentence, short] of cases) {
-      expect(describeStorage(where, false)).toBe(sentence);
-      expect(summarizeStorage(where, false)).toBe(short);
+      expect(storageText(describeStorage(where, false))).toBe(sentence);
+      expect(storageText(summarizeStorage(where, false))).toBe(short);
     }
   });
 
   it("says a trial register’s files stay on this computer, whatever its storage says", () => {
     const trial = storage("amazon", "local-folder.invalid");
-    expect(describeStorage(trial, true)).toBe("in the trial folder on this computer");
-    expect(summarizeStorage(trial, true)).toBe("Trial: files stay on this computer");
+    expect(storageText(describeStorage(trial, true))).toBe("in the trial folder on this computer");
+    expect(storageText(summarizeStorage(trial, true))).toBe("Trial: files stay on this computer");
   });
 });

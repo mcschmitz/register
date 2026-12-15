@@ -7,7 +7,7 @@ import type { ProjectList as Projects, RegisterInfo } from "../engine/types";
 import { summarizeStorage } from "../format";
 import { RegisterDialog } from "./RegisterDialog";
 import { useRegisterActions, type Actions } from "./useRegisterActions";
-import { Skeleton, errorMessage } from "../ui/ui";
+import { Skeleton, StorageText, errorMessage } from "../ui/ui";
 import { AddingDetail } from "./AddingDetail";
 import { Backups } from "./Backups";
 import { NotOwner, People } from "./People";
@@ -113,7 +113,7 @@ function RegisterHeader({
           <h1 className="topbar-title">{titles[route.screen]}</h1>
           {route.screen === "register" && (
             <span className="topbar-note muted small hide-narrow">
-              {summarizeStorage(register.storage, trial)}
+              <StorageText words={summarizeStorage(register.storage, trial)} />
             </span>
           )}
         </>

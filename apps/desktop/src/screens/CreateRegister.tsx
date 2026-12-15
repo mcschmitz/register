@@ -19,7 +19,7 @@ import {
   type TrashRetention,
 } from "../engine/types";
 import { describeStorage } from "../format";
-import { Notice, errorMessage } from "../ui/ui";
+import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { RetentionSelect, defaultRetention } from "./trashRetention";
 
 type StepId = "start" | "open" | "run" | "code" | "details";
@@ -322,7 +322,8 @@ function CodeStep({
           <div>
             <p>The setup code works.</p>
             <p className="muted">
-              Your files will be kept {describeStorage(checked.storage, trial)}.
+              Your files will be kept{" "}
+              <StorageText words={describeStorage(checked.storage, trial)} />.
             </p>
           </div>
         </div>

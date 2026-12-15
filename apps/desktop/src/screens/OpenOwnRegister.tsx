@@ -11,7 +11,7 @@ import {
   type StorageSetup,
 } from "../engine/types";
 import { describeStorage, formatDay, plural } from "../format";
-import { Notice, errorMessage } from "../ui/ui";
+import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { FolderPicker, SetupCommand } from "./CreateRegister";
 
 /** For an owner whose register is not on this computer, as after losing the one that had it. */
@@ -266,7 +266,9 @@ function ChooseAndOpen({
           <p>
             This code opens <strong>{details.registerName}</strong> as its owner.
           </p>
-          <p className="muted">Its files are kept {describeStorage(details.storage, trial)}.</p>
+          <p className="muted">
+            Its files are kept <StorageText words={describeStorage(details.storage, trial)} />.
+          </p>
           <p className="muted small">
             Go on only if this is your register and you made the code yourself.
           </p>

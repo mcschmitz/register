@@ -352,6 +352,13 @@ a {
   font-weight: 650;
 }
 
+.storage-name {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0;
+}
+
 .storage-line {
   overflow: hidden;
   text-overflow: ellipsis;

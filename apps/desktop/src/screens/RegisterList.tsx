@@ -13,7 +13,7 @@ import { href, navigate } from "../app/route";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
 import type { RegisterEntry, RegisterInfo } from "../engine/types";
 import { plural, summarizeStorage } from "../format";
-import { errorMessage } from "../ui/ui";
+import { StorageText, errorMessage } from "../ui/ui";
 import { isMemberAccessRefused } from "./JoinAgain";
 import { isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 
@@ -99,7 +99,7 @@ function RegisterCard({ register }: { register: RegisterInfo }) {
           )}
         </span>
         <span className="muted small storage-line">
-          {summarizeStorage(register.storage, trial)}
+          <StorageText words={summarizeStorage(register.storage, trial)} />
         </span>
         <span className="muted small path">{register.folder}</span>
       </div>

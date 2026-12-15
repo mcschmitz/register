@@ -18,6 +18,7 @@ import {
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { FileChange, Member, ProjectStatus, ProjectSummary, Progress } from "../engine/types";
 import { describeTimeLeft } from "../app/timeLeft";
+import type { StorageWords } from "../format";
 import { formatSize, plural, splitPath } from "../format";
 
 export function Modal({
@@ -265,6 +266,17 @@ export function PathList({ paths }: { paths: string[] }) {
         );
       })}
     </ul>
+  );
+}
+
+/** The storage's name is an identifier people compare, so it is shown letter for letter. */
+export function StorageText({ words }: { words: StorageWords }) {
+  return (
+    <>
+      {words.before}
+      {words.name !== null && <span className="storage-name">{words.name}</span>}
+      {words.after}
+    </>
   );
 }
 

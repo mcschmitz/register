@@ -5,7 +5,7 @@ import { href, navigate } from "../app/route";
 import { useAppInfo, useEngine } from "../engine/context";
 import { EngineError, type InviteDetails } from "../engine/types";
 import { describeStorage } from "../format";
-import { Notice, errorMessage } from "../ui/ui";
+import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { FolderPicker } from "./CreateRegister";
 
 export function JoinRegister() {
@@ -202,7 +202,9 @@ export function InviteDetailsCard({
       <ShieldCheck aria-hidden size={22} />
       <div>
         <p>{children}</p>
-        <p className="muted">Its files are kept {describeStorage(details.storage, trial)}.</p>
+        <p className="muted">
+          Its files are kept <StorageText words={describeStorage(details.storage, trial)} />.
+        </p>
         <p className="muted small">
           Join only if you expected an invite to this register from someone you know.
         </p>

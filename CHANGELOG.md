@@ -15,6 +15,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   register's history, so the versions they shared stay theirs. In the app choose **Open a
   register you own**; on the command line, `register open-as-owner`.
 
+- The list of registers and each register's screen now show where its files are kept, such as
+  "Google Cloud · studio-files". A trial register says its files stay on this computer.
+
+### Changed
+
+- Every screen, and `register info`, now names storage in the same plain words, such as
+  "Amazon Web Services" instead of "amazon".
+
 ### Security
 
 - A setup code is now enough to open a register as its owner on any computer. Keep it like a

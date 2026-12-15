@@ -12,8 +12,8 @@ import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
 import type { RegisterEntry, RegisterInfo } from "../engine/types";
-import { plural } from "../format";
-import { errorMessage } from "../ui/ui";
+import { plural, summarizeStorage } from "../format";
+import { StorageText, errorMessage } from "../ui/ui";
 import { isMemberAccessRefused } from "./JoinAgain";
 import { isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 
@@ -52,6 +52,7 @@ export function RegisterList({ entries }: { entries: RegisterEntry[] }) {
 }
 
 function RegisterCard({ register }: { register: RegisterInfo }) {
+  const { trial } = useAppInfo();
   const projects = useLive(
     (e) => e.listProjects(register.id),
     `projects:${register.id}`,
@@ -96,6 +97,9 @@ function RegisterCard({ register }: { register: RegisterInfo }) {
           ) : (
             "Looking for changes…"
           )}
+        </span>
+        <span className="muted small storage-line">
+          <StorageText words={summarizeStorage(register.storage, trial)} />
         </span>
         <span className="muted small path">{register.folder}</span>
       </div>

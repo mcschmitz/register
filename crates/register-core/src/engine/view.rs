@@ -23,6 +23,17 @@ pub enum StorageProvider {
     Azure,
 }
 
+impl StorageProvider {
+    /// How people know the provider; the desktop app keeps the same names.
+    pub fn plain_name(self) -> &'static str {
+        match self {
+            Self::Google => "Google Cloud",
+            Self::Amazon => "Amazon Web Services",
+            Self::Azure => "Microsoft Azure",
+        }
+    }
+}
+
 /// Where a register is stored, as shown before joining it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +73,27 @@ impl Storage {
             name,
             host,
         }
+    }
+
+    fn service(&self) -> String {
+        match &self.host {
+            Some(host) => format!("at {host}"),
+            None => format!("with {}", self.provider.plain_name()),
+        }
+    }
+
+    /// Finishes "Its files are kept …", in the words the desktop app uses.
+    pub fn describe(&self) -> String {
+        format!("{}, in the storage space “{}”", self.service(), self.name)
+    }
+
+    /// A short label for where the files are kept, such as "Google Cloud · studio-files".
+    pub fn summary(&self) -> String {
+        let service = self
+            .host
+            .as_deref()
+            .unwrap_or_else(|| self.provider.plain_name());
+        format!("{service} · {}", self.name)
     }
 }
 
@@ -743,6 +775,41 @@ mod tests {
 
     use super::*;
     use crate::model::FORMAT_VERSION;
+
+    #[test]
+    fn storage_is_named_in_plain_words_for_each_provider() {
+        let storage = |provider, host: Option<&str>| Storage {
+            provider,
+            name: "studio-files".into(),
+            host: host.map(Into::into),
+        };
+        let cases = [
+            (
+                storage(StorageProvider::Google, None),
+                "Google Cloud · studio-files",
+                "with Google Cloud, in the storage space “studio-files”",
+            ),
+            (
+                storage(StorageProvider::Amazon, None),
+                "Amazon Web Services · studio-files",
+                "with Amazon Web Services, in the storage space “studio-files”",
+            ),
+            (
+                storage(StorageProvider::Azure, None),
+                "Microsoft Azure · studio-files",
+                "with Microsoft Azure, in the storage space “studio-files”",
+            ),
+            (
+                storage(StorageProvider::Amazon, Some("files.example.com")),
+                "files.example.com · studio-files",
+                "at files.example.com, in the storage space “studio-files”",
+            ),
+        ];
+        for (storage, summary, description) in cases {
+            assert_eq!(storage.summary(), summary);
+            assert_eq!(storage.describe(), description);
+        }
+    }
 
     #[test]
     fn window_receives_times_as_text_with_the_precision_they_have() {

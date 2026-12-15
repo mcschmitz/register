@@ -9,7 +9,7 @@ import type {
   TrashRetention,
 } from "../engine/types";
 import { describeStorage, formatSize, plural } from "../format";
-import { Notice, Skeleton, errorMessage } from "../ui/ui";
+import { Notice, Skeleton, StorageText, errorMessage } from "../ui/ui";
 import { AboutApp } from "./AboutApp";
 import { ReplaceOwnerAccess, WhenToReplace } from "./ReplaceOwnerAccess";
 import { RetentionSelect, describeRetention } from "./trashRetention";
@@ -28,7 +28,9 @@ export function Settings({ register }: { register: RegisterInfo }) {
         <h2>
           <HardDrive aria-hidden size={18} /> Space used online
         </h2>
-        <p className="muted">Its files are kept {describeStorage(register.storage, trial)}.</p>
+        <p className="muted">
+          Its files are kept <StorageText words={describeStorage(register.storage, trial)} />.
+        </p>
         <Usage register={register} />
       </section>
       <section className="settings-section">

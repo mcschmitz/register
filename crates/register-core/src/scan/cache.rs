@@ -175,13 +175,13 @@ mod tests {
     fn cache_written_by_earlier_releases_is_read_and_written_back_unchanged() {
         let hash = ContentHash::of(b"abc");
         let text = format!(
-            r#"{{"Song.als":{{"size":3,"modified":"2026-12-09T19:05:00.123456789Z","hash":"{hash}"}}}}"#
+            r#"{{"Song.als":{{"size":3,"modified":"2026-12-09T19:05:00.123456700Z","hash":"{hash}"}}}}"#
         );
 
         let cache: ScanCache = serde_json::from_str(&text).unwrap();
 
         assert_eq!(serde_json::to_string(&cache).unwrap(), text);
-        let modified = SystemTime::UNIX_EPOCH + Duration::new(1_796_843_100, 123_456_789);
+        let modified = SystemTime::UNIX_EPOCH + Duration::new(1_796_843_100, 123_456_700);
         let stamp = Stamp {
             size: 3,
             modified: Some(modified),

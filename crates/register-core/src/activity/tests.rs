@@ -19,7 +19,7 @@ use super::local::{FolderMap, Inspection, inspect};
 use super::tracker::{Mine, Tracker, decide};
 use super::*;
 use crate::model::{ActivityEvent, FORMAT_VERSION};
-use crate::model::{ActivityState, Author, MemberId, Version};
+use crate::model::{ActivityState, Author, DeviceId, MemberId, Version};
 use crate::profile::{Ableton, Profile};
 use crate::scan::IgnoreRules;
 use crate::store::{RemoteStore, Transferred, keys};
@@ -133,16 +133,22 @@ async fn each_members_latest_event_decides_and_times_come_from_the_storage() {
     let working = |for_seconds| ActivityState::Working { for_seconds };
 
     let before = Timestamp::now();
-    events::write(&store, project, alex.author(), working(600))
+    events::write(&store, project, alex.author(), alex.device(), working(600))
         .await
         .unwrap();
     let after = Timestamp::now();
-    events::write(&store, project, bo.author(), working(0))
+    events::write(&store, project, bo.author(), bo.device(), working(0))
         .await
         .unwrap();
-    events::write(&store, project, bo.author(), ActivityState::Idle)
-        .await
-        .unwrap();
+    events::write(
+        &store,
+        project,
+        bo.author(),
+        bo.device(),
+        ActivityState::Idle,
+    )
+    .await
+    .unwrap();
 
     let activity = read(&store, Timestamp::now(), Settings::default().window)
         .await
@@ -171,6 +177,7 @@ fn events_count_from_the_window_edge_and_work_starts_when_the_event_says() {
                 id: MemberId(Ulid::new()),
                 name: name.into(),
             },
+            device: None,
             state: ActivityState::Working { for_seconds },
         }),
     };
@@ -195,6 +202,7 @@ async fn activity_older_than_the_window_is_ignored() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
@@ -229,6 +237,7 @@ async fn an_unreadable_event_does_not_hide_the_others() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
@@ -251,6 +260,7 @@ async fn local_changes_open_activity_and_publishing_closes_it() {
         &store,
         project,
         bo.author(),
+        bo.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
@@ -458,6 +468,7 @@ async fn activity_a_crashed_app_left_open_is_closed_after_the_first_poll() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
@@ -468,6 +479,77 @@ async fn activity_a_crashed_app_left_open_is_closed_after_the_first_poll() {
     assert_eq!(working_on(&store, project).await, ["Alex"]);
     tracker.poll(Timestamp::now()).await;
     assert!(working_on(&store, project).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_same_member_working_on_another_computer_counts_as_someone_else() {
+    let store = RemoteStore::in_memory();
+    let (_dir, desk) = member("Alex", &store);
+    let project = add_song(&desk).await.project;
+    let working = ActivityState::Working { for_seconds: 0 };
+    events::write(&store, project, desk.author(), desk.device(), working)
+        .await
+        .unwrap();
+    let laptop = desk.clone().with_device(DeviceId(Ulid::new()));
+    let mut tracker = Tracker::new(laptop.clone(), Settings::default());
+    tracker.poll(Timestamp::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
+
+    write(&laptop, "Song/Song.als", "set 2");
+    let updates = check(&mut tracker, project, Timestamp::now()).await;
+
+    let [Update::LocalChanges { others, .. }] = &updates[..] else {
+        panic!("expected local changes: {updates:?}");
+    };
+    let others: Vec<_> = others.iter().map(|w| (&w.member, w.device)).collect();
+    assert_eq!(others, [(desk.author(), Some(desk.device()))]);
+}
+
+#[test]
+fn each_device_counts_and_an_older_event_without_one_gives_way() {
+    let window = Duration::from_secs(600);
+    let now = Timestamp::now();
+    let project = ProjectId(Ulid::new());
+    let alex = Author {
+        id: MemberId(Ulid::new()),
+        name: "Alex".into(),
+    };
+    let event = |age: u64, device: Option<DeviceId>, state| Listed {
+        stored_at: now.saturating_sub(Duration::from_secs(age)),
+        id: Ulid::new(),
+        event: Some(ActivityEvent {
+            format: FORMAT_VERSION,
+            project,
+            member: alex.clone(),
+            device,
+            state,
+        }),
+    };
+    let working = ActivityState::Working { for_seconds: 0 };
+    let (desk, laptop) = (DeviceId(Ulid::new()), DeviceId(Ulid::new()));
+    let on_both = [
+        event(30, Some(desk), working),
+        event(20, Some(laptop), working),
+    ];
+    // The desk's app before it was updated, then the updated one closing its activity.
+    let updated = [
+        event(30, None, working),
+        event(20, Some(desk), ActivityState::Idle),
+    ];
+    let still_older_app = [
+        event(20, Some(desk), ActivityState::Idle),
+        event(10, None, working),
+    ];
+
+    let devices = |listed: &[Listed]| -> Vec<Option<DeviceId>> {
+        let activity = events::derive(listed, now, window);
+        let working = activity.projects.get(&project).into_iter().flatten();
+        working.map(|working| working.device).collect()
+    };
+
+    assert_eq!(devices(&on_both), [Some(desk), Some(laptop)]);
+    assert_eq!(devices(&updated), []);
+    assert_eq!(devices(&still_older_app), [None]);
 }
 
 #[tokio::test]
@@ -510,6 +592,7 @@ async fn a_poll_reports_what_changed_since_the_previous_one() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
@@ -543,6 +626,7 @@ async fn a_poll_where_nothing_happened_makes_two_list_requests() {
             &store,
             project,
             alex.author(),
+            alex.device(),
             ActivityState::Working { for_seconds: 0 },
         )
         .await

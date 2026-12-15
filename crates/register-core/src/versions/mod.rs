@@ -30,11 +30,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::OwnedMutexGuard;
+use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
-    Author, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
+    Author, DeviceId, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
 use crate::scan::{LinkOnTheWay, Problem};
 use crate::store::{RemoteStore, StoreError};
@@ -58,6 +59,7 @@ pub struct Register {
     root: PathBuf,
     store: RemoteStore,
     author: Author,
+    device: DeviceId,
     locks: Arc<Mutex<ProjectLocks>>,
     /// Projects seen erased, which stays so for good; listing projects skips them unread.
     erased: Arc<Mutex<HashSet<ProjectId>>>,
@@ -199,6 +201,7 @@ impl Register {
             root: root.into(),
             store,
             author,
+            device: DeviceId(Ulid::new()),
             locks: Arc::default(),
             erased: Arc::default(),
             adds: Arc::default(),
@@ -213,6 +216,15 @@ impl Register {
 
     pub fn store(&self) -> &RemoteStore {
         &self.store
+    }
+
+    /// This register folder on this computer, as activity events name it.
+    pub fn with_device(self, device: DeviceId) -> Self {
+        Self { device, ..self }
+    }
+
+    pub fn device(&self) -> DeviceId {
+        self.device
     }
 
     pub fn author(&self) -> &Author {

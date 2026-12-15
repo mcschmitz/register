@@ -103,6 +103,8 @@ export interface VersionInfo {
 export interface Activity {
   member: Member;
   since: string;
+  /** This person, working on another of their computers. */
+  elsewhere: boolean;
 }
 
 export interface ProjectSummary {

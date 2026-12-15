@@ -700,7 +700,11 @@ describe("App", () => {
   it("tells about others’ work inside and goes where a clicked notification leads", async () => {
     const { engine, user } = renderApp(studio);
     await screen.findByRole("main", { name: "Projects" });
-    const sam = { member: { id: "mem-sam", name: "Sam" }, since: new Date().toISOString() };
+    const sam = {
+      member: { id: "mem-sam", name: "Sam" },
+      since: new Date().toISOString(),
+      elsewhere: false,
+    };
     act(() => {
       engine.report({
         type: "notice",

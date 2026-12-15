@@ -4,11 +4,15 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::AccessError;
-use crate::model::{Author, FORMAT_VERSION, RegisterId};
+use ulid::Ulid;
+
+use crate::model::{Author, DeviceId, FORMAT_VERSION, RegisterId};
 use crate::store::RemoteLocation;
 
 pub const LOCAL_DIR: &str = ".register";
 const CONFIG_FILE: &str = "config.json";
+/// This folder's device id, apart from the config so that rewriting the config keeps it.
+const DEVICE_FILE: &str = "device";
 /// A config that is not confirmed yet: a register being created, or a member joining again.
 /// Apps that do not know it find no register in the folder.
 const PENDING_FILE: &str = "pending.json";
@@ -159,6 +163,31 @@ impl RegisterConfig {
         file.as_file().sync_all()?;
         file.persist(dir.join(name)).map_err(|e| e.error)?;
         Ok(())
+    }
+}
+
+/// The device id of the register folder `root` on this computer, made up the first time. When
+/// it cannot be saved, as on a read-only drive, a new one is made for each run, so that this
+/// computer's activity from before is taken for another computer's until it expires.
+pub fn device_in(root: &Path) -> DeviceId {
+    let path = root.join(LOCAL_DIR).join(DEVICE_FILE);
+    let read = || {
+        let text = std::fs::read_to_string(&path).ok()?;
+        Ulid::from_string(text.trim()).ok().map(DeviceId)
+    };
+    if let Some(device) = read() {
+        return device;
+    }
+    let made = DeviceId(Ulid::new());
+    let saved = tempfile::NamedTempFile::new_in(root.join(LOCAL_DIR)).and_then(|mut file| {
+        file.write_all(made.0.to_string().as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(&path).map_err(|e| e.error)
+    });
+    // Another process may have saved its id first; that one counts.
+    match saved {
+        Ok(_) => made,
+        Err(_) => read().unwrap_or(made),
     }
 }
 

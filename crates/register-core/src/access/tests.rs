@@ -605,3 +605,16 @@ fn config_written_before_roles_loads_as_a_member() {
         Role::Member
     );
 }
+
+#[test]
+fn a_register_folder_keeps_its_device_id_and_another_folder_gets_its_own() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for root in [&one, &two] {
+        std::fs::create_dir(root.path().join(LOCAL_DIR)).unwrap();
+    }
+
+    let first = device_in(one.path());
+
+    assert_eq!(device_in(one.path()), first);
+    assert_ne!(device_in(two.path()), first);
+}

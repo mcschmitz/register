@@ -7,25 +7,43 @@ use tokio::sync::mpsc;
 use super::{Register, Result};
 use crate::activity::{self, Control, Settings, Update, Working};
 use crate::maintenance::Maintenance;
-use crate::model::{Author, MemberId, ProjectId};
+use crate::model::{Author, DeviceId, MemberId, ProjectId};
 use crate::timestamp::Timestamp;
 use crate::versions::VersionsError;
 
-/// Another member with unshared changes in a project.
+/// Another member, or this member on another computer, with unshared changes in a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
     pub member: Author,
     /// From the storage's timestamps, not from the member's clock.
     pub since: Timestamp,
+    /// This member, working on another computer.
+    pub elsewhere: bool,
 }
 
-impl From<Working> for Activity {
-    fn from(working: Working) -> Self {
-        Self {
-            member: working.member,
-            since: working.since,
-        }
+/// Who this app works as: the member, in this register folder on this computer.
+#[derive(Clone, Copy, Debug)]
+struct Me {
+    member: MemberId,
+    device: DeviceId,
+}
+
+impl Me {
+    /// Other members' activity, and this member's on other computers. An event without a
+    /// device, from an app before devices were told apart, may be this computer's own.
+    fn others(self, working: Vec<Working>) -> Vec<Activity> {
+        (working.into_iter())
+            .filter(|working| {
+                working.member.id != self.member
+                    || working.device.is_some_and(|device| device != self.device)
+            })
+            .map(|working| Activity {
+                elsewhere: working.member.id == self.member,
+                member: working.member,
+                since: working.since,
+            })
+            .collect()
     }
 }
 
@@ -99,15 +117,8 @@ pub enum ActivityUpdate {
     },
 }
 
-fn others(working: Vec<Working>, me: MemberId) -> Vec<Activity> {
-    (working.into_iter())
-        .filter(|working| working.member.id != me)
-        .map(Into::into)
-        .collect()
-}
-
 impl ActivityUpdate {
-    fn new(update: Update, me: MemberId) -> Self {
+    fn new(update: Update, me: Me) -> Self {
         match update {
             Update::Watching(watching) => Self::Watching { watching },
             Update::LocalChanges {
@@ -117,7 +128,7 @@ impl ActivityUpdate {
             } => Self::LocalChanges {
                 project,
                 has_changes,
-                others: others(working, me),
+                others: me.others(working),
             },
             Update::Polled(report) => Self::Polled {
                 latest_changed: (report.latest_changed.into_iter())
@@ -133,7 +144,7 @@ impl ActivityUpdate {
                 activity_changed: (report.activity_changed.into_iter())
                     .map(|(project, working)| ProjectActivity {
                         project,
-                        others: others(working, me),
+                        others: me.others(working),
                     })
                     .collect(),
             },
@@ -150,7 +161,7 @@ const ERASE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// member's app does. Steered through its [`Control`].
 pub struct Monitor {
     inner: activity::Monitor,
-    me: MemberId,
+    me: Me,
     maintenance: Arc<Maintenance>,
     first_erase: Duration,
 }
@@ -197,7 +208,10 @@ impl Register {
         let (inner, control) = activity::Monitor::new(self.versions.clone(), settings);
         let monitor = Monitor {
             inner,
-            me: self.config.member.id,
+            me: Me {
+                member: self.config.member.id,
+                device: self.versions.device(),
+            },
             maintenance: self.maintenance.clone(),
             first_erase,
         };
@@ -238,13 +252,58 @@ impl Register {
         let window = Settings::default().window;
         let now = Timestamp::now();
         let read = activity::read(self.versions.store(), now, window).await?;
-        let me = self.config.member.id;
+        let me = Me {
+            member: self.config.member.id,
+            device: self.versions.device(),
+        };
         Ok((read.projects.into_iter())
             .map(|(project, working)| ProjectActivity {
                 project,
-                others: others(working, me),
+                others: me.others(working),
             })
             .filter(|project| !project.others.is_empty())
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ulid::Ulid;
+
+    use super::*;
+
+    #[test]
+    fn this_computer_is_left_out_and_another_computer_of_the_same_member_is_marked() {
+        let me = Me {
+            member: MemberId(Ulid::new()),
+            device: DeviceId(Ulid::new()),
+        };
+        let author = |id, name: &str| Author {
+            id,
+            name: name.into(),
+        };
+        let working = |member: Author, device| Working {
+            member,
+            device,
+            since: Timestamp::now(),
+        };
+        let (mia, sam) = (
+            author(me.member, "Mia"),
+            author(MemberId(Ulid::new()), "Sam"),
+        );
+        let laptop = DeviceId(Ulid::new());
+
+        let others = me.others(vec![
+            working(mia.clone(), Some(me.device)),
+            working(mia.clone(), None),
+            working(mia.clone(), Some(laptop)),
+            working(sam.clone(), Some(DeviceId(Ulid::new()))),
+        ]);
+
+        let shown: Vec<_> = others
+            .iter()
+            .map(|o| (&o.member.name[..], o.elsewhere))
+            .collect();
+        assert_eq!(shown, [("Mia", true), ("Sam", false)]);
     }
 }

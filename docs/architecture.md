@@ -37,7 +37,8 @@ register.json                         written once by the owner: {format, id, na
 blobs/<project id>/<first 2 hex>/<hash>
                                       a project's file content, named by its BLAKE3 hash
 projects/<project id>/v/<number>.json one Version record; number is zero-padded to 8 digits
-activity/<ulid>.json                  "member has (no longer) unpublished changes" events
+activity/<ulid>.json                  "member has (no longer) unpublished changes" events, naming the
+                                      member's device
 settings/<number>.json                the register's settings; the latest readable one applies
 clock/<ulid>.json                     written and deleted again to read the storage's time
 ```
@@ -80,6 +81,7 @@ clock/<ulid>.json                     written and deleted again to read the stor
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     pending.json            a config not confirmed yet: a register being created or a member joining again
+    device                  this folder's device id, which activity events name
     projects/<id>.json      checked-out version, version being published, scan cache, whether
                             the folder was found missing
     adding/<id>.json        a folder being shared for the first time and the note for its version 1
@@ -446,11 +448,22 @@ folder swapped for a link in the microseconds between them is still followed
 - **Activity**: the app watches the register folder; when a project gains local changes it creates
   an activity event so others see "Alex is working on this since 19:00", and a closing event when
   the changes are published or reverted. While they stay unpublished it repeats the event every
-  4 hours. Each member's latest event in a project decides, and events the storage received more
-  than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
+  4 hours. Each register folder has a device id of its own, made up the first time the folder
+  opens and kept in `.register/device`, apart from the config, so a person on several computers
+  (an owner opening their register on another one) is told apart: events name it, and the latest
+  event of each member's device in a project decides. An event without a device, written by an
+  app from before devices were told apart, counts only while it is newer than every event of
+  that member in that project that names one, so an app that was updated no longer stands behind
+  its own older event; apps from before ignore the field and decide by member, so to them one of
+  a person's computers can hide the other's activity until they are updated. A device takes as
+  its own only events naming it or naming none; events of the same member from another device
+  are shown as that person's other computer ("Your other computer is also changing …"). Where
+  the file cannot be written, the id is made up again on each start, and the computer's earlier
+  events count as another computer's until they expire. Events the storage received more than
+  12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
-  storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. A project whose folder is missing, or came back differing, counts as having no
+  storage's timestamp, so members' clocks need not be right. Events name only the project, the
+  member and the device. A project whose folder is missing, or came back differing, counts as having no
   unpublished changes; the folder going missing, coming back and being compared are reported to
   the app, so its window shows them. Checking
   a project after a change reads file metadata only; files whose metadata

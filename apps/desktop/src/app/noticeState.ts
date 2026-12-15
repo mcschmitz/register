@@ -67,12 +67,18 @@ function listed(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/** The person's name, or their own other computer. */
+export function who(activity: Activity, first: boolean): string {
+  if (!activity.elsewhere) return activity.member.name;
+  return first ? "Your other computer" : "your other computer";
+}
+
 /** What the window says when the person started changing a project others are changing. */
 export function bothChangingText(name: string, others: Activity[]) {
-  const names = listed(others.map((o) => o.member.name));
+  const names = listed(others.map((o, index) => who(o, index === 0)));
   const since = others.map(
     (o, index) =>
-      `${o.member.name}${index === 0 ? " has been working on it" : ""} since ${formatClock(o.since)}`,
+      `${who(o, index === 0)}${index === 0 ? " has been working on it" : ""} since ${formatClock(o.since)}`,
   );
   return {
     title: `${names} ${others.length === 1 ? "is" : "are"} also changing ${name}`,

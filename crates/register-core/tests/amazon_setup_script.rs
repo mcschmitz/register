@@ -5,7 +5,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use register_core::engine::{Credential, OwnerSetup, RemoteLocation};
 
@@ -13,7 +14,8 @@ const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/amazon/se
 const BUCKET: &str = "register-band4k3x9q2m";
 
 /// Logs each call, with the content of any file it passes, to `calls`. Fails the operation named
-/// in `fail`, and answers the plan question from `plan` (no file: no plan record).
+/// in `fail`, waits at the one named in `hang` until `go` exists, and answers the plan question
+/// from `plan` (no file: no plan record).
 const FAKE_AWS: &str = r#"#!/usr/bin/env bash
 set -uo pipefail
 state="$FAKE_AWS_STATE"
@@ -23,6 +25,10 @@ for a in "$@"; do
 done
 arg() { local want=$1; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
 op="$1 $2"
+if [[ -e "$state/hang" && "$(cat "$state/hang")" == "$2" ]]; then
+  rm "$state/hang"; touch "$state/reached"
+  until [[ -e "$state/go" ]]; do sleep 0.05; done
+fi
 if [[ -e "$state/fail" && "$(cat "$state/fail")" == "$2" ]]; then
   echo "An error occurred (InternalError) when calling it" >&2; exit 254
 fi
@@ -87,22 +93,26 @@ fn fake_aws() -> tempfile::TempDir {
     state
 }
 
-fn run(state: &Path, args: &[&str], typed: &str) -> Output {
+fn start(state: &Path, args: &[&str]) -> Child {
     let path = format!(
         "{}:{}",
         state.join("bin").display(),
         std::env::var("PATH").unwrap()
     );
-    let mut child = Command::new("bash")
+    Command::new("bash")
         .arg(SCRIPT)
         .args(args)
         .env("PATH", path)
         .env("FAKE_AWS_STATE", state)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
-        .unwrap();
+        .unwrap()
+}
+
+fn run(state: &Path, args: &[&str], typed: &str) -> Output {
+    let mut child = start(state, args);
     std::io::Write::write_all(&mut child.stdin.take().unwrap(), typed.as_bytes()).unwrap();
     child.wait_with_output().unwrap()
 }
@@ -221,6 +231,39 @@ fn a_setup_that_stops_part_way_removes_what_it_made() {
 
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup"));
+    assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
+    assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
+    assert!(users(state).is_empty());
+}
+
+#[test]
+fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("hang"), "create-access-key").unwrap();
+    let mut child = start(state, &["eu-central-1"]);
+    drop(child.stdin.take());
+    let waiting = Instant::now();
+    while !state.join("reached").exists() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(30),
+            "{}",
+            calls(state)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    drop(child.stdout.take());
+    drop(child.stderr.take());
+    let hang_up = Command::new("kill")
+        .args(["-HUP", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(hang_up.success());
+    fs::write(state.join("go"), "").unwrap();
+
+    assert!(!child.wait().unwrap().success());
     assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
     assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
     assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);

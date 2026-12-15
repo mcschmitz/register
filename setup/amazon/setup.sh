@@ -9,6 +9,8 @@
 #                                                         makes one new; without BUCKET, asks)
 set -euo pipefail
 umask 077
+# When the terminal goes away, writing to it fails instead of ending the script before it cleans up.
+trap '' PIPE
 
 # How long deleted and replaced files are kept, in days.
 DAYS_KEPT=7
@@ -96,14 +98,16 @@ region_of() {
 
 # A new identity for one of the owner's computers, with one key, and the setup code for it.
 add_device() { # add_device BUCKET REGION LABEL
-  local bucket=$1 region=$2 device key_id secret tag
+  local bucket=$1 region=$2 device key key_id secret tag
   device=$(random_name 10)
   tag=$(python3 -c 'import base64, sys; print(base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip("="))' "$3")
   aws iam create-user --user-name "o-$device" --path "/$bucket/owners/" \
     --tags "Key=register-name,Value=$tag" >/dev/null
+  made_user="o-$device"
   aws iam add-user-to-group --user-name "o-$device" --group-name "$bucket-owners"
-  read -r key_id secret < <(aws iam create-access-key --user-name "o-$device" \
+  key=$(aws iam create-access-key --user-name "o-$device" \
     --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
+  read -r key_id secret <<<"$key"
   [[ -n "$secret" ]] || fail "The key for this computer could not be made. Run this again."
   code=$(setup_code "$bucket" "$region" "$key_id" "$secret" "o-$device")
 }
@@ -149,12 +153,51 @@ owner_storage() { # owner_storage BUCKET-OR-EMPTY CONFIRMATION
   region=$(region_of "$bucket")
 }
 
+work=""
+made_bucket=""
+made_user=""
+finished=false
+# A run that stops before its setup code is printed removes what it made, so no key is left that
+# nobody holds.
+undo() {
+  local status=$? user group policy
+  set +e
+  trap - EXIT
+  if ! $finished && [[ -n "$made_bucket$made_user" ]]; then
+    printf '\n%s\n' "Stopped before the end. Removing what it made ..." >&2
+    if [[ -n "$made_bucket" ]]; then
+      for user in $(aws iam list-users --path-prefix "/$made_bucket/" --query 'Users[].UserName' --output text 2>/dev/null); do
+        remove_user "$user" >/dev/null 2>&1
+      done
+      for group in "$made_bucket-members" "$made_bucket-owners"; do
+        for policy in $(aws iam list-attached-group-policies --group-name "$group" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
+          aws iam detach-group-policy --group-name "$group" --policy-arn "$policy" >/dev/null 2>&1
+        done
+        aws iam delete-group --group-name "$group" >/dev/null 2>&1
+      done
+      for policy in $(aws iam list-policies --scope Local --path-prefix "/$made_bucket/" --query 'Policies[].Arn' --output text 2>/dev/null); do
+        aws iam delete-policy --policy-arn "$policy" >/dev/null 2>&1
+      done
+      aws s3api delete-bucket --bucket "$made_bucket" --region "$region" >/dev/null 2>&1
+    else
+      remove_user "$made_user" >/dev/null 2>&1
+    fi
+  fi
+  [[ -z "$work" ]] || rm -rf "$work"
+  exit "$status"
+}
+trap undo EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 if [[ "${1:-}" == --add-device ]]; then
   owner_storage "${2:-}" ""
   say "Adding owner access for one more computer ..."
   add_device "$bucket" "$region" "Added $(date -u +%Y-%m-%d)"
   echo "Your other computers keep their owner access. The files, the storage settings and the people with access were not changed."
   print_code "Copy the whole setup code below into Register under \"Open a register you own\" on the new computer."
+  finished=true
   exit
 fi
 
@@ -172,6 +215,7 @@ if [[ "${1:-}" == --replace-owner-access ]]; then
   echo "- Made owner access for one computer, in the setup code below."
   echo "Your files, the storage settings and the people with access were not changed."
   print_code "Copy the whole setup code below into Register: in the register's Settings under \"Replace owner access\", or under \"Open a register you own\" on a computer that does not have it."
+  finished=true
   exit
 fi
 
@@ -197,40 +241,14 @@ check_plan
 
 work=$(mktemp -d)
 bucket=""
-finished=false
-# A setup that stops part way removes what it made, so no key is left behind.
-undo() {
-  local status=$? user group policy
-  trap - EXIT
-  if ! $finished && [[ -n "$bucket" ]]; then
-    printf '\n%s\n' "Setup stopped. Removing what it made ..." >&2
-    for user in $(aws iam list-users --path-prefix "/$bucket/" --query 'Users[].UserName' --output text 2>/dev/null); do
-      remove_user "$user" >/dev/null 2>&1 || true
-    done
-    for group in "$bucket-members" "$bucket-owners"; do
-      for policy in $(aws iam list-attached-group-policies --group-name "$group" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
-        aws iam detach-group-policy --group-name "$group" --policy-arn "$policy" 2>/dev/null || true
-      done
-      aws iam delete-group --group-name "$group" 2>/dev/null || true
-    done
-    for policy in $(aws iam list-policies --scope Local --path-prefix "/$bucket/" --query 'Policies[].Arn' --output text 2>/dev/null); do
-      aws iam delete-policy --policy-arn "$policy" 2>/dev/null || true
-    done
-    aws s3api delete-bucket --bucket "$bucket" --region "$region" 2>/dev/null || true
-  fi
-  rm -rf "$work"
-  exit "$status"
-}
-trap undo EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
 
 say "Creating storage in $region ..."
 for attempt in 1 2 3; do
   bucket="register-$(random_name 12)"
   location=()
   [[ "$region" != us-east-1 ]] && location=(--create-bucket-configuration "LocationConstraint=$region")
-  aws s3api create-bucket --bucket "$bucket" --region "$region" "${location[@]}" >/dev/null 2>&1 && break
+  aws s3api create-bucket --bucket "$bucket" --region "$region" "${location[@]}" >/dev/null 2>&1 &&
+    { made_bucket=$bucket; break; }
   bucket=""
   [[ $attempt -lt 3 ]] || fail "The storage could not be made in $region. Run this again."
 done
@@ -318,6 +336,5 @@ aws iam attach-group-policy --group-name "$bucket-owners" --policy-arn "$owner_p
 aws s3api put-bucket-policy --bucket "$bucket" --region "$region" --policy "file://$work/bucket-policy.json"
 
 add_device "$bucket" "$region" "Set up $(date -u +%Y-%m-%d)"
-finished=true
-
 print_code "Done. Copy the whole setup code below into the Register app."
+finished=true

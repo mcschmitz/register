@@ -817,10 +817,11 @@ stops on an account on Amazon's free plan, which Amazon closes after six months 
 credits are used up and later deletes; it goes ahead on the paid plan and on an older account
 without a plan record, and warns and goes ahead when the plan cannot be read. It asks for a
 region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
-one owner computer with its key, and prints a setup code; when it stops part way, it removes
-what it made, so no key is left behind. `--add-device [BUCKET]` makes owner access for one more
-computer; `--replace-owner-access [BUCKET]` deletes every user in the owners path, with its
-keys, and makes one new. Without a bucket, both list the account's registers (buckets
+one owner computer with its key, and prints a setup code. A run that stops before its code is
+printed, including when CloudShell's window closes (it ignores SIGPIPE and turns HUP, INT and
+TERM into an exit), removes what it made, so no key is left that nobody holds.
+`--add-device [BUCKET]` makes owner access for one more computer; `--replace-owner-access
+[BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
 `register-…` with an owners group) and ask, and replacing asks to confirm. The app builds these
 commands from the bucket in the register's config and refuses a name the setup could not have
 made. There is no audit trail of file writes: what was deleted can be brought back from the

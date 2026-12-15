@@ -214,3 +214,39 @@ async fn a_key_that_may_not_ask_the_simulator_leaves_member_management_unconfirm
 
     assert_eq!(rights, MemberRights::Unconfirmed);
 }
+
+#[test]
+fn setup_command_carries_the_script_unchanged() {
+    let command = setup_command();
+    let encoded = command
+        .strip_prefix("bash -c \"$(echo ")
+        .and_then(|rest| rest.strip_suffix(" | base64 -d)\" register-setup"))
+        .unwrap();
+
+    let script = data_encoding::BASE64.decode(encoded.as_bytes()).unwrap();
+
+    assert_eq!(script, SETUP_SCRIPT.as_bytes());
+    assert!(
+        !SETUP_SCRIPT.contains('\r'),
+        "the script needs LF line endings"
+    );
+}
+
+#[test]
+fn owner_access_commands_name_the_bucket_and_refuse_what_a_shell_would_run() {
+    assert_eq!(
+        owner_access_command(OwnerAccessMode::ReplaceAll, Some(BUCKET)),
+        Some(format!(
+            "{} --replace-owner-access {BUCKET}",
+            setup_command()
+        ))
+    );
+    assert_eq!(
+        owner_access_command(OwnerAccessMode::AddOne, None),
+        Some(format!("{} --add-device", setup_command()))
+    );
+    assert_eq!(
+        owner_access_command(OwnerAccessMode::AddOne, Some("register-x; rm -rf ~")),
+        None
+    );
+}

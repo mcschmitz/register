@@ -11,15 +11,55 @@ use std::future::Future;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use data_encoding::BASE64URL_NOPAD;
+use data_encoding::{BASE64, BASE64URL_NOPAD};
 use ulid::Ulid;
 
 pub use api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, User};
 pub use http::HttpAmazonApi;
 
-use super::{BucketProblem, MemberAccess, MemberRights, ProvisionError, Provisioner};
+use super::{
+    BucketProblem, MemberAccess, MemberRights, OwnerAccessMode, ProvisionError, Provisioner,
+};
 use crate::model::{Author, MemberId};
 use crate::store::Credential;
+
+/// The owner's own CloudShell terminal, signed in as them.
+pub const CLOUD_SHELL_URL: &str = "https://console.aws.amazon.com/cloudshell/home";
+
+const SETUP_SCRIPT: &str = include_str!("../../../../../setup/amazon/setup.sh");
+
+/// One line for the owner to paste into [`CLOUD_SHELL_URL`]. It carries the setup script itself,
+/// so nothing is downloaded and the script always matches this version of the app.
+pub fn setup_command() -> String {
+    format!(
+        "bash -c \"$(echo {} | base64 -d)\" register-setup",
+        BASE64.encode(SETUP_SCRIPT.as_bytes())
+    )
+}
+
+/// The command for [`CLOUD_SHELL_URL`] that prints a setup code with fresh owner access to the
+/// storage with `bucket`: for one more computer, or replacing it on every computer. Without
+/// `bucket`, the script asks which of the account's registers. `None` for a name the setup could
+/// not have made, which must not reach a shell.
+pub fn owner_access_command(mode: OwnerAccessMode, bucket: Option<&str>) -> Option<String> {
+    let option = match mode {
+        OwnerAccessMode::AddOne => "--add-device",
+        OwnerAccessMode::ReplaceAll => "--replace-owner-access",
+    };
+    let command = format!("{} {option}", setup_command());
+    match bucket {
+        None => Some(command),
+        Some(bucket) => is_register_bucket(bucket).then(|| format!("{command} {bucket}")),
+    }
+}
+
+/// The bucket names the setup makes: `register-` and lowercase letters and digits.
+fn is_register_bucket(bucket: &str) -> bool {
+    bucket.strip_prefix("register-").is_some_and(|suffix| {
+        (6..=40).contains(&suffix.len())
+            && (suffix.bytes()).all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    })
+}
 
 const MEMBER_USER_PREFIX: &str = "m-";
 /// The member's name, base64url without padding: tag values allow too few characters for names.

@@ -42,7 +42,7 @@ pub use crate::timestamp::Timestamp;
 
 use crate::access::{self, RegisterConfig, Role};
 use crate::maintenance::Maintenance;
-use crate::provision::{self, ProvisionError, google};
+use crate::provision::{self, ProvisionError, amazon, google};
 use crate::store::{Bucket, StoreError};
 use crate::versions;
 
@@ -90,7 +90,11 @@ pub fn storage_setup(provider: StorageProvider) -> Result<StorageSetup> {
             url: google::CLOUD_SHELL_URL.to_owned(),
             command: google::setup_command(),
         }),
-        StorageProvider::Amazon | StorageProvider::Azure => Err(Error::Unsupported),
+        StorageProvider::Amazon => Ok(StorageSetup {
+            url: amazon::CLOUD_SHELL_URL.to_owned(),
+            command: amazon::setup_command(),
+        }),
+        StorageProvider::Azure => Err(Error::Unsupported),
     }
 }
 
@@ -99,7 +103,8 @@ pub fn storage_setup(provider: StorageProvider) -> Result<StorageSetup> {
 pub fn owner_access_modes(provider: StorageProvider) -> &'static [OwnerAccessMode] {
     match provider {
         StorageProvider::Google => &[OwnerAccessMode::ReplaceAll],
-        StorageProvider::Amazon | StorageProvider::Azure => &[],
+        StorageProvider::Amazon => &[OwnerAccessMode::ReplaceAll, OwnerAccessMode::AddOne],
+        StorageProvider::Azure => &[],
     }
 }
 
@@ -126,7 +131,11 @@ fn owner_access_steps_at(
             url: google::CLOUD_SHELL_URL.to_owned(),
             command: google::replace_owner_key_command(bucket).ok_or(Error::InvalidLocation)?,
         }),
-        StorageProvider::Amazon | StorageProvider::Azure => Err(Error::Unsupported),
+        StorageProvider::Amazon => Ok(StorageSetup {
+            url: amazon::CLOUD_SHELL_URL.to_owned(),
+            command: amazon::owner_access_command(mode, bucket).ok_or(Error::InvalidLocation)?,
+        }),
+        StorageProvider::Azure => Err(Error::Unsupported),
     }
 }
 
@@ -235,6 +244,15 @@ impl Engine {
         match &config.location.bucket {
             Bucket::Gcs { bucket } if config.location.prefix.is_empty() => owner_access_steps_at(
                 StorageProvider::Google,
+                Some(bucket),
+                OwnerAccessMode::ReplaceAll,
+            ),
+            Bucket::S3 {
+                bucket,
+                endpoint: None,
+                ..
+            } if config.location.prefix.is_empty() => owner_access_steps_at(
+                StorageProvider::Amazon,
                 Some(bucket),
                 OwnerAccessMode::ReplaceAll,
             ),

@@ -529,11 +529,10 @@ credential per member:
 | Amazon S3 | IAM user access key | the members group's policy on the bucket, also the user's permissions boundary: read, list, create, delete |
 | Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
 
-Only Google Cloud is set up by the app today. For Amazon S3 the engine reads setup codes and
-invites, lists and removes members (see Amazon S3 below), but neither the app nor the command
-line offers the setup that makes the storage yet. The engine reads and writes S3 and Azure
-locations in invite codes, and the emulator suite tests them; nothing creates Azure containers
-or member credentials yet.
+The app sets up Google Cloud; Amazon S3 is set up from the command line so far (`register
+setup-storage amazon`), and the engine invites, lists and removes its members (see Amazon S3
+below). The engine reads and writes S3 and Azure locations in invite codes, and the emulator
+suite tests them; nothing creates Azure containers or member credentials yet.
 
 Members need delete because any member's app erases expired trash. With it a key can also
 replace an object by deleting and creating it, which apps never do (invariant 1). Only the
@@ -669,7 +668,8 @@ Each kind of storage says how the owner gets fresh owner access (`engine::owner_
 (`OwnerAccessMode::ReplaceAll`), or by adding one for one more computer
 (`OwnerAccessMode::AddOne`). Google Cloud offers replacing only, so opening a register on
 another computer ends the owner's access on every other one; the command says so before it
-runs. Amazon S3 and Azure offer neither yet. Nothing in opening as owner assumes one computer
+runs. Amazon S3 offers both: each computer gets owner access of its own, and replacing ends it on
+every computer. Azure offers neither yet. Nothing in opening as owner assumes one computer
 per owner, a credential in the keychain or a location that reads the same on every computer: a
 register is recognised by its id.
 
@@ -798,6 +798,22 @@ the user out of the group and deletes it; doing it again finishes a removal that
 way. The app reaches IAM, STS and the bucket's settings with requests signed by `object_store`'s
 own signer, and keeps only the error code of Amazon's answers, whose messages name the account.
 
+The owner pastes one command into AWS CloudShell (`console.aws.amazon.com/cloudshell`), signed in
+to their account. It carries `setup/amazon/setup.sh` base64-encoded, like Google's. The script
+stops on an account on Amazon's free plan, which Amazon closes after six months or once its
+credits are used up and later deletes; it goes ahead on the paid plan and on an older account
+without a plan record, and warns and goes ahead when the plan cannot be read. It asks for a
+region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
+one owner computer with its key, and prints a setup code; when it stops part way, it removes
+what it made, so no key is left behind. `--add-device [BUCKET]` makes owner access for one more
+computer; `--replace-owner-access [BUCKET]` deletes every user in the owners path, with its
+keys, and makes one new. Without a bucket, both list the account's registers (buckets
+`register-…` with an owners group) and ask, and replacing asks to confirm. The app builds these
+commands from the bucket in the register's config and refuses a name the setup could not have
+made. There is no audit trail of file writes: what was deleted can be brought back from the
+older versions, but not who deleted it; changes to users, keys and the bucket's settings are in
+CloudTrail's event history for 90 days.
+
 All of this was tried against a real account before it was taken up: the owner policy's limits,
 including keys and deletion for an owner identity named by user name only, the boundary
 condition, every refusal of the bucket policy, temporary credentials, create-if-absent with and
@@ -909,6 +925,7 @@ crates/register-core   engine: model, remote store, scanning, versions, working 
 crates/register-cli    `register` command line, a thin wrapper over the facade
 apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
 setup/google           Cloud Shell script that creates the owner's bucket and admin credential
+setup/amazon           CloudShell script that creates the owner's bucket and owner computers' keys
 ```
 
 Applications open, create and join register folders through `engine::Engine` and work with

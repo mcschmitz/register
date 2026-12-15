@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   the one that had it was lost, from a new setup code alone. They choose their own name from the
   register's history, so the versions they shared stay theirs. In the app choose **Open a
   register you own**; on the command line, `register open-as-owner`.
+- Using a register on two computers, Register tells you when you start changing a project that
+  you are already changing on your other computer, instead of mistaking it for this one's.
+  Copies of Register from before this still work alongside, but may not see it.
 
 - The list of registers and each register's screen now show where its files are kept, such as
   "Google Cloud · studio-files". A trial register says its files stay on this computer.

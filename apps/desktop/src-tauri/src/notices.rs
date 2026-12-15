@@ -182,11 +182,13 @@ pub fn announce_both_changing(
     others: &[Activity],
     now: Timestamp,
 ) -> Announcement {
-    let names: Vec<&str> = others.iter().map(|o| o.member.name.as_str()).collect();
+    let names: Vec<&str> = (others.iter().enumerate())
+        .map(|(index, other)| who(other, index == 0))
+        .collect();
     let started: Vec<String> = (others.iter().enumerate())
         .map(|(index, other)| match index {
-            0 => format!("{} started {}", other.member.name, ago(other.since, now)),
-            _ => format!("{} {}", other.member.name, ago(other.since, now)),
+            0 => format!("{} started {}", who(other, true), ago(other.since, now)),
+            _ => format!("{} {}", who(other, false), ago(other.since, now)),
         })
         .collect();
     let (verb, all, order) = match others.len() {
@@ -204,6 +206,15 @@ pub fn announce_both_changing(
             register: Some(register),
             project: Some(project),
         },
+    }
+}
+
+/// The person's name, or their own other computer.
+fn who(other: &Activity, first: bool) -> &str {
+    match (other.elsewhere, first) {
+        (true, true) => "Your other computer",
+        (true, false) => "your other computer",
+        (false, _) => &other.member.name,
     }
 }
 
@@ -257,6 +268,7 @@ mod tests {
         Activity {
             member: member(name),
             since: now().saturating_sub(Duration::from_secs(minutes * 60)),
+            elsewhere: false,
         }
     }
 
@@ -407,5 +419,21 @@ mod tests {
             "Alex started 2 hours ago and Sam 1 minute ago. All of you are changing it now: \
              whoever shares later will be asked what to keep."
         );
+    }
+
+    #[test]
+    fn calls_the_persons_own_other_computer_by_that_name() {
+        let mine = Activity {
+            elsewhere: true,
+            ..working("Mia", 20)
+        };
+        let others = [working("Alex", 135), mine];
+        let (register, song) = (RegisterId(Ulid::new()), project());
+        let announced = announce_both_changing(register, song, "Song", &others, now());
+        assert_eq!(
+            announced.title,
+            "Alex and your other computer are also changing Song"
+        );
+        assert!(!announced.body.contains("Mia"), "{}", announced.body);
     }
 }

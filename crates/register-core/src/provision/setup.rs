@@ -1,7 +1,7 @@
 use data_encoding::BASE32_NOPAD;
 use serde::Deserialize;
 
-use crate::access::{is_google_issued_key, is_host_label};
+use crate::access::{is_google_issued_key, is_host_label, names_unknown_provider};
 use crate::store::{Bucket, Credential, RemoteLocation, Secret};
 
 const PREFIX: &str = "register-setup";
@@ -83,9 +83,16 @@ impl OwnerSetup {
             .map_err(|_| SetupCodeError::Damaged)?;
         let json = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&packed, MAX_UNPACKED)
             .map_err(|_| SetupCodeError::Damaged)?;
-        // No detail from the JSON error: its message can quote the key.
-        let payload: Payload =
+        let json: serde_json::Value =
             serde_json::from_slice(&json).map_err(|_| SetupCodeError::Damaged)?;
+        // No detail from the JSON error: its message can quote the key.
+        let payload: Payload = serde_json::from_value(json.clone()).map_err(|_| {
+            if names_unknown_provider(&json, &["gcs", "s3"]) {
+                SetupCodeError::NewerVersion
+            } else {
+                SetupCodeError::Damaged
+            }
+        })?;
         payload.validate()
     }
 }

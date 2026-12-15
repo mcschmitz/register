@@ -283,6 +283,16 @@ fn an_amazon_setup_code_that_could_point_elsewhere_or_expire_is_refused() {
 }
 
 #[test]
+fn a_setup_code_for_storage_this_version_does_not_know_says_it_is_from_a_newer_version() {
+    let code = setup_code_of(serde_json::json!({"provider": "azure", "account": "band"}));
+
+    assert_eq!(
+        OwnerSetup::parse(&code).unwrap_err(),
+        SetupCodeError::NewerVersion
+    );
+}
+
+#[test]
 fn setup_code_stays_out_of_debug_output() {
     let setup = OwnerSetup::parse(SETUP_CODE).unwrap();
     assert!(!format!("{setup:?}").contains("PRIVATE KEY"));

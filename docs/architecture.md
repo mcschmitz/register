@@ -549,7 +549,9 @@ prints it (see below).
 
 The code is `register1-` followed by base32 of the register's id and name, its location, the
 member's id and name and the credential, with a checksum against copy mistakes; letter case and
-line breaks are ignored. A passphrase encrypts the content with `age` (scrypt). A code without a
+line breaks are ignored. A code that names a kind of storage this version does not know says it
+was made by a newer version of Register rather than that it is damaged; the same holds for setup
+codes. A passphrase encrypts the content with `age` (scrypt). A code without a
 passphrase is not authenticated: anyone can craft one that points at their own bucket, so the app
 shows the register's name and where it is stored before joining. A Google key in a code is
 accepted only with the fields Google issues and Google's token endpoint, so it cannot redirect

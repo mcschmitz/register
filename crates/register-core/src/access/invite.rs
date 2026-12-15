@@ -158,7 +158,18 @@ impl InviteCode {
         } else {
             &self.payload
         };
-        let payload: Payload = wire::unpack(packed).ok_or(InviteError::Damaged)?;
+        let json: serde_json::Value = wire::unpack(packed).ok_or(InviteError::Damaged)?;
+        // No detail from the JSON error: its message can quote the key.
+        let payload: Payload = serde_json::from_value(json.clone()).map_err(|_| {
+            let known = ["gcs", "s3", "azure"];
+            if wire::names_unknown_provider(&json["location"], &known)
+                || wire::names_unknown_provider(&json["credential"], &known)
+            {
+                InviteError::NewerVersion
+            } else {
+                InviteError::Damaged
+            }
+        })?;
         payload.validate()
     }
 

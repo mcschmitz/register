@@ -214,7 +214,18 @@ impl fmt::Display for MemberId {
 pub struct RegisterRecord {
     pub format: u32,
     pub id: RegisterId,
+    /// Refused when reading unless it is a name the app accepts: it reaches the config, the
+    /// window and the terminal, and the storage it comes from may be somebody else's.
+    #[serde(deserialize_with = "register_name")]
     pub name: String,
+}
+
+fn register_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    match crate::access::is_valid_name(&name) {
+        true => Ok(name),
+        false => Err(serde::de::Error::custom("the register's name is not valid")),
+    }
 }
 
 /// Self-declared by each member's app; not proof of identity.

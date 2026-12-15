@@ -12,7 +12,11 @@ project. `BUCKET` and `PROJECT` are the names the setup script printed (`registe
   list, create and delete every file in the bucket, so it can also replace one (delete, then
   create). It cannot change who has access, the bucket's settings, or files Google keeps after
   deletion.
-- **The owner key.** It sits in the owner's keychain and inside the setup code. It does
+- **The owner key.** It sits in the owner's keychain and inside the setup code. **A setup code
+  is owner access:** whoever has one that still works can open your register as its owner on any
+  computer, with nothing else from you. Since Register can open a register on another computer
+  from a setup code alone, a leaked code is worth more than before. Keep it like a password and
+  close Cloud Shell once you pasted it. It does
   everything a member key does, creates and deletes accounts and their keys, and gives or takes
   the member role on the bucket, to any Google account. It cannot make keys for itself or delete
   itself, give anyone any other role, take another role away, change the bucket's settings or
@@ -153,8 +157,10 @@ Malware running as the user.
 - **Limits:** every change to accounts, keys, bucket access and bucket settings is in the audit
   log for 400 days, so you can see what they changed.
 - **Not covered:**
-  - Replacing needs the register's folder, with its `.register` folder, on one of your
-    computers. If the only copy was on the lost computer, restore it from a backup first.
+  - What only the lost computer held: changes nobody shared yet and its backups. Register
+    can open the register on another computer from a new setup code (see
+    [Replace the owner key](#replace-the-owner-key), step 4), but those are gone with the
+    computer.
   - Keys the holder made for member accounts, accounts they created and member roles they gave
     stay until you remove them (step 3 of the recovery).
   - Access the key already got from Google can outlive the key itself for a while; turning the
@@ -192,10 +198,19 @@ Anyone can make a code without a passphrase that points at their own storage.
 - **Afterwards:** remove the register from the list and delete its folder. Your other registers
   are not affected.
 
-**A crafted setup code** makes the owner's app create a register in their bucket with their key.
-The app checks the bucket's settings, but a bucket someone else set up can pass those checks.
-Everything you and your members put there is theirs. Only use a setup code your own Cloud Shell
-printed.
+**A crafted setup code** makes the owner's app create a register in their bucket with their key,
+or open the register their bucket holds as if it were yours: its `register.json` can copy your
+register's id and name. The app checks the bucket's settings, but a bucket someone else set up
+can pass those checks. Everything you and your members put there is theirs.
+
+- **Prevents:** a code cannot take the place of a register this computer already has. Opening
+  one whose storage holds the id of such a register is refused, and that register's folder,
+  settings and saved access stay as they were. Before opening, the app shows the register's name
+  and where it is stored.
+- **Not covered:** on a computer that does not have your register, such a code opens theirs
+  under your register's name. **Only paste a setup code that you made yourself, in your own
+  account, with your own Cloud Shell.** A setup code someone sent you is never needed: Register
+  never asks for one that you did not make.
 
 ### A hostile project
 
@@ -378,6 +393,16 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    only the last code works. With the command line, in the register folder:
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.
+
+   **If the computer that had the register is lost**, do this step on another computer instead.
+   With the command line: `register open-as-owner --steps` shows the command, which finds your
+   Register storage in your Google account, asks which register when you have several, and
+   changes nothing until you type `yes`. It ends your owner access on every other computer. Then `register open-as-owner FOLDER --check`
+   reads the code from standard input and shows the register and the names in its history;
+   `register open-as-owner FOLDER --as ID` (or `--me NAME` for someone new) reads the code again
+   and opens the register in FOLDER, a new folder. Choose your own name, so that the versions
+   you shared stay yours. The register opens with every project not yet downloaded. It refuses
+   a register this computer already has.
 
 ### Turn on the record of who changed files
 

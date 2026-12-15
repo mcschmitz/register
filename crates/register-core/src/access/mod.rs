@@ -80,7 +80,13 @@ pub async fn join(
     if keychain.get(invite.register)?.is_some() {
         return Err(AccessError::AlreadyJoined);
     }
-    let record: RegisterRecord = store.read_json(&keys::register()).await?;
+    let record: RegisterRecord = match store.read_json(&keys::register()).await {
+        Ok(record) => record,
+        Err(StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            return Err(AccessError::WrongRegister);
+        }
+        Err(e) => return Err(e.into()),
+    };
     if record.id != invite.register {
         return Err(AccessError::WrongRegister);
     }
@@ -138,7 +144,9 @@ pub async fn join_again(
     }
     let record: RegisterRecord = match store.read_json(&keys::register()).await {
         Ok(record) => record,
-        Err(StoreError::NotFound(_)) => return Err(AccessError::WrongRegister),
+        Err(StoreError::NotFound(_) | StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            return Err(AccessError::WrongRegister);
+        }
         Err(StoreError::PermissionDenied(_)) => return Err(AccessError::InviteRefused),
         Err(e) => return Err(e.into()),
     };

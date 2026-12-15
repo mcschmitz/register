@@ -45,7 +45,7 @@ pub use backups::{Backup, Staged};
 pub use existing::{Absent, AbsentAnswer, FolderComparison, FolderPlan};
 pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
 pub use plan::{Choice, Choices, Conflict, UpdatePlan};
-pub use remote::{HistoryEntry, ProjectList, ProjectSummary, UnreadableProject};
+pub use remote::{HistoryEntry, ProjectList, ProjectSummary, Sharer, UnreadableProject, sharers};
 pub use working_copy::{ProjectState, Status, WorkingCopy};
 
 const PARALLEL_TRANSFERS: usize = 8;

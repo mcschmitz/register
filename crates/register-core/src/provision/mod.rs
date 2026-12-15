@@ -20,6 +20,7 @@ use crate::model::{Author, FORMAT_VERSION, MemberId, RegisterId, RegisterRecord}
 use crate::store::{
     Bucket, CreateOutcome, Credential, RemoteLocation, RemoteStore, StoreError, keys,
 };
+use crate::versions::{self, Sharer};
 
 /// Manages one bucket's member credentials with the owner's admin credential.
 #[async_trait]
@@ -56,6 +57,34 @@ pub struct OwnerAccessChecked {
     /// Settings the storage should have and lacks.
     pub storage_problems: Vec<BucketProblem>,
     pub member_rights: MemberRights,
+}
+
+/// Ways to get fresh owner access, each kind of storage offering its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerAccessMode {
+    /// New owner access that ends every earlier one, as after a lost computer.
+    ReplaceAll,
+    /// Owner access for one more computer, next to those that work already.
+    AddOne,
+}
+
+/// The register a setup code's storage holds, checked as when opening it as its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedRegister {
+    pub record: RegisterRecord,
+    /// Who the owner can be on this computer: everyone who shared versions there under a valid
+    /// name, except the members the storage lists.
+    pub identities: Vec<Sharer>,
+    pub checked: OwnerAccessChecked,
+}
+
+/// Who the owner is on a computer that opens their register.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Identity {
+    /// One of [`OwnedRegister::identities`].
+    Known(MemberId),
+    /// A new member id under this name.
+    New(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +126,12 @@ pub enum ProvisionError {
     OtherStorage,
     #[error("this setup code's storage holds a different register")]
     OtherRegister,
+    #[error("this setup code's storage holds no register")]
+    NoRegister,
+    #[error("this register is already on this computer")]
+    AlreadyOnThisComputer,
+    #[error("the chosen name is not one of those this register's history shows")]
+    UnknownIdentity,
     #[error("the storage did not accept the setup code's access")]
     SetupCodeRefused,
     #[error("the setup code's access cannot manage the register's members")]
@@ -173,6 +208,7 @@ pub async fn create_register(
     let resumed = pending.is_some();
     let config = match pending {
         Some(config) => {
+            leaves_other_access_alone(keychain, config.register, &setup.credential)?;
             keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
             config
         }
@@ -264,11 +300,9 @@ async fn create_record(store: &RemoteStore, record: &RegisterRecord) -> Created 
 
 /// Makes the setup's credential the owner's access to the register `config` describes, once the
 /// setup names the same storage, the storage holds this register and the credential can manage
-/// it and its members. Needs nothing from the access it replaces. `store` and `provisioner` act
-/// with the setup's credential. A check of the member rights that cannot be carried out, or whose
-/// answer leaves out a right granted under a condition, does not refuse the code, since the old
-/// access may be gone; the result says so. The saved access stays
-/// as it was when anything fails.
+/// it and its members (see [`check_owner_rights`]). Needs nothing from the access it replaces.
+/// `store` and `provisioner` act with the setup's credential. The saved access stays as it was
+/// when anything fails.
 pub async fn replace_owner_access(
     config: &RegisterConfig,
     setup: &OwnerSetup,
@@ -282,15 +316,149 @@ pub async fn replace_owner_access(
     if setup.location != config.location {
         return Err(ProvisionError::OtherStorage);
     }
-    let record: RegisterRecord = match store.read_json(&keys::register()).await {
-        Ok(record) => record,
-        Err(StoreError::NotFound(_)) => return Err(ProvisionError::OtherRegister),
-        Err(StoreError::PermissionDenied(_)) => return Err(ProvisionError::SetupCodeRefused),
-        Err(e) => return Err(e.into()),
-    };
-    if record.id != config.register {
+    if read_register(store).await?.id != config.register {
         return Err(ProvisionError::OtherRegister);
     }
+    let checked = check_owner_rights(provisioner).await?;
+    keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
+    Ok(checked)
+}
+
+/// The register a setup code's storage holds, the people who can be its owner on this computer,
+/// and whether the code is owner access to it. Changes nothing. Refused when this computer
+/// already has that register, so that a code for other storage that copies a register's id
+/// cannot take its place.
+pub async fn owned_register(
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<OwnedRegister, ProvisionError> {
+    owned(provisioner, store, keychain, None).await
+}
+
+/// Makes `root` a folder of the register the setup's storage holds, owned by this computer as
+/// `me`, with the setup's credential as its access. Writes nothing to the storage. Checks what
+/// [`owned_register`] checks, again, and that `root` holds no register. Written like a new
+/// register, so that doing it again in the same folder with the same storage finishes an attempt
+/// that stopped part-way.
+pub async fn open_as_owner(
+    setup: &OwnerSetup,
+    me: &Identity,
+    root: &Path,
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<(RegisterConfig, OwnerAccessChecked), ProvisionError> {
+    let pending = pending_in(root, &setup.location)?;
+    if let Some(pending) = &pending {
+        leaves_other_access_alone(keychain, pending.register, &setup.credential)?;
+    }
+    let resuming = pending.as_ref().map(|config| config.register);
+    let owned = owned(provisioner, store, keychain, resuming).await?;
+    let member = match me {
+        Identity::Known(id) => (owned.identities.iter())
+            .find(|sharer| sharer.author.id == *id)
+            .map(|sharer| sharer.author.clone())
+            .ok_or(ProvisionError::UnknownIdentity)?,
+        Identity::New(name) if is_valid_name(name) => Author {
+            id: MemberId(Ulid::new()),
+            name: name.trim().to_owned(),
+        },
+        Identity::New(_) => return Err(ProvisionError::InvalidName),
+    };
+    let config = RegisterConfig {
+        format: FORMAT_VERSION,
+        register: owned.record.id,
+        name: owned.record.name,
+        location: setup.location.clone(),
+        member,
+        role: Role::Owner,
+    };
+    config.save_pending(root)?;
+    if let Err(e) = keychain.set(config.register, &KeychainEntry::of(&setup.credential)) {
+        if pending.is_none() {
+            RegisterConfig::remove_pending(root)?;
+        }
+        return Err(e.into());
+    }
+    RegisterConfig::confirm(root)?;
+    Ok((config, owned.checked))
+}
+
+/// Finishing a pending setup may save `credential` for its register only when nothing is saved
+/// for that register or exactly this, which the setup saved before it stopped. Anything else
+/// belongs to a folder that took the register meanwhile, as by joining it.
+fn leaves_other_access_alone(
+    keychain: &dyn Keychain,
+    register: RegisterId,
+    credential: &Credential,
+) -> Result<(), ProvisionError> {
+    match keychain.get(register)? {
+        Some(saved) if saved != KeychainEntry::of(credential) => {
+            Err(ProvisionError::AlreadyOnThisComputer)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `resuming` is the register of an attempt to open it that stopped part-way, whose access this
+/// computer may already hold.
+async fn owned(
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+    resuming: Option<RegisterId>,
+) -> Result<OwnedRegister, ProvisionError> {
+    let record = read_register(store).await?;
+    if record.format > FORMAT_VERSION {
+        return Err(AccessError::NewerFormat.into());
+    }
+    match resuming {
+        Some(register) if register != record.id => return Err(ProvisionError::OtherRegister),
+        Some(_) => {}
+        None if keychain.get(record.id)?.is_some() => {
+            return Err(ProvisionError::AlreadyOnThisComputer);
+        }
+        None => {}
+    }
+    let checked = check_owner_rights(provisioner).await?;
+    let members: Vec<MemberId> = match provisioner.members().await {
+        Ok(members) => members.into_iter().map(|access| access.member).collect(),
+        Err(ProvisionError::Unsupported) => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    let mut identities = versions::sharers(store).await?;
+    // A name the app would not accept from the owner could come from a crafted version record.
+    identities.retain(|sharer| {
+        !members.contains(&sharer.author.id) && is_valid_name(&sharer.author.name)
+    });
+    Ok(OwnedRegister {
+        record,
+        identities,
+        checked,
+    })
+}
+
+/// The register the storage holds, read with the setup's credential. A record the app cannot
+/// read, such as one with a name it would not accept, is no register.
+async fn read_register(store: &RemoteStore) -> Result<RegisterRecord, ProvisionError> {
+    match store.read_json(&keys::register()).await {
+        Ok(record) => Ok(record),
+        Err(StoreError::NotFound(_) | StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            Err(ProvisionError::NoRegister)
+        }
+        Err(StoreError::PermissionDenied(_)) => Err(ProvisionError::SetupCodeRefused),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Whether the provisioner's credential is owner access: it must read the bucket's settings,
+/// which a member's cannot, and manage members. A check of the member rights that cannot be
+/// carried out, or whose answer leaves out a right granted under a condition, does not refuse
+/// it, since the old access may be gone; the result says so.
+async fn check_owner_rights(
+    provisioner: &dyn Provisioner,
+) -> Result<OwnerAccessChecked, ProvisionError> {
     let storage_problems = match provisioner.bucket_problems().await {
         Err(ProvisionError::PermissionDenied) => return Err(ProvisionError::SetupCodeRefused),
         other => other?,
@@ -302,7 +470,6 @@ pub async fn replace_owner_access(
         }
         Err(_) => MemberRights::Unconfirmed,
     };
-    keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
     Ok(OwnerAccessChecked {
         storage_problems,
         member_rights,

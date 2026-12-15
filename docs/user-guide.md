@@ -329,7 +329,25 @@ again. If that keeps failing, a new setup code will not help, since it gets the 
 check the storage's access as in step 3 of
 [Replace the owner key](threat-model.md#replace-the-owner-key).
 
-Opening a register as its owner on a second computer is not possible yet.
+**You are the owner and the computer that had the register is lost.** You can open your
+register on another computer with a new setup code; nothing from the old computer is needed. A
+setup code is your owner access, so only paste one that you made yourself, in your own Google
+account. Making it ends your owner access on every other computer. So far this works with the
+command line:
+
+1. `register open-as-owner --steps` shows a command for Google Cloud Shell. It finds your
+   Register storage in your Google account, asks which register if you have several, shows the
+   one it will use, and once you type `yes` prints a setup code.
+2. `register open-as-owner FOLDER --check`, with the code pasted, shows the register and the
+   names in its history. FOLDER is a new folder for the register on this computer.
+3. `register open-as-owner FOLDER --as ID`, with the code pasted again and the ID shown next to
+   your name, opens the register as you, so the versions you shared stay yours. Use
+   `--me NAME` instead to be someone new.
+
+The register opens with every project not yet downloaded. Changes that were never shared from
+the lost computer are gone with it. Turn the lost computer's access off first, as above.
+
+Using one register as its owner on two computers at the same time is not possible yet.
 
 ## Updating Register
 

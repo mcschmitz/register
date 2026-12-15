@@ -553,7 +553,9 @@ requests or switch authentication off. Custom S3 and Azure endpoints stay allowe
 S3-compatible services; the join screen shows their host. The S3 region and the Azure account,
 which otherwise become part of the host name, must be plain names, so the host shown is the host
 used. Joining checks that the bucket's `register.json` has the invited register id and refuses a
-register this computer has already joined, then stores the credential in the keychain and writes
+register this computer has already joined (a `register.json` whose name the app would not accept
+as a name, such as one with control characters, is not read as a register at all, by joining or
+by any other path, since the name reaches the config, the window and the terminal), then stores the credential in the keychain and writes
 `.register/config.json`.
 
 A member whose saved access is gone or refused (the owner removed it, or the keychain lost it)
@@ -622,6 +624,43 @@ its own error (`OwnerAccessMissing`), so the app can offer the replacement there
 it in the owner's Settings, from a register in the list that lost the owner's access, and where
 the storage refuses an owner's access.
 
+The owner can also open a register they own on a computer that does not have it, as after the
+one that had it was lost, from a setup code alone (`Engine::open_as_owner`): the code names the
+storage, and the storage holds the register's id and name. Nothing from the other computer is
+needed, and nothing is written to the storage. The code is checked as for replacing owner access
+(`register.json` must be there, readable with the code's credential and not of a newer format;
+the credential must read the bucket's settings and be able to manage members, with the same
+answers refused or accepted with the warning), and refused when this computer's keychain already
+holds access to a register with that id. That last check stops a crafted code whose storage
+copies the id and name of a register this computer has from taking that register's place: the
+existing folder, its config and its keychain entry stay as they were. The folder must hold no
+register, except a pending owner config for the same storage and register, which an attempt that
+stopped part-way left and which doing it again finishes. Finishing it, and finishing a pending
+creation, saves the credential only when the keychain holds nothing for that register or exactly
+this credential, which the stopped attempt saved; anything else belongs to a folder that took
+the register meanwhile, as by joining it, and is refused like a register this computer has. Before anything is written,
+`Engine::owned_register` shows the register's name and storage and who the owner can be on this
+computer: everyone whose versions the storage holds, with how many and when they last shared,
+leaving out the members the provider lists (`Provisioner::members`; a kind of storage that
+cannot list them leaves no one out), names the app would not accept as a person's name, and
+records that erased a project, which any member's app writes. The owner chooses one of them, so that versions shared before stay theirs, or someone
+new, who gets a new member id. Authors are self-declared, so this choice cannot be proven; it
+decides names and activity, never access. On opening, the choice is checked against the same
+list read again. The config (role owner, the register's id and name from the storage, the
+code's location, the chosen identity) is written as pending, the credential saved in the
+keychain, and the pending config confirmed, as when creating a register; while it is pending the
+folder does not open (`Unfinished`), and creating or opening the register again in that folder
+with the same storage finishes it.
+
+Each kind of storage says how the owner gets fresh owner access (`engine::owner_access_modes`,
+`engine::owner_access_steps`): by replacing every earlier owner credential
+(`OwnerAccessMode::ReplaceAll`), or by adding one for one more computer
+(`OwnerAccessMode::AddOne`). Google Cloud offers replacing only, so opening a register on
+another computer ends the owner's access on every other one; the command says so before it
+runs. Amazon S3 and Azure offer neither yet. Nothing in opening as owner assumes one computer
+per owner, a credential in the keychain or a location that reads the same on every computer: a
+register is recognised by its id.
+
 ### Google Cloud
 
 The app shows one command and opens the owner's Cloud Shell terminal
@@ -635,7 +674,13 @@ register's admin service account, enables the account if it was disabled, create
 prints a setup code with it; it changes neither the bucket nor the member accounts, and running
 it again only replaces the key it made. The app builds that command from the bucket in the
 register's config and refuses a name the setup could not have made, so the config file cannot
-put shell text into it. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
+put shell text into it. Without a bucket, as on a computer that does not have the register, the
+script looks for the signed-in account's projects named `register-…` that hold
+`register-admin`, shows each with the register's name from its `register.json` (control
+characters removed, since a member can write that file), and asks which one when there are
+several. Since the script chose the storage there, it then shows the register's name and storage,
+says that going on ends the owner's access on every other computer, and deletes nothing until
+the person types `yes`. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
 $0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
 allowance for small registers. The app walks the owner through this one step at a time, with

@@ -174,6 +174,33 @@ enum Command {
         #[arg(long)]
         steps: bool,
     },
+    /// For the owner: open a register you own on this computer, which does not have it yet,
+    /// with FOLDER as its folder, after the computer that had it was lost. Reads a setup code
+    /// from standard input. Making that code ends your owner access on every other computer.
+    ///
+    /// A setup code is your owner access: whoever has one that still works can open your
+    /// register as its owner. Paste only a code you made yourself, in your own account. A code
+    /// someone else sent you can lead you into their storage, and what you share there is
+    /// theirs.
+    OpenAsOwner {
+        #[arg(required_unless_present = "steps")]
+        folder: Option<PathBuf>,
+        /// Only show how to get the setup code.
+        #[arg(long, conflicts_with = "folder")]
+        steps: bool,
+        /// With --steps: where the register is stored.
+        #[arg(long, value_enum, default_value = "google", requires = "steps")]
+        provider: Provider,
+        /// Only show the register the code leads to and who you can be in it.
+        #[arg(long, conflicts_with_all = ["as_member", "me"])]
+        check: bool,
+        /// Be the person with this id from `--check`, so your versions stay yours.
+        #[arg(long = "as", value_name = "MEMBER_ID", conflicts_with = "me")]
+        as_member: Option<String>,
+        /// Be someone new in the register, with this name.
+        #[arg(long, value_name = "NAME")]
+        me: Option<String>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -230,6 +257,20 @@ enum Provider {
     Azure,
 }
 
+impl From<Provider> for StorageProvider {
+    fn from(provider: Provider) -> Self {
+        match provider {
+            Provider::Google => Self::Google,
+            Provider::Amazon => Self::Amazon,
+            Provider::Azure => Self::Azure,
+        }
+    }
+}
+
+const OWN_SETUP_CODE_ONLY: &str = "A setup code is your owner access: whoever has one that \
+    still works can open your register as its owner. Paste only a code you made yourself, in \
+    your own account. A code someone else sent you can lead you into their storage.";
+
 struct Failure(String);
 
 impl From<Error> for Failure {
@@ -280,11 +321,7 @@ async fn run(cli: &Cli) -> Outcome {
     let progress = &|p| progress.report(p);
     match &cli.command {
         Command::SetupStorage { provider } => {
-            let setup = engine::storage_setup(match provider {
-                Provider::Google => StorageProvider::Google,
-                Provider::Amazon => StorageProvider::Amazon,
-                Provider::Azure => StorageProvider::Azure,
-            })?;
+            let setup = engine::storage_setup((*provider).into())?;
             out.print(&setup, |s| {
                 format!(
                     "Open {} and run:\n\n{}\n\nThen create the register with the setup code it prints.",
@@ -347,8 +384,75 @@ async fn run(cli: &Cli) -> Outcome {
                 None => OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?,
             };
             let replaced = engine.replace_owner_access(&cli.register, &setup).await?;
-            out.owner_access_replaced(&replaced);
+            let done = format!(
+                "Replaced the owner access of {}",
+                replaced.register.info().name
+            );
+            out.owner_access_replaced(&replaced, done);
         }
+        Command::OpenAsOwner {
+            steps: true,
+            provider,
+            ..
+        } => {
+            let setup = engine::owner_access_steps(
+                (*provider).into(),
+                engine::OwnerAccessMode::ReplaceAll,
+            )?;
+            out.print(&setup, |s| {
+                format!(
+                    "Open {} and run:\n\n{}\n\nThis ends your owner access on every other \
+                     computer. Then run `register open-as-owner FOLDER --check` with the setup \
+                     code it prints.",
+                    s.url, s.command
+                )
+            });
+        }
+        Command::OpenAsOwner {
+            folder: Some(folder),
+            check,
+            as_member,
+            me,
+            ..
+        } => {
+            let me = match (as_member, me) {
+                (Some(id), _) => Some(engine::Identity::Known(engine::MemberId(
+                    ulid::Ulid::from_string(id)
+                        .map_err(|_| Failure(format!("{id:?} is not a member id")))?,
+                ))),
+                (None, Some(name)) => Some(engine::Identity::New(name.clone())),
+                (None, None) if *check => None,
+                (None, None) => {
+                    return Err(Failure(
+                        "choose who you are with --as MEMBER_ID or --me NAME; --check lists \
+                         the names this register's history shows"
+                            .into(),
+                    ));
+                }
+            };
+            let setup = match cli.local_storage {
+                Some(_) => local::setup(),
+                None => {
+                    if std::io::stdin().is_terminal() {
+                        eprintln!("{OWN_SETUP_CODE_ONLY}");
+                    }
+                    OwnerSetup::parse(&read_input("setup code")?).map_err(Error::from)?
+                }
+            };
+            match me {
+                Some(me) => {
+                    let opened = engine.open_as_owner(&setup, &me, folder).await?;
+                    let info = opened.register.info();
+                    let done = format!(
+                        "Opened {} as its owner on this computer, as {}",
+                        info.name, info.me.name
+                    );
+                    out.owner_access_replaced(&opened, done);
+                }
+                None => out.owned_register(&engine.owned_register(&setup).await?),
+            }
+        }
+        Command::OpenAsOwner { .. } => unreachable!("clap requires a folder without --steps"),
         command => {
             let register = engine.open(&cli.register)?;
             on_register(&register, command, &out, progress).await?;
@@ -368,7 +472,8 @@ async fn on_register(
         | Command::Create { .. }
         | Command::Join { .. }
         | Command::JoinAgain
-        | Command::ReplaceOwnerAccess { .. } => {}
+        | Command::ReplaceOwnerAccess { .. }
+        | Command::OpenAsOwner { .. } => {}
         Command::Info => out.print(&register.info(), |info| {
             let role = if info.is_owner { "owner" } else { "member" };
             format!(
@@ -763,37 +868,52 @@ struct Out {
 }
 
 impl Out {
-    fn owner_access_replaced(&self, replaced: &engine::OwnerAccessReplaced) {
-        let problems: Vec<String> = (replaced.storage_problems.iter())
-            .map(ToString::to_string)
-            .collect();
-        let members_confirmed = replaced.member_rights == engine::MemberRights::Confirmed;
+    fn owner_access_replaced(&self, replaced: &engine::OwnerAccessReplaced, done: String) {
         let result = json!({
             "register": replaced.register.info(),
-            "storageProblems": problems,
-            "membersConfirmed": members_confirmed,
+            "storageProblems": problem_texts(&replaced.storage_problems),
+            "membersConfirmed": replaced.member_rights == engine::MemberRights::Confirmed,
         });
         self.print(&result, |_| {
-            let done = format!(
-                "Replaced the owner access of {}",
-                replaced.register.info().name
-            );
-            let done = match problems.is_empty() {
-                true => done,
-                false => format!(
-                    "{done}\nThe storage is not set up safely: {}. Restore these settings \
-                     at the provider.",
-                    problems.join(", ")
-                ),
-            };
-            match members_confirmed {
-                true => done,
-                false => format!(
-                    "{done}\nThe provider could not say whether this access can invite and \
-                     remove members. It is saved anyway. If inviting or removing a member \
-                     keeps failing, the user guide explains what to check."
-                ),
+            done + &access_notes(&replaced.storage_problems, replaced.member_rights, "saved")
+        });
+    }
+
+    fn owned_register(&self, owned: &engine::OwnedRegister) {
+        let result = json!({
+            "register": owned.register,
+            "registerName": owned.register_name,
+            "storage": owned.storage,
+            "identities": owned.identities,
+            "storageProblems": problem_texts(&owned.storage_problems),
+            "membersConfirmed": owned.member_rights == engine::MemberRights::Confirmed,
+        });
+        self.print(&result, |_| {
+            let mut lines = vec![format!(
+                "Opens {} as its owner, stored in {}",
+                owned.register_name,
+                storage_text(&owned.storage)
+            )];
+            if owned.identities.is_empty() {
+                lines.push("Nobody shared a version yet; choose your name with --me.".into());
+            } else {
+                lines
+                    .push("Who you can be: --as with the id, or --me NAME for someone new:".into());
+                lines.extend(owned.identities.iter().map(|known| {
+                    let versions = match known.versions {
+                        1 => "1 version".to_owned(),
+                        n => format!("{n} versions"),
+                    };
+                    format!(
+                        "{}  {}  {versions}, the last on {}",
+                        known.member.id,
+                        known.member.name,
+                        known.last_shared.utc_minutes()
+                    )
+                }));
             }
+            lines.join("\n")
+                + &access_notes(&owned.storage_problems, owned.member_rights, "accepted")
         });
     }
 
@@ -975,6 +1095,33 @@ fn to_text<T: Serialize>(value: &T) -> String {
         Ok(serde_json::Value::String(text)) => text,
         _ => String::new(),
     }
+}
+
+fn problem_texts(problems: &[engine::BucketProblem]) -> Vec<String> {
+    problems.iter().map(ToString::to_string).collect()
+}
+
+/// What the owner should know about new owner access, each on a line of its own.
+fn access_notes(
+    problems: &[engine::BucketProblem],
+    rights: engine::MemberRights,
+    kept: &str,
+) -> String {
+    let mut notes = String::new();
+    if !problems.is_empty() {
+        notes += &format!(
+            "\nThe storage is not set up safely: {}. Restore these settings at the provider.",
+            problem_texts(problems).join(", ")
+        );
+    }
+    if rights == engine::MemberRights::Unconfirmed {
+        notes += &format!(
+            "\nThe provider could not say whether this access can invite and remove members. It \
+             is {kept} anyway. If inviting or removing a member keeps failing, the user guide \
+             explains what to check."
+        );
+    }
+    notes
 }
 
 fn storage_text(storage: &engine::Storage) -> String {

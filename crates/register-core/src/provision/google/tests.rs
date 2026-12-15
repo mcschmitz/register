@@ -239,8 +239,15 @@ fn setup_command_carries_the_script_unchanged() {
 #[test]
 fn owner_key_command_names_the_bucket_and_refuses_what_a_shell_would_run() {
     assert_eq!(
-        replace_owner_key_command(BUCKET),
+        replace_owner_key_command(Some(BUCKET)),
         Some(format!("{} --replace-owner-key {BUCKET}", setup_command()))
     );
-    assert_eq!(replace_owner_key_command("register-x; rm -rf ~"), None);
+    assert_eq!(
+        replace_owner_key_command(None),
+        Some(format!("{} --replace-owner-key", setup_command()))
+    );
+    assert_eq!(
+        replace_owner_key_command(Some("register-x; rm -rf ~")),
+        None
+    );
 }

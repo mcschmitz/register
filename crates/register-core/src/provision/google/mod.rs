@@ -39,11 +39,16 @@ pub fn setup_command() -> String {
     )
 }
 
-/// The command for [`CLOUD_SHELL_URL`] that gives the owner account of the setup script's
-/// project with `bucket` one new key and prints a setup code with it. `None` for a name the
-/// setup script would not have made, which must not reach a shell.
-pub fn replace_owner_key_command(bucket: &str) -> Option<String> {
-    is_bucket_name(bucket).then(|| format!("{} --replace-owner-key {bucket}", setup_command()))
+/// The command for [`CLOUD_SHELL_URL`] that removes every key of the owner account of the setup
+/// script's project with `bucket`, gives it one new key and prints a setup code with it. Without
+/// a bucket the script finds the owner's Register storage itself. `None` for a name the setup
+/// script would not have made, which must not reach a shell.
+pub fn replace_owner_key_command(bucket: Option<&str>) -> Option<String> {
+    let command = format!("{} --replace-owner-key", setup_command());
+    match bucket {
+        None => Some(command),
+        Some(bucket) => is_bucket_name(bucket).then(|| format!("{command} {bucket}")),
+    }
 }
 
 const MEMBER_ACCOUNT_PREFIX: &str = "m-";

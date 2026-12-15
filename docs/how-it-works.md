@@ -148,6 +148,11 @@ flowchart TB
   passphrase the app makes up unless the owner turns that off. Removing someone deletes their key
   at the provider.
 - Keys live in the system's password storage (Keychain on macOS, Credential Manager on Windows).
+- The owner gets a new owner key the same way they set the storage up, at the provider. Pasting
+  its setup code replaces the key on the owner's computer, or opens the register on a computer
+  that does not have it: the storage holds the register's id and name, so the code is all that
+  is needed. Making a new owner key ends every earlier one, so the owner works on one computer at
+  a time.
 
 ### On Google Cloud
 

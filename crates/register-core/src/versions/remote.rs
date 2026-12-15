@@ -6,9 +6,9 @@ use std::sync::PoisonError;
 use futures::{StreamExt, TryStreamExt, stream};
 
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError, project_name};
-use crate::model::{ContentHash, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
+use crate::model::{Author, ContentHash, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{self, Diff, diff};
-use crate::store::{CreateOutcome, Progress, StoreError, Transferred, Uploaded, keys};
+use crate::store::{CreateOutcome, Progress, RemoteStore, StoreError, Transferred, Uploaded, keys};
 use crate::timestamp::Timestamp;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,25 +152,7 @@ impl Register {
 
     /// [`read_version`](Self::read_version), also for a record that erased the project.
     pub async fn read_record(&self, project: ProjectId, number: u64) -> Result<Version> {
-        let damaged = |reason: String| VersionsError::DamagedVersion {
-            project,
-            number,
-            reason,
-        };
-        let version: Version = match self.store.read_json(&keys::version(project, number)).await {
-            Ok(version) => version,
-            Err(StoreError::InvalidJson { source, .. }) => return Err(damaged(source.to_string())),
-            Err(StoreError::TooLarge(_)) => return Err(damaged("it is too large".into())),
-            Err(e) => return Err(e.into()),
-        };
-        if !(1..=FORMAT_VERSION).contains(&version.format) {
-            return Err(VersionsError::UnsupportedFormat {
-                number,
-                format: version.format,
-            });
-        }
-        check(&version, project, number).map_err(|reason| damaged(reason.into()))?;
-        Ok(version)
+        read_record(&self.store, project, number).await
     }
 
     /// Creates the version unless its number is taken. Also true when the number is taken by
@@ -303,22 +285,111 @@ impl Register {
             .collect())
     }
 
-    /// Version numbers with the time the storage received each, oldest first. Keys that are
-    /// not exactly a version key are left out.
     async fn version_list(&self, project: ProjectId) -> Result<Vec<(u64, Timestamp)>> {
-        let listing = self.store.list(&keys::versions(project)).await?;
-        let mut versions: Vec<_> = listing
-            .objects
-            .into_iter()
-            .filter_map(|object| {
-                let number = keys::version_number(&object.location)?;
-                (number > 0 && object.location == keys::version(project, number))
-                    .then_some((number, Timestamp::stored(&object)))
-            })
-            .collect();
-        versions.sort_unstable_by_key(|(number, _)| *number);
-        Ok(versions)
+        Ok(version_list(&self.store, project).await?)
     }
+}
+
+/// Version numbers with the time the storage received each, oldest first. Keys that are not
+/// exactly a version key are left out.
+async fn version_list(
+    store: &RemoteStore,
+    project: ProjectId,
+) -> Result<Vec<(u64, Timestamp)>, StoreError> {
+    let listing = store.list(&keys::versions(project)).await?;
+    let mut versions: Vec<_> = listing
+        .objects
+        .into_iter()
+        .filter_map(|object| {
+            let number = keys::version_number(&object.location)?;
+            (number > 0 && object.location == keys::version(project, number))
+                .then_some((number, Timestamp::stored(&object)))
+        })
+        .collect();
+    versions.sort_unstable_by_key(|(number, _)| *number);
+    Ok(versions)
+}
+
+/// Someone who shared versions, as the version records name them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sharer {
+    /// With the name of their latest version.
+    pub author: Author,
+    pub versions: usize,
+    /// When the storage received their latest version.
+    pub last_shared: Timestamp,
+}
+
+/// Everyone who shared a version in the register, from every readable version record, most
+/// recent first. Records that erased a project are left out: any member's app writes them.
+pub async fn sharers(store: &RemoteStore) -> Result<Vec<Sharer>, StoreError> {
+    let listing = store.list(&keys::projects()).await?;
+    let projects: Vec<_> = (listing.common_prefixes.iter())
+        .filter_map(keys::project_id)
+        .collect();
+    let mut records = Vec::new();
+    for project in projects {
+        let listed = version_list(store, project).await?;
+        records.extend((listed.into_iter()).map(|(number, stored)| (project, number, stored)));
+    }
+    let read: Vec<_> = stream::iter(records)
+        .map(|(project, number, stored)| async move {
+            match read_record(store, project, number).await {
+                Ok(version) => Ok(Some((version, stored))),
+                Err(VersionsError::Store(e)) => Err(e),
+                Err(_) => Ok(None),
+            }
+        })
+        .buffer_unordered(PARALLEL_TRANSFERS)
+        .try_collect()
+        .await?;
+    let mut sharers: Vec<Sharer> = Vec::new();
+    for (version, stored) in read.into_iter().flatten() {
+        if version.erased {
+            continue;
+        }
+        match sharers
+            .iter_mut()
+            .find(|s| s.author.id == version.author.id)
+        {
+            Some(sharer) => {
+                sharer.versions += 1;
+                if stored > sharer.last_shared {
+                    sharer.last_shared = stored;
+                    sharer.author.name = version.author.name;
+                }
+            }
+            None => sharers.push(Sharer {
+                author: version.author,
+                versions: 1,
+                last_shared: stored,
+            }),
+        }
+    }
+    sharers.sort_by_key(|sharer| std::cmp::Reverse(sharer.last_shared));
+    Ok(sharers)
+}
+
+async fn read_record(store: &RemoteStore, project: ProjectId, number: u64) -> Result<Version> {
+    let damaged = |reason: String| VersionsError::DamagedVersion {
+        project,
+        number,
+        reason,
+    };
+    let version: Version = match store.read_json(&keys::version(project, number)).await {
+        Ok(version) => version,
+        Err(StoreError::InvalidJson { source, .. }) => return Err(damaged(source.to_string())),
+        Err(StoreError::TooLarge(_)) => return Err(damaged("it is too large".into())),
+        Err(e) => return Err(e.into()),
+    };
+    if !(1..=FORMAT_VERSION).contains(&version.format) {
+        return Err(VersionsError::UnsupportedFormat {
+            number,
+            format: version.format,
+        });
+    }
+    check(&version, project, number).map_err(|reason| damaged(reason.into()))?;
+    Ok(version)
 }
 
 /// Separates a record this app cannot use, which another member may have written, from a

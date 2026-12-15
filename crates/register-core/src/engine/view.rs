@@ -87,6 +87,27 @@ pub struct InviteDetails {
     pub storage: Storage,
 }
 
+/// Someone who shared versions in a register, whom its owner can be on another computer. Their
+/// name is self-declared, as every author's is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownIdentity {
+    /// With the name of their latest version.
+    pub member: Author,
+    pub versions: usize,
+    pub last_shared: Timestamp,
+}
+
+impl From<versions::Sharer> for KnownIdentity {
+    fn from(sharer: versions::Sharer) -> Self {
+        Self {
+            member: sharer.author,
+            versions: sharer.versions,
+            last_shared: sharer.last_shared,
+        }
+    }
+}
+
 /// How an owner sets up storage at a provider: open `url` and run `command` there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

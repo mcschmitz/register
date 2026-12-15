@@ -1,4 +1,5 @@
 import {
+  type Activity,
   EngineError,
   type AbsentAnswer,
   type AbsentFiles,
@@ -85,7 +86,7 @@ interface MockProject {
   returned?: Files;
   /** The project's folder on this computer when it isn't named like the project. */
   folderName?: string;
-  activity: { member: Member; since: string }[];
+  activity: Activity[];
   /** The next share loses the race against another member. */
   loseNextShareTo?: Member;
   /** Versions this app cannot read. */
@@ -2178,7 +2179,7 @@ function demoRegisters(): MockRegister[] {
         midnight,
         { base: 6 },
         {
-          activity: [{ member: SAM, since: minutesAgo(48) }],
+          activity: [{ member: SAM, since: minutesAgo(48), elsewhere: false }],
         },
       ),
       project(
@@ -2229,7 +2230,7 @@ function demoRegisters(): MockRegister[] {
         },
       ),
       project("Northern Lights", northern, "latest", {
-        activity: [{ member: ALEX, since: hoursAgo(2.5) }],
+        activity: [{ member: ALEX, since: hoursAgo(2.5), elsewhere: false }],
         unreadable: [5],
       }),
       project("Festival Posters", posters, "none"),

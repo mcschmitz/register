@@ -256,8 +256,9 @@ saved each set: Live cannot open a set saved by a newer version.
 
 <img src="images/activity.png" alt="A notice that Sam is also changing Midnight Drive, and the project list">
 
-If you start changing a project that someone else is changing too, Register tells you. Whoever
-shares second is asked to get the other version first. Files only one of you changed are simply
+If you start changing a project that someone else is changing too, Register tells you. The same
+goes for your own changes not yet shared from another computer, which Register calls "your other
+computer". Whoever shares second is asked to get the other version first. Files only one of you changed are simply
 combined. For a file you both changed, you choose:
 
 <img src="images/clash.png" width="480" alt="Choosing between keeping both, keeping mine or using the other person's file">

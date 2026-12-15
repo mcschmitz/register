@@ -191,6 +191,11 @@ pub struct ProjectId(pub Ulid);
 #[serde(transparent)]
 pub struct MemberId(pub Ulid);
 
+/// One register folder on one computer, made up there. Tells a person's computers apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceId(pub Ulid);
+
 impl fmt::Display for RegisterId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
@@ -320,6 +325,9 @@ pub struct ActivityEvent {
     pub format: u32,
     pub project: ProjectId,
     pub member: Author,
+    /// Absent in events of apps before devices were told apart; those apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceId>,
     #[serde(flatten)]
     pub state: ActivityState,
 }
@@ -413,6 +421,39 @@ mod tests {
             serde_json::to_string(&TrashRetention::DEFAULT).unwrap(),
             r#"{"days":30}"#
         );
+    }
+
+    #[test]
+    fn apps_that_do_not_know_devices_read_events_that_name_one() {
+        /// An activity event as apps before devices read it.
+        #[derive(Deserialize)]
+        struct Older {
+            member: Author,
+            #[serde(flatten)]
+            state: ActivityState,
+        }
+        let member = Author {
+            id: MemberId(Ulid::new()),
+            name: "Alex".into(),
+        };
+        for state in [
+            ActivityState::Working { for_seconds: 90 },
+            ActivityState::Idle,
+        ] {
+            let event = ActivityEvent {
+                format: FORMAT_VERSION,
+                project: ProjectId(Ulid::new()),
+                member: member.clone(),
+                device: Some(DeviceId(Ulid::new())),
+                state,
+            };
+            let written = serde_json::to_string(&event).unwrap();
+
+            let older: Older = serde_json::from_str(&written).unwrap();
+
+            assert!(written.contains("device"));
+            assert_eq!((older.member, older.state), (member.clone(), state));
+        }
     }
 
     #[test]

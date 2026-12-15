@@ -199,7 +199,8 @@ impl Engine {
         let config = RegisterConfig::load(folder)?;
         let credential = self.credential(&config)?;
         let store = self.provider.store(&config.location, &credential)?;
-        let versions = versions::Register::new(folder, store, config.member.clone());
+        let versions = versions::Register::new(folder, store, config.member.clone())
+            .with_device(access::device_in(folder));
         Ok(Register {
             maintenance: Arc::new(Maintenance::new(versions.clone())),
             versions,

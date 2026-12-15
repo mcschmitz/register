@@ -122,7 +122,7 @@ fn keep_earlier_since(
                 member.since = earlier.since;
             }
         }
-        working.sort_by_key(|working| (working.since, working.member.id));
+        working.sort_by_key(|working| (working.since, working.member.id, working.device));
     }
 }
 

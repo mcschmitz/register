@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
-use super::events;
+use super::events::{self, Working};
 use super::local::{FolderMap, Inspection};
 use super::poll::Poller;
 use super::{Settings, Update};
@@ -71,12 +71,11 @@ impl Tracker {
         self.local.insert(project, inspection);
         let mut updates = Vec::new();
         if had != Some(has) || was_away.is_some_and(|was| was != away) {
-            let me = self.register.author().id;
             let others = (self.poller.activity().projects.get(&project))
                 .map(|working| {
                     working
                         .iter()
-                        .filter(|w| w.member.id != me)
+                        .filter(|w| !self.is_mine(w))
                         .cloned()
                         .collect()
                 })
@@ -117,9 +116,8 @@ impl Tracker {
         };
         if !self.polled {
             self.polled = true;
-            let me = self.register.author().id;
             for (project, working) in &self.poller.activity().projects {
-                if let Some(mine) = working.iter().find(|w| w.member.id == me) {
+                if let Some(mine) = working.iter().find(|w| self.is_mine(w)) {
                     self.working.insert(
                         *project,
                         Mine {
@@ -168,6 +166,15 @@ impl Tracker {
         )
     }
 
+    /// Written by this register folder, or by this member's app from before devices were told
+    /// apart, which may have been this one.
+    fn is_mine(&self, working: &Working) -> bool {
+        working.member.id == self.register.author().id
+            && working
+                .device
+                .is_none_or(|device| device == self.register.device())
+    }
+
     /// `None` until the project has been checked.
     fn has_changes(&self, project: ProjectId) -> Option<bool> {
         let inspection = self.local.get(&project)?;
@@ -182,7 +189,8 @@ impl Tracker {
         let mine = self.working.get(&project).copied();
         let state = decide(mine, has_changes, now, &self.settings)?;
         let store = self.register.store();
-        if let Err(e) = events::write(store, project, self.register.author(), state).await {
+        let (author, device) = (self.register.author(), self.register.device());
+        if let Err(e) = events::write(store, project, author, device, state).await {
             return Some(Update::Failed {
                 project: Some(project),
                 reason: e.to_string(),

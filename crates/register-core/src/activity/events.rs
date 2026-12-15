@@ -5,7 +5,9 @@ use futures::{StreamExt, TryStreamExt, stream};
 use object_store::ObjectMeta;
 use ulid::Ulid;
 
-use crate::model::{ActivityEvent, ActivityState, Author, FORMAT_VERSION, MemberId, ProjectId};
+use crate::model::{
+    ActivityEvent, ActivityState, Author, DeviceId, FORMAT_VERSION, MemberId, ProjectId,
+};
 use crate::store::{RemoteStore, StoreError, keys};
 use crate::timestamp::Timestamp;
 
@@ -13,6 +15,8 @@ use crate::timestamp::Timestamp;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Working {
     pub member: Author,
+    /// `None` for an app from before devices were told apart.
+    pub device: Option<DeviceId>,
     /// From the storage's timestamps, not from the member's clock.
     pub since: Timestamp,
 }
@@ -49,12 +53,14 @@ pub(super) async fn write(
     store: &RemoteStore,
     project: ProjectId,
     member: &Author,
+    device: DeviceId,
     state: ActivityState,
 ) -> Result<(), StoreError> {
     let event = ActivityEvent {
         format: FORMAT_VERSION,
         project,
         member: member.clone(),
+        device: Some(device),
         state,
     };
     store
@@ -152,20 +158,23 @@ fn is_valid(event: &ActivityEvent) -> bool {
         }
 }
 
-/// The latest event of each member in each project decides; events the storage received more
-/// than `window` before `now` are ignored.
+/// The latest event of each member's device in each project decides; events the storage
+/// received more than `window` before `now` are ignored. An event without a device, from an
+/// app before devices were told apart, counts only while it is newer than the member's events
+/// that name one: once that app is updated, its own older event no longer stands for it.
 pub(super) fn derive(listed: &[Listed], now: Timestamp, window: Duration) -> Activity {
+    type Key = (ProjectId, MemberId, Option<DeviceId>);
     let cutoff = now.saturating_sub(window);
-    let mut latest: HashMap<(ProjectId, MemberId), (&Listed, &ActivityEvent)> = HashMap::new();
+    let order = |listed: &Listed| (listed.stored_at, listed.id);
+    let mut latest: HashMap<Key, (&Listed, &ActivityEvent)> = HashMap::new();
     let mut activity = Activity::default();
     for listed in listed.iter().filter(|listed| listed.stored_at > cutoff) {
         let Some(event) = &listed.event else {
             activity.unreadable += 1;
             continue;
         };
-        let order = |listed: &Listed| (listed.stored_at, listed.id);
         latest
-            .entry((event.project, event.member.id))
+            .entry((event.project, event.member.id, event.device))
             .and_modify(|current| {
                 if order(listed) > order(current.0) {
                     *current = (listed, event);
@@ -173,6 +182,21 @@ pub(super) fn derive(listed: &[Listed], now: Timestamp, window: Duration) -> Act
             })
             .or_insert((listed, event));
     }
+    let mut newest_named: HashMap<(ProjectId, MemberId), (Timestamp, Ulid)> = HashMap::new();
+    for ((project, member, device), (listed, _)) in &latest {
+        if device.is_some() {
+            let newest = newest_named
+                .entry((*project, *member))
+                .or_insert(order(listed));
+            *newest = (*newest).max(order(listed));
+        }
+    }
+    latest.retain(|(project, member, device), (listed, _)| {
+        device.is_some()
+            || newest_named
+                .get(&(*project, *member))
+                .is_none_or(|newest| order(listed) > *newest)
+    });
     for (listed, event) in latest.into_values() {
         if let ActivityState::Working { for_seconds } = event.state {
             activity
@@ -181,6 +205,7 @@ pub(super) fn derive(listed: &[Listed], now: Timestamp, window: Duration) -> Act
                 .or_default()
                 .push(Working {
                     member: event.member.clone(),
+                    device: event.device,
                     since: listed
                         .stored_at
                         .saturating_sub(Duration::from_secs(for_seconds)),
@@ -188,7 +213,7 @@ pub(super) fn derive(listed: &[Listed], now: Timestamp, window: Duration) -> Act
         }
     }
     for working in activity.projects.values_mut() {
-        working.sort_by_key(|working| (working.since, working.member.id));
+        working.sort_by_key(|working| (working.since, working.member.id, working.device));
     }
     activity
 }

@@ -991,9 +991,7 @@ fn version_text(v: &VersionInfo) -> String {
     let mut text = format!(
         "v{}  {}  {}",
         v.number,
-        v.published_at
-            .unwrap_or(v.created_at)
-            .format("%Y-%m-%d %H:%M"),
+        v.published_at.unwrap_or(v.created_at).utc_minutes(),
         v.author.name
     );
     if v.deleted {
@@ -1012,13 +1010,7 @@ fn version_text(v: &VersionInfo) -> String {
 
 fn activity_text(activity: &[engine::Activity]) -> String {
     let working: Vec<String> = (activity.iter())
-        .map(|a| {
-            format!(
-                "{} working since {}",
-                a.member.name,
-                a.since.format("%Y-%m-%d %H:%M")
-            )
-        })
+        .map(|a| format!("{} working since {}", a.member.name, a.since.utc_minutes()))
         .collect();
     working.iter().map(|w| format!("  {w}")).collect()
 }

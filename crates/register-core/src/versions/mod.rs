@@ -29,7 +29,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::Utc;
 use tokio::sync::OwnedMutexGuard;
 use unicode_normalization::UnicodeNormalization;
 
@@ -39,6 +38,7 @@ use crate::model::{
 };
 use crate::scan::{LinkOnTheWay, Problem};
 use crate::store::{RemoteStore, StoreError};
+use crate::timestamp::Timestamp;
 
 pub use adding::{AddTurn, Adding};
 pub use backups::{Backup, Staged};
@@ -289,7 +289,7 @@ impl Register {
             number,
             name,
             author: self.author.clone(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             message: message.to_owned(),
             restored_from: None,
             deleted: false,

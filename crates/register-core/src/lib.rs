@@ -7,4 +7,5 @@ pub mod profile;
 pub mod provision;
 pub mod scan;
 pub mod store;
+pub mod timestamp;
 pub mod versions;

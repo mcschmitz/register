@@ -1,19 +1,19 @@
 use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-
-use super::events::{self, before, delta, seconds};
+use super::events;
 use super::local::{FolderMap, Inspection};
 use super::poll::Poller;
 use super::{Settings, Update};
 use crate::model::{ActivityState, ProjectId};
+use crate::timestamp::Timestamp;
 use crate::versions::{Register, VersionsError};
 
 /// This member's activity in a project as last written, or as found in the bucket at start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Mine {
-    pub since: DateTime<Utc>,
-    pub written: DateTime<Utc>,
+    pub since: Timestamp,
+    pub written: Timestamp,
 }
 
 /// Everything the monitor knows, without timers or watching, so that tests can drive it with
@@ -50,7 +50,7 @@ impl Tracker {
         &mut self,
         project: ProjectId,
         inspection: Result<Option<Inspection>, VersionsError>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Vec<Update> {
         let inspection = match inspection {
             Ok(inspection) => inspection,
@@ -93,7 +93,7 @@ impl Tracker {
 
     /// Polls the bucket, then writes what this member's activity needs: events that are due
     /// again, and closing events for activity a crashed app left behind.
-    pub async fn poll(&mut self, now: DateTime<Utc>) -> Vec<Update> {
+    pub async fn poll(&mut self, now: Timestamp) -> Vec<Update> {
         let checked_out = (self.local.iter())
             .filter_map(|(project, inspection)| Some((*project, inspection.as_ref()?.checked_out)))
             .collect();
@@ -174,7 +174,7 @@ impl Tracker {
         Some(inspection.as_ref().is_some_and(|i| i.has_changes))
     }
 
-    async fn reconcile(&mut self, project: ProjectId, now: DateTime<Utc>) -> Option<Update> {
+    async fn reconcile(&mut self, project: ProjectId, now: Timestamp) -> Option<Update> {
         if !self.polled {
             return None;
         }
@@ -192,7 +192,7 @@ impl Tracker {
             ActivityState::Working { for_seconds } => self.working.insert(
                 project,
                 Mine {
-                    since: before(now, seconds(for_seconds)),
+                    since: now.saturating_sub(Duration::from_secs(for_seconds)),
                     written: now,
                 },
             ),
@@ -206,17 +206,21 @@ impl Tracker {
 pub(super) fn decide(
     mine: Option<Mine>,
     has_changes: bool,
-    now: DateTime<Utc>,
+    now: Timestamp,
     settings: &Settings,
 ) -> Option<ActivityState> {
     match (mine, has_changes) {
         (None, false) => None,
         (Some(_), false) => Some(ActivityState::Idle),
         (None, true) => Some(ActivityState::Working { for_seconds: 0 }),
-        (Some(mine), true) if now - mine.written >= delta(settings.refresh) => {
-            let working_for = (now - mine.since).num_seconds();
+        (Some(mine), true)
+            if now
+                .since(mine.written)
+                .is_some_and(|waited| waited >= settings.refresh) =>
+        {
+            let working_for = now.since(mine.since).map_or(0, |working| working.as_secs());
             Some(ActivityState::Working {
-                for_seconds: u64::try_from(working_for).unwrap_or(0),
+                for_seconds: working_for,
             })
         }
         (Some(_), true) => None,

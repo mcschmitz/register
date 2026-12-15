@@ -5,12 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::Utc;
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
     Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
     MemberRights, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings,
-    SharedVersion, Storage, StorageSetup, TrashRetention, local,
+    SharedVersion, Storage, StorageSetup, Timestamp, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -848,7 +847,7 @@ impl Outlets {
             project,
             &name,
             &others,
-            Utc::now(),
+            Timestamp::now(),
         ));
         let notice = Notice::BothChanging {
             project,

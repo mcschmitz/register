@@ -5,10 +5,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 use unicode_normalization::UnicodeNormalization;
+
+use crate::timestamp::Timestamp;
 
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -242,7 +243,7 @@ pub struct Version {
     pub name: String,
     pub author: Author,
     /// The author's clock; display the object's server-side timestamp where available.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored_from: Option<u64>,
@@ -379,6 +380,9 @@ mod tests {
         assert_eq!(version.restored_from, None);
         assert!(!version.deleted && !version.erased);
         assert_eq!(version.trash_retention, None);
+
+        let written = serde_json::to_value(&version).unwrap();
+        assert_eq!(written["created_at"], "2026-12-09T19:05:00Z");
 
         let reparsed: Version =
             serde_json::from_str(&serde_json::to_string(&version).unwrap()).unwrap();

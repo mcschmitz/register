@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
-    Activity, ActivityUpdate, Control, Engine, Error, InviteCode, InviteDetails, Member, MemberId,
-    MemberRights, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings,
-    SharedVersion, Storage, StorageSetup, Timestamp, TrashRetention, local,
+    self, Activity, ActivityUpdate, Control, Engine, Error, Identity, InviteCode, InviteDetails,
+    KnownIdentity, Member, MemberId, MemberRights, OwnedRegister, OwnerAccessMode, OwnerSetup,
+    ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion, Storage,
+    StorageProvider, StorageSetup, Timestamp, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -143,6 +144,35 @@ pub struct OwnerAccessReplaced {
     pub members_confirmed: bool,
 }
 
+/// The register a setup code for an existing register leads to, as the window shows it before
+/// opening the register as its owner. The code stays here.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedDetails {
+    pub register_name: String,
+    pub storage: Storage,
+    /// Who the owner can be on this computer, most recently shared first.
+    pub identities: Vec<KnownIdentity>,
+    /// What the storage's settings lack, in plain words.
+    pub storage_problems: Vec<String>,
+    /// False when the provider could not be asked whether the access may invite and remove
+    /// people.
+    pub members_confirmed: bool,
+}
+
+/// Who the owner chose to be on this computer.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum IdentityChoice {
+    /// One of [`OwnedDetails::identities`].
+    Known {
+        member: MemberId,
+    },
+    New {
+        name: String,
+    },
+}
+
 /// What the window learns about an invite it asked for. The code itself stays here.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,6 +212,8 @@ pub struct Registers {
     setup: Mutex<Option<OwnerSetup>>,
     /// The same for replacing the owner's access to the register in a folder.
     replacement: Mutex<Option<(PathBuf, OwnerSetup)>>,
+    /// The same for opening a register the owner has elsewhere, with what checking it found.
+    owned: Mutex<Option<(OwnerSetup, OwnedRegister)>>,
     created: Mutex<Option<CreatedInvite>>,
     preferences_file: PathBuf,
     outlets: Arc<Outlets>,
@@ -220,6 +252,7 @@ impl Registers {
             invite: Mutex::default(),
             setup: Mutex::default(),
             replacement: Mutex::default(),
+            owned: Mutex::default(),
             created: Mutex::default(),
             preferences_file,
             outlets: Arc::new(outlets),
@@ -335,6 +368,75 @@ impl Registers {
     pub fn forget_setup_code(&self) {
         *lock(&self.setup) = None;
         *lock(&self.replacement) = None;
+        *lock(&self.owned) = None;
+    }
+
+    /// How to get a setup code for a register the owner has on another computer, or had on a
+    /// lost one. Making it ends their owner access everywhere else.
+    pub fn owned_register_setup(&self) -> Result<StorageSetup, Problem> {
+        Ok(engine::owner_access_steps(
+            StorageProvider::Google,
+            OwnerAccessMode::ReplaceAll,
+        )?)
+    }
+
+    /// Where a setup code for an existing register leads, and who the owner can be in it. The
+    /// code and what was found are kept for [`Self::open_as_owner`] until the next check; a trial
+    /// needs no code. Refused for a register in the list, whatever state it is in.
+    pub async fn check_owned_setup_code(&self, code: &str) -> Result<OwnedDetails, Problem> {
+        *lock(&self.owned) = None;
+        let setup = match self.trial {
+            true => local::setup(),
+            false => OwnerSetup::parse(code).map_err(Error::from)?,
+        };
+        let owned = self.engine.owned_register(&setup).await?;
+        self.not_listed(owned.register)?;
+        let details = OwnedDetails {
+            register_name: owned.register_name.clone(),
+            storage: owned.storage.clone(),
+            identities: owned.identities.clone(),
+            storage_problems: (owned.storage_problems.iter())
+                .map(ToString::to_string)
+                .collect(),
+            members_confirmed: owned.member_rights == MemberRights::Confirmed,
+        };
+        *lock(&self.owned) = Some((setup, owned));
+        Ok(details)
+    }
+
+    /// Opens the register the setup code last checked leads to, as its owner, in `folder`, a
+    /// folder the person picked. Uses what the check found about who the owner can be and
+    /// checks everything else again. The code is kept when this fails, to try again.
+    pub async fn open_as_owner(
+        &self,
+        me: IdentityChoice,
+        folder: &Path,
+    ) -> Result<OwnerAccessReplaced, Problem> {
+        let folder = self.new_register_folder(folder)?;
+        let (setup, owned) = lock(&self.owned).clone().ok_or_else(|| {
+            Problem::new(
+                "setup-code-invalid",
+                "Paste the setup code again, then check it.",
+            )
+        })?;
+        self.not_listed(owned.register)?;
+        let me = match me {
+            IdentityChoice::Known { member } => Identity::Known(member),
+            IdentityChoice::New { name } => Identity::New(name),
+        };
+        let opened = (self.engine)
+            .open_as_owner(&setup, Some(&owned), &me, &folder)
+            .await?;
+        *lock(&self.owned) = None;
+        let members_confirmed = opened.member_rights == MemberRights::Confirmed;
+        let storage_problems = (opened.storage_problems.iter())
+            .map(ToString::to_string)
+            .collect();
+        Ok(OwnerAccessReplaced {
+            register: self.add(folder, opened.register),
+            storage_problems,
+            members_confirmed,
+        })
     }
 
     /// For the owner of the register in `folder`, which is in the list: how to get a setup code
@@ -732,6 +834,29 @@ impl Registers {
     }
 
     /// `folder` if it is a register in the list, open or not.
+    /// Refused when a register in the list is `register`, also one that cannot be opened, as
+    /// after this computer lost its access, which the engine alone does not see.
+    fn not_listed(&self, register: RegisterId) -> Result<(), Problem> {
+        let found = (lock(&self.entries).iter()).find_map(|entry| {
+            let id = match &entry.state {
+                State::Open { register, .. } => Some(register.info().id),
+                State::Unavailable(..) => engine::register_in(&entry.folder).ok(),
+            };
+            (id == Some(register)).then(|| entry.folder.clone())
+        });
+        match found {
+            Some(folder) => Err(Problem::new(
+                "already-on-this-computer",
+                format!(
+                    "This register is already on this computer, in {}. Use it from your list of \
+                     registers.",
+                    folder.display()
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn listed(&self, folder: &Path) -> Result<PathBuf, Problem> {
         (lock(&self.entries).iter())
             .find(|entry| entry.folder == folder)

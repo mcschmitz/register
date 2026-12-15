@@ -394,11 +394,13 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.
 
-   **If the computer that had the register is lost**, do this step on another computer instead.
-   With the command line: `register open-as-owner --steps` shows the command, which finds your
-   Register storage in your Google account, asks which register when you have several, and
-   changes nothing until you type `yes`. It ends your owner access on every other computer. Then `register open-as-owner FOLDER --check`
-   reads the code from standard input and shows the register and the names in its history;
+   **If the computer that had the register is lost**, do this step on another computer instead:
+   choose "Open a register you own" in the list of registers. Register shows a command that
+   finds your Register storage in your Google account, asks which register when you have
+   several, and changes nothing until you type `yes`. It ends your owner access on every other
+   computer. Paste the code it prints, choose your own name from the register's history and a
+   new folder. With the command line: `register open-as-owner --steps` shows the command, then
+   `register open-as-owner FOLDER --check` reads the code from standard input and shows the register and the names in its history;
    `register open-as-owner FOLDER --as ID` (or `--me NAME` for someone new) reads the code again
    and opens the register in FOLDER, a new folder. Choose your own name, so that the versions
    you shared stay yours. The register opens with every project not yet downloaded. It refuses

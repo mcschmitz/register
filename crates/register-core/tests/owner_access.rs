@@ -66,7 +66,12 @@ async fn owner_opens_their_register_on_a_new_computer_as_themselves() {
 
     let owned = engine.owned_register(&local::setup()).await.unwrap();
     let opened = engine
-        .open_as_owner(&local::setup(), &Identity::Known(kim.id), &folder)
+        .open_as_owner(
+            &local::setup(),
+            Some(&owned),
+            &Identity::Known(kim.id),
+            &folder,
+        )
         .await
         .unwrap();
     opened.register.download(song, &|_| {}).await.unwrap();

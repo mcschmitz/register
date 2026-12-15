@@ -333,16 +333,19 @@ pub async fn owned_register(
     store: &RemoteStore,
     keychain: &dyn Keychain,
 ) -> Result<OwnedRegister, ProvisionError> {
-    owned(provisioner, store, keychain, None).await
+    owned(provisioner, store, keychain, None, None).await
 }
 
 /// Makes `root` a folder of the register the setup's storage holds, owned by this computer as
 /// `me`, with the setup's credential as its access. Writes nothing to the storage. Checks what
-/// [`owned_register`] checks, again, and that `root` holds no register. Written like a new
-/// register, so that doing it again in the same folder with the same storage finishes an attempt
-/// that stopped part-way.
+/// [`owned_register`] checks, again, and that `root` holds no register. With `earlier`, what
+/// [`owned_register`] found for the same setup, the history is not read again: `me` must be one
+/// of the identities it found that is still no member, and the storage must still hold that
+/// register. Written like a new register, so that doing it again in the same folder with the
+/// same storage finishes an attempt that stopped part-way.
 pub async fn open_as_owner(
     setup: &OwnerSetup,
+    earlier: Option<&OwnedRegister>,
     me: &Identity,
     root: &Path,
     provisioner: &dyn Provisioner,
@@ -354,7 +357,7 @@ pub async fn open_as_owner(
         leaves_other_access_alone(keychain, pending.register, &setup.credential)?;
     }
     let resuming = pending.as_ref().map(|config| config.register);
-    let owned = owned(provisioner, store, keychain, resuming).await?;
+    let owned = owned(provisioner, store, keychain, resuming, earlier).await?;
     let member = match me {
         Identity::Known(id) => (owned.identities.iter())
             .find(|sharer| sharer.author.id == *id)
@@ -402,14 +405,18 @@ fn leaves_other_access_alone(
 }
 
 /// `resuming` is the register of an attempt to open it that stopped part-way, whose access this
-/// computer may already hold.
+/// computer may already hold. `earlier` saves reading the history again.
 async fn owned(
     provisioner: &dyn Provisioner,
     store: &RemoteStore,
     keychain: &dyn Keychain,
     resuming: Option<RegisterId>,
+    earlier: Option<&OwnedRegister>,
 ) -> Result<OwnedRegister, ProvisionError> {
     let record = read_register(store).await?;
+    if earlier.is_some_and(|earlier| earlier.record.id != record.id) {
+        return Err(ProvisionError::OtherRegister);
+    }
     if record.format > FORMAT_VERSION {
         return Err(AccessError::NewerFormat.into());
     }
@@ -427,7 +434,10 @@ async fn owned(
         Err(ProvisionError::Unsupported) => Vec::new(),
         Err(e) => return Err(e),
     };
-    let mut identities = versions::sharers(store).await?;
+    let mut identities = match earlier {
+        Some(earlier) => earlier.identities.clone(),
+        None => versions::sharers(store).await?,
+    };
     // A name the app would not accept from the owner could come from a crafted version record.
     identities.retain(|sharer| {
         !members.contains(&sharer.author.id) && is_valid_name(&sharer.author.name)

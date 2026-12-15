@@ -401,6 +401,31 @@ export interface StorageSetup {
   command: string;
 }
 
+/** Someone who shared versions in a register, whom its owner can be on this computer. Names are
+ * self-declared, as every author's is. */
+export interface KnownIdentity {
+  /** With the name of their latest version. */
+  member: Member;
+  versions: number;
+  lastShared: string;
+}
+
+/** Where a setup code for a register the owner has elsewhere leads. The engine keeps the code and
+ * what it found for `openAsOwner`. */
+export interface OwnedDetails {
+  registerName: string;
+  storage: Storage;
+  /** Most recently shared first. */
+  identities: KnownIdentity[];
+  /** Safety settings the online storage lacks, in plain words. */
+  storageProblems: string[];
+  /** False when Google could not be asked whether the access can add and remove people. */
+  membersConfirmed: boolean;
+}
+
+/** Who the owner is on this computer: one of `OwnedDetails.identities`, or someone new. */
+export type IdentityChoice = { kind: "known"; member: string } | { kind: "new"; name: string };
+
 export interface OwnerAccessReplaced {
   register: RegisterInfo;
   /** Safety settings the online storage lacks, in plain words. */
@@ -540,6 +565,17 @@ export interface Engine {
   /** Makes the setup code last checked this computer's owner access to the register in
    * `folder`, and opens the register with it. The code stays kept when this fails. */
   replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced>;
+  /** For an owner opening a register they own on this computer: opens the provider's page and
+   * returns the command that makes a setup code there. Making it ends the owner's access on
+   * every other computer. */
+  openOwnedRegisterSetup(): Promise<StorageSetup>;
+  /** Where a setup code for a register the owner has elsewhere leads, and who they can be in it.
+   * The engine keeps the code and what it found for `openAsOwner`; `forgetSetupCode` lets go of
+   * them. In a trial no code is needed. Refused for a register already in the list. */
+  checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails>;
+  /** Opens the register the setup code last checked leads to, as its owner, in `folder`. The
+   * code stays kept when this fails. */
+  openAsOwner(identity: IdentityChoice, folder: string): Promise<OwnerAccessReplaced>;
   /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
    * let go of it. */
   checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;

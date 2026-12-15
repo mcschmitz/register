@@ -12,8 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 - The owner can open a register they own on a computer that does not have it, such as after
   the one that had it was lost, from a new setup code alone. They choose their own name from the
-  register's history, so the versions they shared stay theirs. So far this works with the
-  command line (`register open-as-owner`); the app follows.
+  register's history, so the versions they shared stay theirs. In the app choose **Open a
+  register you own**; on the command line, `register open-as-owner`.
 
 ### Security
 

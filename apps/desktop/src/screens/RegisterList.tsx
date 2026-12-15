@@ -1,4 +1,12 @@
-import { ChevronRight, FolderPlus, FolderSearch, KeyRound, Library, Unlink } from "lucide-react";
+import {
+  ChevronRight,
+  FolderKey,
+  FolderPlus,
+  FolderSearch,
+  KeyRound,
+  Library,
+  Unlink,
+} from "lucide-react";
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
@@ -32,6 +40,10 @@ export function RegisterList({ entries }: { entries: RegisterEntry[] }) {
           <a className="button" href={href({ screen: "create" })}>
             <FolderPlus aria-hidden size={18} />
             Create a register
+          </a>
+          <a className="button" href={href({ screen: "open-own" })}>
+            <FolderKey aria-hidden size={18} />
+            Open a register you own
           </a>
         </div>
       </main>
@@ -193,6 +205,13 @@ function Welcome() {
               {trial
                 ? "In this trial a folder on this computer stands in for online storage."
                 : "You’ll need an online storage account."}
+            </span>
+          </a>
+          <a className="choice" href={href({ screen: "open-own" })}>
+            <FolderKey aria-hidden size={24} />
+            <strong>Open a register you own</strong>
+            <span className="muted">
+              You set up a register on another computer, or lost the one that had it.
             </span>
           </a>
         </div>

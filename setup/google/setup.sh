@@ -3,7 +3,8 @@
 # admin service account, then prints the setup code to paste into the Register app.
 # The app embeds this file in the command it asks the owner to paste (provision::google).
 # Usage: bash setup.sh [region]
-#        bash setup.sh --replace-owner-key BUCKET     (an existing register's new owner key)
+#        bash setup.sh --replace-owner-key [BUCKET]   (an existing register's new owner key;
+#                                                      without BUCKET, asks which register)
 #        bash setup.sh --setup-code BUCKET KEY_FILE   (only prints a code; used for test fixtures)
 set -euo pipefail
 umask 077
@@ -37,11 +38,56 @@ no_keys_allowed() {
   fail "Your Google account does not allow app keys. If your account belongs to a company or school, ask its administrator to allow service account keys for project $1, then run this again."
 }
 
+# The register's name in its storage, without anything a terminal would act on.
+register_name() {
+  gcloud storage cat "gs://$1/register.json" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    name = str(json.load(sys.stdin)["name"])
+except Exception:
+    name = "(name unreadable)"
+print("".join(c for c in name if c.isprintable())[:60])
+'
+}
+
+# The bucket of one of the signed-in account's registers: the projects the setup made that hold
+# Register's owner account. Asks which one when there are several.
+find_storage() {
+  local projects project
+  local found=()
+  projects=$(gcloud projects list --filter='projectId:register-*' --format='value(projectId)' 2>/dev/null) ||
+    fail "Your Google Cloud projects could not be listed. Reload the page and try again."
+  for project in $projects; do
+    [[ "$project" =~ ^[a-z0-9_-]{3,63}$ ]] || continue
+    gcloud iam service-accounts describe "register-admin@$project.iam.gserviceaccount.com" --project="$project" >/dev/null 2>&1 &&
+      found+=("$project")
+  done
+  case ${#found[@]} in
+    0) fail "No Register storage was found in this Google account. Check that you are signed in with the Google account that set up the register." ;;
+    1) storage="${found[0]}" ;;
+    *)
+      say "Which register? Type its number:" >&2
+      local choices=()
+      for project in "${found[@]}"; do choices+=("$(register_name "$project") ($project)"); done
+      local choice
+      select choice in "${choices[@]}"; do [[ -n "$choice" ]] && break; done
+      [[ -n "$choice" ]] || fail "No register was chosen."
+      storage="${found[$((REPLY - 1))]}" ;;
+  esac
+}
+
 # After the owner key leaked or was lost: removes every key of the owner account, turns the account
 # back on if it was turned off, and prints a setup code with one new key. Leaves the storage and the
 # members alone. Running it again replaces the key it made before.
 replace_owner_key() {
   local bucket="$1"
+  if [[ -z "$bucket" ]]; then
+    signed_in
+    local storage
+    find_storage
+    bucket="$storage"
+    say "Register storage $bucket holds the register \"$(register_name "$bucket")\"."
+  fi
   [[ "$bucket" =~ ^[a-z0-9_-]{3,63}$ ]] || fail "\"$bucket\" is not the name of Register storage. Copy the command from the Register app again."
   # The setup gives the project the bucket's name.
   local project="$bucket"
@@ -75,9 +121,9 @@ replace_owner_key() {
   if $turned_on; then
     echo "- Turned Register's owner access back on; it had been turned off."
   fi
-  echo "- Made one new key, in the setup code below."
+  echo "- Made one new key, in the setup code below. Register works as the owner only on the computer you paste it into."
   echo "Your files, the storage settings and the people with access were not changed."
-  say "Copy the whole setup code below into Register, in the register's Settings under \"Replace owner access\". Keep it to yourself: it gives full access to your Register storage. Close this window afterwards."
+  say "Copy the whole setup code below into Register: in the register's Settings under \"Replace owner access\", or under \"Open a register you own\" on a computer that does not have it. Keep it to yourself: whoever has it can open your register as its owner. Close this window afterwards."
   echo
   setup_code "$bucket" "$work/key.json"
   echo

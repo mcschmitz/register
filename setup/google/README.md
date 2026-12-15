@@ -16,7 +16,10 @@ script, and opens their Cloud Shell terminal to paste it into. See "Google Cloud
 ## Replacing the owner key
 
 After the owner key leaked or was lost, the app's "Replace owner access" shows the same kind of
-command with `--replace-owner-key <bucket>` added. In the project of that bucket the script
+command with `--replace-owner-key <bucket>` added. To open a register on a computer that does not
+have it, `register open-as-owner --steps` shows the command with `--replace-owner-key` alone: the
+script then finds the projects of the signed-in account that hold `register-admin`, shows each
+with its register's name, and asks which one when there are several. In the project of that bucket the script
 deletes every user-managed key of `register-admin`, enables the account if it was disabled,
 creates one new key and prints a setup code for the app. It does not touch the bucket, its
 settings or the member accounts, and says what it changed. Run again, it deletes the key the
@@ -146,6 +149,13 @@ Run once with a fresh personal Google account, then with an account that has no 
       projects and the members. Note whether it warns that member management could not be
       confirmed, once with no member and once with one, and check that the new access can
       invite, list and remove a temporary member either way.
+- [ ] The replacement command without a bucket, in an account with two registers and one
+      unrelated `register-…` project, lists only the two registers with their names, and the
+      code it prints for the chosen one opens that register with `register open-as-owner` on a
+      computer that does not have it; the first computer then reports that the storage refused
+      its owner access.
+- [ ] A member's key put into a setup code (`setup.sh --setup-code BUCKET KEY_FILE`) is refused
+      by `register open-as-owner FOLDER --check` because it cannot read the bucket's settings.
 - [ ] Running the replacement command twice leaves one key
       (`gcloud iam service-accounts keys list --iam-account=register-admin@… --managed-by=user`),
       and the first code is refused.

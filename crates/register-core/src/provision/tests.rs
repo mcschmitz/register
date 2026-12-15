@@ -5,6 +5,7 @@ use super::google::fake::{ADMIN, BUCKET, FakeGoogle, PROJECT, key_file};
 use super::google::{GoogleProvisioner, Retry};
 use super::*;
 use crate::access::{InviteCode, MemoryKeychain};
+use crate::model::{ProjectId, Version};
 use crate::store::Secret;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -592,10 +593,412 @@ async fn replacing_owner_access_keeps_the_old_access_when_the_code_does_not_fit(
         ProvisionError::NotOwner,
         ProvisionError::OtherStorage,
         ProvisionError::OtherRegister,
-        ProvisionError::OtherRegister,
+        ProvisionError::NoRegister,
         ProvisionError::SetupCodeRefused,
         ProvisionError::SetupCodeCannotManageMembers,
         ProvisionError::SetupCodeCannotManageMembers,
     ];
     assert_eq!(errors, expected.map(|e| e.to_string()));
+}
+
+/// The owner's storage as their lost computer left it: a register made by Kim, with versions by
+/// Kim, by Alex, who is a member, by Sam, whose access was removed, and one whose author's name
+/// would clear a terminal.
+struct Lost {
+    store: RemoteStore,
+    provisioner: GoogleProvisioner<FakeGoogle>,
+    kim: Author,
+    alex: Author,
+    sam: Author,
+}
+
+async fn lost_computer() -> Lost {
+    let root = tempfile::tempdir().unwrap();
+    let store = RemoteStore::in_memory();
+    let provisioner = google();
+    let config = create_register(
+        &setup(),
+        "Band",
+        "Kim",
+        root.path(),
+        &provisioner,
+        &store,
+        &MemoryKeychain::default(),
+    )
+    .await
+    .unwrap();
+    let alex = invite(&config, "Alex", &provisioner).await.unwrap().member;
+    let sam = Author {
+        id: MemberId(Ulid::new()),
+        name: "Sam".into(),
+    };
+    let song = ProjectId(Ulid::new());
+    let beat = ProjectId(Ulid::new());
+    let crafted = Author {
+        id: MemberId(Ulid::new()),
+        name: "Kim\u{1b}[2J".into(),
+    };
+    let shared = [
+        (song, 1, &config.member),
+        (song, 2, &config.member),
+        (song, 3, &alex),
+        (beat, 1, &sam),
+        (beat, 2, &crafted),
+    ];
+    for (project, number, author) in shared {
+        let version = version(project, number, author);
+        let key = keys::version(project, number);
+        store.create_json(&key, &version).await.unwrap();
+    }
+    Lost {
+        store,
+        provisioner,
+        kim: config.member,
+        alex,
+        sam,
+    }
+}
+
+fn version(project: ProjectId, number: u64, author: &Author) -> Version {
+    Version {
+        format: FORMAT_VERSION,
+        project,
+        number,
+        name: "Song".into(),
+        author: author.clone(),
+        created_at: crate::timestamp::Timestamp::now(),
+        message: String::new(),
+        restored_from: None,
+        deleted: false,
+        trash_retention: None,
+        erased: false,
+        files: Vec::new(),
+    }
+}
+
+async fn stored(store: &RemoteStore) -> Vec<String> {
+    let mut keys: Vec<String> = (store.list_all(&Key::from(""), None).await.unwrap())
+        .into_iter()
+        .map(|object| object.location.to_string())
+        .collect();
+    keys.sort();
+    keys
+}
+
+fn is_empty(root: &Path) -> bool {
+    std::fs::read_dir(root).unwrap().next().is_none()
+}
+
+#[tokio::test]
+async fn the_owner_opens_their_register_on_another_computer_as_the_same_person() {
+    let lost = lost_computer().await;
+    let before = stored(&lost.store).await;
+    let root = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+
+    let owned = owned_register(&lost.provisioner, &lost.store, &keychain)
+        .await
+        .unwrap();
+    let (config, checked) = open_as_owner(
+        &replacement(),
+        &Identity::Known(lost.kim.id),
+        root.path(),
+        &lost.provisioner,
+        &lost.store,
+        &keychain,
+    )
+    .await
+    .unwrap();
+
+    let found: Vec<(&Author, usize)> = (owned.identities.iter())
+        .map(|sharer| (&sharer.author, sharer.versions))
+        .collect();
+    assert_eq!(found, [(&lost.sam, 1), (&lost.kim, 2)]);
+    assert_eq!(config.register, owned.record.id);
+    assert_eq!(config.name, "Band");
+    assert_eq!(config.member, lost.kim);
+    assert_eq!(config.role, Role::Owner);
+    assert_eq!(config.location, replacement().location);
+    assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
+    assert_eq!(checked.member_rights, MemberRights::Confirmed);
+    let saved = keychain.get(config.register).unwrap().unwrap();
+    assert_eq!(
+        admin_key(&saved.credential().unwrap()),
+        admin_key(&replacement().credential)
+    );
+    assert_eq!(stored(&lost.store).await, before);
+}
+
+#[tokio::test]
+async fn the_owner_can_be_someone_new_on_another_computer() {
+    let lost = lost_computer().await;
+    let root = tempfile::tempdir().unwrap();
+
+    let (config, _) = open_as_owner(
+        &replacement(),
+        &Identity::New(" Kimberly ".into()),
+        root.path(),
+        &lost.provisioner,
+        &lost.store,
+        &MemoryKeychain::default(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(config.member.name, "Kimberly");
+    assert!(![lost.kim.id, lost.alex.id, lost.sam.id].contains(&config.member.id));
+}
+
+#[tokio::test]
+async fn the_owner_cannot_take_a_members_identity() {
+    let lost = lost_computer().await;
+    let root = tempfile::tempdir().unwrap();
+    let keychain = CountingKeychain::default();
+
+    let error = open_as_owner(
+        &replacement(),
+        &Identity::Known(lost.alex.id),
+        root.path(),
+        &lost.provisioner,
+        &lost.store,
+        &keychain,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::UnknownIdentity),
+        "{error:?}"
+    );
+    assert!(is_empty(root.path()));
+    assert!(keychain.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_members_invite_code_or_key_is_not_owner_access() {
+    let lost = lost_computer().await;
+    let config = RegisterConfig {
+        format: FORMAT_VERSION,
+        register: lost_register(&lost.store).await,
+        name: "Band".into(),
+        location: setup().location,
+        member: lost.kim.clone(),
+        role: Role::Owner,
+    };
+    let invite = invite(&config, "Mallory", &lost.provisioner).await.unwrap();
+    let code = invite.encode(None).unwrap();
+    // What Google answers a member's key: no bucket settings, none of the owner's rights.
+    let as_member = FakeGoogle::default();
+    as_member.state().bucket_denied = true;
+    as_member.state().withheld = vec![
+        "storage.buckets.getIamPolicy",
+        "storage.buckets.setIamPolicy",
+        "iam.serviceAccounts.create",
+        "iam.serviceAccounts.list",
+        "iam.serviceAccounts.delete",
+        "iam.serviceAccountKeys.create",
+    ];
+    let member_key = OwnerSetup {
+        location: invite.location.clone(),
+        credential: invite.credential.clone(),
+    };
+    let root = tempfile::tempdir().unwrap();
+    let keychain = CountingKeychain::default();
+
+    let parsed = OwnerSetup::parse(code.expose()).unwrap_err();
+    let error = open_as_owner(
+        &member_key,
+        &Identity::Known(lost.kim.id),
+        root.path(),
+        &google_with(as_member),
+        &lost.store,
+        &keychain,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(parsed, SetupCodeError::InviteCode);
+    assert!(
+        matches!(error, ProvisionError::SetupCodeRefused),
+        "{error:?}"
+    );
+    assert!(is_empty(root.path()));
+    assert!(keychain.0.lock().unwrap().is_empty());
+}
+
+async fn lost_register(store: &RemoteStore) -> RegisterId {
+    let record: RegisterRecord = store.read_json(&keys::register()).await.unwrap();
+    record.id
+}
+
+#[tokio::test]
+async fn a_key_narrower_than_owner_access_is_refused() {
+    let lost = lost_computer().await;
+    let narrower = FakeGoogle::default();
+    narrower.state().withheld = vec!["iam.serviceAccounts.create"];
+    let root = tempfile::tempdir().unwrap();
+    let keychain = CountingKeychain::default();
+
+    let error = open_as_owner(
+        &replacement(),
+        &Identity::Known(lost.kim.id),
+        root.path(),
+        &google_with(narrower),
+        &lost.store,
+        &keychain,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::SetupCodeCannotManageMembers),
+        "{error:?}"
+    );
+    assert!(is_empty(root.path()));
+    assert!(keychain.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_code_for_storage_that_copies_a_register_this_computer_has_changes_nothing() {
+    let existing = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+    let config = owner_register(existing.path(), &RemoteStore::in_memory(), &keychain).await;
+    let saved = keychain.get(config.register).unwrap();
+    let theirs = RemoteStore::in_memory();
+    let copied = RegisterRecord {
+        format: FORMAT_VERSION,
+        id: config.register,
+        name: config.name.clone(),
+    };
+    theirs
+        .create_json(&keys::register(), &copied)
+        .await
+        .unwrap();
+    let mut crafted = replacement();
+    crafted.location.bucket = Bucket::Gcs {
+        bucket: "register-theirs".into(),
+    };
+    let root = tempfile::tempdir().unwrap();
+
+    let error = open_as_owner(
+        &crafted,
+        &Identity::New("Kim".into()),
+        root.path(),
+        &google(),
+        &theirs,
+        &keychain,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(error, ProvisionError::AlreadyOnThisComputer),
+        "{error:?}"
+    );
+    assert!(is_empty(root.path()));
+    assert_eq!(RegisterConfig::load(existing.path()).unwrap(), config);
+    assert_eq!(keychain.get(config.register).unwrap(), saved);
+}
+
+#[tokio::test]
+async fn a_folder_of_another_register_is_refused() {
+    let lost = lost_computer().await;
+    let other = tempfile::tempdir().unwrap();
+    let other_config = owner_register(
+        other.path(),
+        &RemoteStore::in_memory(),
+        &MemoryKeychain::default(),
+    )
+    .await;
+    let keychain = CountingKeychain::default();
+
+    let error = open_as_owner(
+        &replacement(),
+        &Identity::Known(lost.kim.id),
+        other.path(),
+        &lost.provisioner,
+        &lost.store,
+        &keychain,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            ProvisionError::Access(AccessError::AlreadyARegister(_))
+        ),
+        "{error:?}"
+    );
+    assert_eq!(RegisterConfig::load(other.path()).unwrap(), other_config);
+    assert!(keychain.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn storage_without_a_register_or_with_a_newer_one_is_refused() {
+    let newer = RemoteStore::in_memory();
+    let record = RegisterRecord {
+        format: FORMAT_VERSION + 1,
+        id: RegisterId(Ulid::new()),
+        name: "Band".into(),
+    };
+    newer.create_json(&keys::register(), &record).await.unwrap();
+    let mut errors = Vec::new();
+    for store in [RemoteStore::in_memory(), newer] {
+        let root = tempfile::tempdir().unwrap();
+        let keychain = CountingKeychain::default();
+
+        let error = open_as_owner(
+            &replacement(),
+            &Identity::New("Kim".into()),
+            root.path(),
+            &google(),
+            &store,
+            &keychain,
+        )
+        .await
+        .unwrap_err();
+
+        errors.push(error.to_string());
+        assert!(is_empty(root.path()));
+        assert!(keychain.0.lock().unwrap().is_empty());
+    }
+
+    let expected = [
+        ProvisionError::NoRegister,
+        ProvisionError::Access(AccessError::NewerFormat),
+    ];
+    assert_eq!(errors, expected.map(|e| e.to_string()));
+}
+
+#[tokio::test]
+async fn opening_again_finishes_an_attempt_that_stopped_after_saving_the_key() {
+    let lost = lost_computer().await;
+    let root = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::default();
+    let stopped = RegisterConfig {
+        format: FORMAT_VERSION,
+        register: lost_register(&lost.store).await,
+        name: "Band".into(),
+        location: replacement().location,
+        member: lost.kim.clone(),
+        role: Role::Owner,
+    };
+    stopped.save_pending(root.path()).unwrap();
+    let entry = KeychainEntry::of(&replacement().credential);
+    keychain.set(stopped.register, &entry).unwrap();
+
+    let (config, _) = open_as_owner(
+        &replacement(),
+        &Identity::Known(lost.kim.id),
+        root.path(),
+        &lost.provisioner,
+        &lost.store,
+        &keychain,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(config, stopped);
+    assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
 }

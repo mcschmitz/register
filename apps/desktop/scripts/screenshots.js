@@ -60,7 +60,7 @@ const shots = [
       // The time left appears once a transfer has run for 20 seconds.
       await page.getByText(/left$/).first().waitFor({ timeout: 60_000 });
     },
-    clip: { x: 0, y: 56, width: 1280, height: 420 },
+    clip: { x: 0, y: 56, width: 1280, height: 350 },
   },
   {
     name: "activity",
@@ -90,6 +90,14 @@ const shots = [
       await page.getByText("Keep both").waitFor();
     },
     clip: "dialog",
+  },
+  {
+    name: "registers",
+    hash: "#/",
+    ready: "Your registers",
+    viewport: { width: 760, height: 560 },
+    // Ends below the second register, above the ones that cannot be opened.
+    clip: { x: 0, y: 0, width: 760, height: 350 },
   },
   {
     name: "trash",

@@ -127,6 +127,13 @@ first. On the command line,
 
 ## Everyday use
 
+The list of registers shows, under each register's name, where its files are kept, such as
+"Google Cloud · register-harbour-lane-k3x9": the storage provider and the name of the storage
+space. The register's own screen shows the same next to its name, for the owner and for
+members alike. In the trial, a register says that its files stay on this computer.
+
+<img src="images/registers.png" width="560" alt="The list of registers: Harbour Lane Studio kept with Google Cloud and Lena's Short Film kept with Amazon Web Services">
+
 ![The project list with a project selected: a newer version is waiting and someone is working on it](images/hero.png)
 
 Open a register to see its projects, sorted by what needs you:

@@ -232,6 +232,13 @@ a {
   white-space: nowrap;
 }
 
+.topbar-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -343,6 +350,12 @@ a {
 .register-name {
   font-size: 17px;
   font-weight: 650;
+}
+
+.storage-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .attention {

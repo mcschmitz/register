@@ -306,6 +306,19 @@ describe("App", () => {
     expect(await within(list).findByRole("link", { name: "Northern Lights" })).toBeInTheDocument();
   });
 
+  it("shows where each register’s files are kept in the list and on its own screen", async () => {
+    const { user } = renderApp("#/");
+    const studioLink = await screen.findByRole("link", { name: "Harbour Lane Studio" });
+    const filmLink = await screen.findByRole("link", { name: "Lena’s Short Film" });
+    expect(studioLink.closest("li")).toHaveTextContent("Google Cloud · register-harbour-lane-k3x9");
+    expect(filmLink.closest("li")).toHaveTextContent("Amazon Web Services · lena-short-film");
+
+    await user.click(studioLink);
+    expect(await screen.findByRole("banner")).toHaveTextContent(
+      "Google Cloud · register-harbour-lane-k3x9",
+    );
+  });
+
   it("shows where an invite leads and asks before joining", async () => {
     const { engine, user } = renderApp("#/join");
     const check = vi.spyOn(engine, "checkInvite");

@@ -90,9 +90,19 @@ const providerNames: Record<Storage["provider"], string> = {
   azure: "Microsoft Azure",
 };
 
+function serviceName(storage: Storage): string {
+  return storage.host ?? providerNames[storage.provider];
+}
+
 /** Where a register's files are kept, to finish “Its files are kept …”. */
 export function describeStorage(storage: Storage, trial: boolean): string {
   if (trial) return "in the trial folder on this computer";
-  const company = storage.host ? `at ${storage.host}` : `with ${providerNames[storage.provider]}`;
-  return `${company}, in the storage space “${storage.name}”`;
+  const service = storage.host ? `at ${storage.host}` : `with ${providerNames[storage.provider]}`;
+  return `${service}, in the storage space “${storage.name}”`;
+}
+
+/** The same in a few words for a list or a header: “Google Cloud · studio-files”. */
+export function summarizeStorage(storage: Storage, trial: boolean): string {
+  if (trial) return "Trial: files stay on this computer";
+  return `${serviceName(storage)} · ${storage.name}`;
 }

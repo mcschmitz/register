@@ -344,10 +344,10 @@ async fn run(cli: &Cli) -> Outcome {
                 let details = engine.invite_details(&code, passphrase.as_ref())?;
                 out.print(&details, |d| {
                     format!(
-                        "Joins {} as {}, stored in {}",
+                        "Joins {} as {}; its files are kept {}",
                         d.register_name,
                         d.member.name,
-                        storage_text(&d.storage)
+                        d.storage.describe()
                     )
                 });
             } else {
@@ -481,7 +481,7 @@ async fn on_register(
                 info.name,
                 info.folder.display(),
                 info.me.name,
-                storage_text(&info.storage)
+                info.storage.summary()
             )
         }),
         Command::List => {
@@ -890,9 +890,9 @@ impl Out {
         });
         self.print(&result, |_| {
             let mut lines = vec![format!(
-                "Opens {} as its owner, stored in {}",
+                "Opens {} as its owner; its files are kept {}",
                 owned.register_name,
-                storage_text(&owned.storage)
+                owned.storage.describe()
             )];
             if owned.identities.is_empty() {
                 lines.push("Nobody shared a version yet; choose your name with --me.".into());
@@ -1122,16 +1122,6 @@ fn access_notes(
         );
     }
     notes
-}
-
-fn storage_text(storage: &engine::Storage) -> String {
-    let host = storage.host.as_ref().map(|h| format!(" at {h}"));
-    format!(
-        "{} {}{}",
-        to_text(&storage.provider),
-        storage.name,
-        host.unwrap_or_default()
-    )
 }
 
 fn version_text(v: &VersionInfo) -> String {

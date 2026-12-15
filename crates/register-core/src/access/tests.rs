@@ -188,14 +188,35 @@ fn crafted_code_with_valid_checksum_is_still_validated() {
     let gcs = serde_json::json!({"provider": "gcs", "service_account_key": *SERVICE_ACCOUNT_KEY});
     let azure = serde_json::json!({"provider": "azure", "sas": "sv=2026&sig=x"});
     let other_provider = wire::pack(&payload("Band", azure));
+    let unknown_field = wire::pack(&payload(
+        "Band",
+        serde_json::json!({"provider": "gcs", "service_account_key": *SERVICE_ACCOUNT_KEY, "endpoint": "x"}),
+    ));
     let control_character = wire::pack(&payload("Band\u{1b}[2J", gcs.clone()));
     let mut padded = serde_json::to_vec(&payload("Band", gcs)).unwrap();
     padded.resize(1 << 20, b' ');
     let oversized = miniz_oxide::deflate::compress_to_vec(&padded, 9);
-    for crafted in [other_provider, control_character, oversized] {
+    for crafted in [other_provider, unknown_field, control_character, oversized] {
         let code = InviteCode::parse(&invite::render(false, &crafted)).unwrap();
         assert_eq!(code.open(None).unwrap_err(), InviteError::Damaged);
     }
+}
+
+#[test]
+fn a_code_for_storage_this_version_does_not_know_says_it_is_from_a_newer_version() {
+    let mut payload = serde_json::json!({
+        "register": "01JEMQ5Z1V8QK3D2W6X9Y4T7BN",
+        "register_name": "Band",
+        "location": {"provider": "r2", "bucket": "band"},
+        "member": {"id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BP", "name": "Alex"},
+        "credential": {"provider": "r2", "token": "t"}
+    });
+    let code = InviteCode::parse(&invite::render(false, &wire::pack(&payload))).unwrap();
+    assert_eq!(code.open(None).unwrap_err(), InviteError::NewerVersion);
+
+    payload["location"] = serde_json::json!({"provider": "gcs", "bucket": "band"});
+    let code = InviteCode::parse(&invite::render(false, &wire::pack(&payload))).unwrap();
+    assert_eq!(code.open(None).unwrap_err(), InviteError::NewerVersion);
 }
 
 #[test]

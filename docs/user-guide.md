@@ -74,6 +74,13 @@ Before free allowances, storing 50 GB and downloading 50 GB in one month costs a
 request charges. The [free allowance](../setup/google/README.md#what-it-costs) depends on the
 region and where people download the files. Members pay nothing.
 
+**Keeping the files with Amazon Web Services** is set up from the command line for now:
+`register setup-storage amazon` shows a command to run in AWS CloudShell, signed in to your own
+Amazon account, and `register create` takes the setup code it prints. Amazon accounts on the
+free plan are refused, because Amazon closes them after six months. What it costs and how to give
+your other computers owner access are in [setup/amazon/README.md](../setup/amazon/README.md).
+Members join with an invite code as usual.
+
 ## Inviting people
 
 Open **People** and choose **Invite someone**. Enter the person's name, as the others will see

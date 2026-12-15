@@ -1,9 +1,10 @@
 # Threat model
 
 For the owner of a register: who could do harm, what Register stops, what it only makes
-smaller, and what it leaves to you. Commands are for Google Cloud, the only provider the app sets
-up; run them in Cloud Shell signed in with your own Google account, which owns the register's
-project. `BUCKET` and `PROJECT` are the names the setup script printed (`register-…`).
+smaller, and what it leaves to you. Commands are for Google Cloud; run them in Cloud Shell signed
+in with your own Google account, which owns the register's project. `BUCKET` and `PROJECT` are
+the names the setup script printed (`register-…`). Storage at Amazon Web Services differs where
+[On Amazon Web Services](#on-amazon-web-services) says; everything else holds for it too.
 
 ## What there is to take
 
@@ -260,6 +261,38 @@ A project another member, or anyone with a member key, published.
     upload.
   - A network that installs its own root certificate on your computer, as some companies do,
     can read everything too.
+
+## On Amazon Web Services
+
+Storage set up with `setup/amazon/setup.sh` keeps the same files and the same member rights. What
+differs:
+
+- **Keys.** Each member is an IAM user whose key can read, list, create and delete every file in
+  the bucket. Each of the owner's computers has its own owner key: it does everything a member
+  key does, invites and removes members, and can end the owner access of the owner's other
+  computers, and its own. No key can make owner access, make a key for an owner computer, add
+  anyone to the owners group, change any policy, turn versioning off, change the lifecycle rule,
+  delete or read older versions, or delete the bucket: the bucket's own policy refuses all of
+  that to every key of the register, whatever else someone later gives it.
+- **Deleted and replaced files** stay as older versions for 7 days, as soft delete does on
+  Google Cloud; only the account itself can remove them early. Bring them back with the
+  commands in [setup/amazon/README.md](../setup/amazon/README.md#deleted-and-replaced-files).
+- **No record of who changed files.** The setup turns no audit trail on. After a wrong deletion
+  or a misused member key, the files can be brought back, but you cannot see which member's key
+  did it. Changes to users, keys, groups and the bucket's settings stay in CloudTrail's event
+  history for 90 days.
+- **Temporary credentials.** Any key can get temporary credentials from Amazon, and nothing can
+  stop that; the bucket refuses them to every key of the register, so they reach nothing.
+- **A lost or leaked owner key** can also end your other computers' owner access, which locks
+  you out of managing members until you act. It cannot make owner access, so it never outlives
+  a replacement: run the command `register replace-owner-access --steps` shows in CloudShell
+  (from a computer without the register, `register open-as-owner --steps --provider amazon`). It
+  ends owner access on every computer and makes one new. Then remove members you do not know.
+- **Removing someone** deletes their keys, then their user. It takes effect within a minute,
+  temporary credentials included.
+- **The free plan.** Amazon closes an account on its free plan after six months, or sooner once
+  its credits are used up, and later deletes everything in it. The setup refuses such an
+  account; keep the account on the paid plan.
 
 ## Decisions on items left open earlier
 

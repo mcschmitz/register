@@ -151,12 +151,12 @@ flowchart TB
 - The owner gets a new owner key the same way they set the storage up, at the provider. Pasting
   its setup code replaces the key on the owner's computer, or opens the register on a computer
   that does not have it: the storage holds the register's id and name, so the code is all that
-  is needed. Making a new owner key ends every earlier one, so the owner works on one computer at
-  a time.
+  is needed. Making a new owner key this way ends every earlier one. On Amazon Web Services the
+  owner can instead give one more computer its own owner key and keep the others.
 
 ### On Google Cloud
 
-Google Cloud is the only provider Register sets up so far.
+The app sets up Google Cloud from its own window.
 
 - The owner runs one setup script in Google Cloud Shell. It makes a Google Cloud project that
   holds only this register, a bucket with soft delete and an audit log, and an admin service
@@ -166,6 +166,24 @@ Google Cloud is the only provider Register sets up so far.
 - Each member is a service account with a narrow role on the bucket.
 - The exact permissions and why each one is needed are in
   [architecture.md](architecture.md#google-cloud).
+
+### On Amazon Web Services
+
+For now the owner sets Amazon storage up from the command line: `register setup-storage amazon`
+shows a command to run in AWS CloudShell, signed in to the owner's own Amazon account.
+
+- The command makes a bucket that keeps deleted and replaced files for 7 days, a group for the
+  members and one for the owner's computers, and an owner key for this computer, which goes into
+  the setup code. It stops before making anything on an account on Amazon's free plan, which
+  Amazon closes after six months.
+- Each of the owner's computers can have its own owner key. An owner key works with the files,
+  adds and removes members and can end the other computers' owner keys; it cannot make owner
+  keys, change the bucket's settings or give anyone wider access.
+- Each member is a user in the members group, whose key can only work with files.
+- Nothing records which member changed a file; deleted files can still be brought back. Owner
+  steps, costs and how to bring files back are in
+  [setup/amazon/README.md](../setup/amazon/README.md); the exact permissions are in
+  [architecture.md](architecture.md#amazon-s3).
 
 ## Projects that know their file types
 

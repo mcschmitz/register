@@ -1,0 +1,338 @@
+//! `setup/amazon/setup.sh` against a stand-in for `aws` that keeps buckets, groups, policies,
+//! users and keys as files. What Amazon itself does with these commands is not checked.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use register_core::engine::{Credential, OwnerSetup, RemoteLocation};
+
+const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/amazon/setup.sh");
+const BUCKET: &str = "register-band4k3x9q2m";
+
+/// Logs each call, with the content of any file it passes, to `calls`. Fails the operation named
+/// in `fail`, waits at the one named in `hang` until `go` exists, and answers the plan question
+/// from `plan` (no file: no plan record).
+const FAKE_AWS: &str = r#"#!/usr/bin/env bash
+set -uo pipefail
+state="$FAKE_AWS_STATE"
+echo "$*" >>"$state/calls"
+for a in "$@"; do
+  [[ "$a" == file://* ]] && cat "${a#file://}" >>"$state/calls" && echo >>"$state/calls"
+done
+arg() { local want=$1; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
+op="$1 $2"
+if [[ -e "$state/hang" && "$(cat "$state/hang")" == "$2" ]]; then
+  rm "$state/hang"; touch "$state/reached"
+  until [[ -e "$state/go" ]]; do sleep 0.05; done
+fi
+if [[ -e "$state/fail" && "$(cat "$state/fail")" == "$2" ]]; then
+  echo "An error occurred (InternalError) when calling it" >&2; exit 254
+fi
+user=$(arg --user-name "$@"); group=$(arg --group-name "$@"); bucket=$(arg --bucket "$@")
+mkdir -p "$state/users" "$state/groups" "$state/policies"
+touch "$state/buckets"
+case "$op" in
+  "sts get-caller-identity") echo 111122223333 ;;
+  "freetier get-account-plan-state")
+    if [[ -e "$state/plan" ]]; then cat "$state/plan"; else
+      echo "An error occurred (ResourceNotFoundException): Missing data for account" >&2; exit 254; fi ;;
+  "s3api list-buckets") tr '\n' ' ' <"$state/buckets"; echo ;;
+  "s3api create-bucket") echo "$bucket" >>"$state/buckets" ;;
+  "s3api delete-bucket") grep -vx "$bucket" "$state/buckets" >"$state/b" || true; mv "$state/b" "$state/buckets" ;;
+  "s3api get-bucket-location") echo eu-central-1 ;;
+  "s3 cp")
+    case "$3" in
+      "s3://$BUCKET/register.json") echo '{"format":1,"id":"x","name":"Band"}' ;;
+      *) printf '{"format":1,"id":"y","name":"Duo\\u001b[2J"}' ;;
+    esac ;;
+  "s3api "*) ;;
+  "iam get-group") [[ -e "$state/groups/$group" ]] ;;
+  "iam create-group") touch "$state/groups/$group" ;;
+  "iam delete-group") rm "$state/groups/$group" ;;
+  "iam create-policy")
+    name=$(arg --policy-name "$@"); path=$(arg --path "$@")
+    echo "arn:aws:iam::111122223333:policy$path$name" | tee "$state/policies/$name" ;;
+  "iam list-policies") cat "$state/policies/"* 2>/dev/null | grep "policy$(arg --path-prefix "$@")" | tr '\n' ' '; echo ;;
+  "iam delete-policy") rm "$state/policies/${3##*/}" 2>/dev/null || rm "$state/policies/$(basename "$(arg --policy-arn "$@")")" ;;
+  "iam attach-group-policy"|"iam detach-group-policy") ;;
+  "iam list-attached-group-policies") ;;
+  "iam create-user")
+    mkdir -p "$state/users/$user/keys"; arg --path "$@" >"$state/users/$user/path" ;;
+  "iam add-user-to-group") echo "$group" >"$state/users/$user/group" ;;
+  "iam remove-user-from-group") rm "$state/users/$user/group" ;;
+  "iam list-groups-for-user") cat "$state/users/$user/group" 2>/dev/null; echo ;;
+  "iam create-access-key")
+    n=$(cat "$state/made" 2>/dev/null || echo 0); echo $((n + 1)) >"$state/made"
+    id=$(printf 'AKIA%016d' "$n"); touch "$state/users/$user/keys/$id"
+    printf '%s\t%s\n' "$id" "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" ;;
+  "iam list-access-keys") ls "$state/users/$user/keys" | tr '\n' ' '; echo ;;
+  "iam delete-access-key") rm "$state/users/$user/keys/$(arg --access-key-id "$@")" ;;
+  "iam delete-login-profile") exit 254 ;;
+  "iam delete-user")
+    [[ -z "$(ls "$state/users/$user/keys")" && ! -e "$state/users/$user/group" ]] || exit 254
+    rm -r "$state/users/$user" ;;
+  "iam list-users")
+    prefix=$(arg --path-prefix "$@")
+    for u in "$state/users/"*; do
+      [[ -e "$u/path" && "$(cat "$u/path")" == "$prefix"* ]] && printf '%s ' "$(basename "$u")"
+    done; echo ;;
+  *) echo "the stand-in does not know $op" >&2; exit 2 ;;
+esac
+"#;
+
+fn fake_aws() -> tempfile::TempDir {
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir_all(state.path().join("bin")).unwrap();
+    let aws = state.path().join("bin/aws");
+    fs::write(&aws, FAKE_AWS.replace("$BUCKET", BUCKET)).unwrap();
+    fs::set_permissions(&aws, fs::Permissions::from_mode(0o755)).unwrap();
+    state
+}
+
+fn start(state: &Path, args: &[&str]) -> Child {
+    let path = format!(
+        "{}:{}",
+        state.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    Command::new("bash")
+        .arg(SCRIPT)
+        .args(args)
+        .env("PATH", path)
+        .env("FAKE_AWS_STATE", state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn run(state: &Path, args: &[&str], typed: &str) -> Output {
+    let mut child = start(state, args);
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), typed.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// An existing register with two owner computers and one member.
+fn existing(state: &Path) {
+    fs::write(state.join("buckets"), format!("{BUCKET}\n")).unwrap();
+    fs::create_dir_all(state.join("groups")).unwrap();
+    fs::write(state.join("groups").join(format!("{BUCKET}-owners")), "").unwrap();
+    for (user, place) in [
+        ("o-first", "owners"),
+        ("o-second", "owners"),
+        ("m-member", "members"),
+    ] {
+        let dir = state.join("users").join(user);
+        fs::create_dir_all(dir.join("keys")).unwrap();
+        fs::write(dir.join("path"), format!("/{BUCKET}/{place}/")).unwrap();
+        fs::write(dir.join("group"), format!("{BUCKET}-{place}")).unwrap();
+        fs::write(dir.join("keys").join(format!("AKIAOLD{user}")), "").unwrap();
+    }
+}
+
+fn users(state: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(state.join("users")) else {
+        return Vec::new();
+    };
+    let mut users: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    users.sort();
+    users
+}
+
+fn calls(state: &Path) -> String {
+    fs::read_to_string(state.join("calls")).unwrap_or_default()
+}
+
+/// The setup code the run printed, and the owner computer its key belongs to.
+fn printed(output: &Output, state: &Path) -> (RemoteLocation, String) {
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let code = (stdout.lines())
+        .find(|line| line.starts_with("register-setup2-"))
+        .unwrap();
+    let setup = OwnerSetup::parse(code).unwrap();
+    let Credential::S3AccessKey { access_key_id, .. } = &setup.credential else {
+        panic!("not an S3 key");
+    };
+    let device = setup.device.clone().unwrap();
+    let keys = state.join("users").join(&device).join("keys");
+    assert!(keys.join(access_key_id).exists(), "{device}");
+    assert_eq!(fs::read_dir(keys).unwrap().count(), 1);
+    (setup.location, device)
+}
+
+#[test]
+fn setup_makes_protected_storage_and_prints_a_code_for_one_owner_computer() {
+    let state = fake_aws();
+    let state = state.path();
+
+    let output = run(state, &["eu-central-1"], "");
+
+    let (location, device) = printed(&output, state);
+    let register_core::store::Bucket::S3 { bucket, region, .. } = &location.bucket else {
+        panic!("not Amazon storage");
+    };
+    assert_eq!(region.as_deref(), Some("eu-central-1"));
+    assert_eq!(
+        fs::read_to_string(state.join("buckets")).unwrap(),
+        format!("{bucket}\n")
+    );
+    let owner = state.join("users").join(&device);
+    assert_eq!(
+        fs::read_to_string(owner.join("path")).unwrap().trim(),
+        format!("/{bucket}/owners/")
+    );
+    assert_eq!(
+        fs::read_to_string(owner.join("group")).unwrap().trim(),
+        format!("{bucket}-owners")
+    );
+    let calls = calls(state);
+    for setting in [
+        "--versioning-configuration Status=Enabled",
+        "\"NoncurrentDays\": 7",
+        "\"AbortIncompleteMultipartUpload\": {\"DaysAfterInitiation\": 7}",
+        "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true",
+        "ObjectOwnership=BucketOwnerEnforced",
+        "\"NoTemporaryCredentials\"",
+        "\"iam:PermissionsBoundary\"",
+    ] {
+        assert!(calls.contains(setting), "{setting}");
+    }
+}
+
+#[test]
+fn setup_stops_on_an_account_amazon_will_close_before_making_anything() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("plan"), "FREE\n").unwrap();
+
+    let output = run(state, &["eu-central-1"], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("six months"), "{said}");
+    assert!(!calls(state).contains("create-"));
+}
+
+#[test]
+fn a_setup_that_stops_part_way_removes_what_it_made() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("fail"), "put-bucket-policy").unwrap();
+
+    let output = run(state, &["eu-central-1"], "");
+
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup"));
+    assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
+    assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
+    assert!(users(state).is_empty());
+}
+
+#[test]
+fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("hang"), "create-access-key").unwrap();
+    let mut child = start(state, &["eu-central-1"]);
+    drop(child.stdin.take());
+    let waiting = Instant::now();
+    while !state.join("reached").exists() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(30),
+            "{}",
+            calls(state)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    drop(child.stdout.take());
+    drop(child.stderr.take());
+    let hang_up = Command::new("kill")
+        .args(["-HUP", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(hang_up.success());
+    fs::write(state.join("go"), "").unwrap();
+
+    assert!(!child.wait().unwrap().success());
+    assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
+    assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
+    assert!(users(state).is_empty());
+}
+
+#[test]
+fn replacing_owner_access_ends_every_owner_computer_and_makes_one() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+
+    let output = run(state, &["--replace-owner-access", BUCKET], "");
+
+    let (_, device) = printed(&output, state);
+    assert_eq!(users(state), ["m-member".to_owned(), device]);
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("Ended owner access on 2 computer(s)"),
+        "{said}"
+    );
+}
+
+#[test]
+fn adding_a_computer_keeps_the_others() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+
+    let output = run(state, &["--add-device", BUCKET], "");
+
+    let (_, device) = printed(&output, state);
+    let mut expected = vec![
+        device,
+        "m-member".to_owned(),
+        "o-first".to_owned(),
+        "o-second".to_owned(),
+    ];
+    expected.sort();
+    assert_eq!(users(state), expected);
+}
+
+#[test]
+fn without_a_bucket_the_owner_chooses_among_the_registers_of_the_account_and_confirms() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    let duo = "register-duo4a1b2c3";
+    fs::write(
+        state.join("buckets"),
+        format!("{duo}\nunrelated\n{BUCKET}\n"),
+    )
+    .unwrap();
+    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
+
+    let declined = run(state, &["--replace-owner-access"], "2\nno\n");
+    let kept = users(state);
+    let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
+
+    assert!(!declined.status.success());
+    let said = String::from_utf8_lossy(&declined.stdout);
+    assert!(said.contains("\"Band\""), "{said}");
+    assert!(said.contains("every other computer"), "{said}");
+    assert_eq!(kept, ["m-member", "o-first", "o-second"]);
+    let (_, device) = printed(&chosen, state);
+    assert_eq!(users(state), ["m-member".to_owned(), device]);
+    let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
+    assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
+    assert!(!menu.contains("unrelated"), "{menu}");
+    assert!(!menu.contains('\u{1b}'), "{menu}");
+}

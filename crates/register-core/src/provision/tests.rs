@@ -206,7 +206,7 @@ fn damaged_or_other_codes_are_recognised() {
         SetupCodeError::InviteCode
     );
     assert_eq!(
-        OwnerSetup::parse(&SETUP_CODE.replace("setup1-", "setup2-")).unwrap_err(),
+        OwnerSetup::parse(&SETUP_CODE.replace("setup1-", "setup3-")).unwrap_err(),
         SetupCodeError::NewerVersion
     );
     assert_eq!(
@@ -215,12 +215,12 @@ fn damaged_or_other_codes_are_recognised() {
     );
 }
 
-fn setup_code_of(payload: serde_json::Value) -> String {
+fn setup_code_of(version: u32, payload: serde_json::Value) -> String {
     let packed = miniz_oxide::deflate::compress_to_vec_zlib(payload.to_string().as_bytes(), 9);
     let data = data_encoding::BASE32_NOPAD
         .encode(&packed)
         .to_ascii_lowercase();
-    format!("register-setup1-{data}")
+    format!("register-setup{version}-{data}")
 }
 
 fn amazon_payload() -> serde_json::Value {
@@ -230,12 +230,13 @@ fn amazon_payload() -> serde_json::Value {
         "region": "eu-central-1",
         "access_key_id": "AKIAIOSFODNN7EXAMPLE",
         "secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "device": "o-01jf2c8w5q",
     })
 }
 
 #[test]
 fn an_amazon_setup_code_opens_to_its_bucket_region_and_device_key() {
-    let setup = OwnerSetup::parse(&setup_code_of(amazon_payload())).unwrap();
+    let setup = OwnerSetup::parse(&setup_code_of(2, amazon_payload())).unwrap();
 
     assert_eq!(
         setup.location,
@@ -260,6 +261,19 @@ fn an_amazon_setup_code_opens_to_its_bucket_region_and_device_key() {
         secret_access_key.expose(),
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
     );
+    assert_eq!(setup.device.as_deref(), Some("o-01jf2c8w5q"));
+}
+
+#[test]
+fn amazon_setup_codes_use_a_format_that_releases_before_them_call_newer() {
+    assert_eq!(
+        OwnerSetup::parse(&setup_code_of(1, amazon_payload())).unwrap_err(),
+        SetupCodeError::Damaged
+    );
+    assert_eq!(
+        OwnerSetup::parse(&setup_code_of(3, amazon_payload())).unwrap_err(),
+        SetupCodeError::NewerVersion
+    );
 }
 
 #[test]
@@ -269,13 +283,14 @@ fn an_amazon_setup_code_that_could_point_elsewhere_or_expire_is_refused() {
         ("region", serde_json::json!("eu-central-1.example.com/")),
         ("bucket", serde_json::json!("register.example.com")),
         ("access_key_id", serde_json::json!("ASIAIOSFODNN7EXAMPLE")),
+        ("device", serde_json::json!("o-x; rm -rf ~")),
     ];
     for (field, value) in crafted {
         let mut payload = amazon_payload();
         payload[field] = value;
 
         assert_eq!(
-            OwnerSetup::parse(&setup_code_of(payload)).unwrap_err(),
+            OwnerSetup::parse(&setup_code_of(2, payload)).unwrap_err(),
             SetupCodeError::Damaged,
             "{field}"
         );
@@ -284,7 +299,10 @@ fn an_amazon_setup_code_that_could_point_elsewhere_or_expire_is_refused() {
 
 #[test]
 fn a_setup_code_for_storage_this_version_does_not_know_says_it_is_from_a_newer_version() {
-    let code = setup_code_of(serde_json::json!({"provider": "azure", "account": "band"}));
+    let code = setup_code_of(
+        2,
+        serde_json::json!({"provider": "azure", "account": "band"}),
+    );
 
     assert_eq!(
         OwnerSetup::parse(&code).unwrap_err(),
@@ -532,6 +550,7 @@ fn replacement() -> OwnerSetup {
     OwnerSetup {
         location: setup().location,
         credential: Credential::GcsServiceAccountKey(Secret::new(key)),
+        device: None,
     }
 }
 
@@ -884,6 +903,7 @@ async fn a_members_invite_code_or_key_is_not_owner_access() {
     let member_key = OwnerSetup {
         location: invite.location.clone(),
         credential: invite.credential.clone(),
+        device: None,
     };
     let root = tempfile::tempdir().unwrap();
     let keychain = CountingKeychain::default();

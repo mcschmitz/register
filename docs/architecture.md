@@ -588,7 +588,9 @@ that creates the bucket and admin credential, and the owner pastes one resulting
 
 The setup code is `register-setup1-` followed by base32 of zlib-compressed JSON naming the bucket
 and the admin credential; zlib's checksum catches copy mistakes, and case and line breaks are
-ignored. It is a secret like an invite code and gets the same validation. Creating the register
+ignored. Codes for Amazon start with `register-setup2-` (format 1 refuses them), so releases that
+read only format 1 say such a code comes from a newer version instead of calling it damaged;
+Google's codes stay at format 1. It is a secret like an invite code and gets the same validation. Creating the register
 first checks the bucket's settings with the admin credential, then saves the admin credential in
 the keychain (the owner's app uses it for everything), writes the config to
 `.register/pending.json`, creates `register.json` (create-if-absent) and only then renames
@@ -785,7 +787,7 @@ The bucket blocks public access, enforces bucket ownership (no access rules file
 versions, and has a lifecycle rule that removes an older version 7 days after it stopped being
 current, removes delete markers left without versions and aborts multipart uploads left
 unfinished for 7 days. A setup code for Amazon names the bucket, its region and one owner device's
-key; it carries no endpoint, the region must be a plain name and the bucket a name without dots,
+key, and may name that device; it carries no endpoint, the region must be a plain name and the bucket a name without dots,
 and the key must be a long-term one (`AKIA…`).
 
 Inviting creates the user with its boundary and name, adds it to the members group (retrying

@@ -23,6 +23,7 @@ pub fn setup() -> OwnerSetup {
     OwnerSetup {
         location: location(),
         credential: credential(),
+        device: None,
     }
 }
 

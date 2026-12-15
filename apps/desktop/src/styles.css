@@ -1657,6 +1657,14 @@ form.steps > .field + .field {
   font-weight: 650;
 }
 
+.wizard-card fieldset {
+  margin-bottom: 20px;
+}
+
+.wizard-card legend {
+  padding: 0;
+}
+
 .wizard-card > p + p,
 .wizard-card form > .notice,
 .wizard-card > .notice {

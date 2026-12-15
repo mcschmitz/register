@@ -542,9 +542,8 @@ credential per member:
 | Amazon S3 | IAM user access key | the members group's policy on the bucket, also the user's permissions boundary: read, list, create, delete |
 | Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
 
-The app sets up Google Cloud; Amazon S3 is set up from the command line so far (`register
-setup-storage amazon`), and the engine invites, lists and removes its members (see Amazon S3
-below). The engine reads and writes S3 and Azure locations in invite codes, and the emulator
+The app sets up Google Cloud and Amazon S3, and the engine invites, lists and removes their
+members (see Amazon S3 below). The engine reads and writes S3 and Azure locations in invite codes, and the emulator
 suite tests them; nothing creates Azure containers or member credentials yet.
 
 Members need delete because any member's app erases expired trash. With it a key can also

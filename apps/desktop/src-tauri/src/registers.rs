@@ -373,11 +373,12 @@ impl Registers {
 
     /// How to get a setup code for a register the owner has on another computer, or had on a
     /// lost one. Making it ends their owner access everywhere else.
-    pub fn owned_register_setup(&self) -> Result<StorageSetup, Problem> {
-        Ok(engine::owner_access_steps(
-            StorageProvider::Google,
-            OwnerAccessMode::ReplaceAll,
-        )?)
+    pub fn owned_register_setup(
+        &self,
+        provider: StorageProvider,
+        mode: OwnerAccessMode,
+    ) -> Result<StorageSetup, Problem> {
+        Ok(engine::owner_access_steps(provider, mode)?)
     }
 
     /// Where a setup code for an existing register leads, and who the owner can be in it. The

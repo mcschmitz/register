@@ -21,11 +21,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 - The list of registers and each register's screen now show where its files are kept, such as
   "Google Cloud · studio-files". A trial register says its files stay on this computer.
 
-- Registers can keep their files with Amazon Web Services. For now the owner sets the storage up
-  from the command line with `register setup-storage amazon`, which shows a command to run in
-  AWS CloudShell. Deleted and replaced files stay recoverable for 7 days. Each of the owner's
-  computers can have its own owner access, and the same command replaces it after a computer is
-  lost. Apps released before this call an Amazon setup or invite code one for a newer version.
+- Registers can keep their files with Amazon Web Services. Choose it in **Create a register**;
+  the app shows a command to run in AWS CloudShell (on the command line,
+  `register setup-storage amazon`). Deleted and replaced files stay recoverable for 7 days.
+  Amazon storage keeps no record of who changed which file. Each of the owner's computers can
+  have its own owner access: **Open a register you own** can add this computer and keep the
+  others, or end their access after a computer was lost. Apps released before this call an
+  Amazon setup or invite code one for a newer version.
 
 ### Changed
 

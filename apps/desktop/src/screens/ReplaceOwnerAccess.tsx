@@ -10,16 +10,18 @@ import {
   type RegisterInfo,
   type StorageSetup,
 } from "../engine/types";
+import { providerName } from "../format";
 import { Notice, errorMessage } from "../ui/ui";
 import { SetupCommand } from "./CreateRegister";
+import { wordsFor } from "./setupProviders";
 
 export function WhenToReplace() {
   return (
     <p>
       Use this when your owner access may be in someone else’s hands, for example after losing a
-      computer, or when Register says it stopped working. Google Cloud makes a new setup code and
-      turns off every older one; you paste it here. Your projects and the people you share with stay
-      as they are.
+      computer, or when Register says it stopped working. You make a new setup code where your files
+      are kept, which turns off every older one, and paste it here. Your projects and the people you
+      share with stay as they are.
     </p>
   );
 }
@@ -37,6 +39,7 @@ export function ReplaceOwnerAccess({
 }) {
   const engine = useEngine();
   const { trial } = useAppInfo();
+  const [steps, setSteps] = useState<StorageSetup | null>(null);
   const [setup, setSetup] = useState<StorageSetup | null>(null);
   const [code, setCode] = useState("");
   const [kept, setKept] = useState(false);
@@ -44,6 +47,10 @@ export function ReplaceOwnerAccess({
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<OwnerAccessReplaced | null>(null);
   const ids = { code: useId(), hint: useId() };
+
+  useEffect(() => {
+    if (!trial) engine.ownerAccessSteps(folder).then(setSteps, setError);
+  }, [engine, folder, trial]);
 
   // The engine holds a checked code until the access is replaced; leaving lets go of it.
   useEffect(
@@ -54,6 +61,7 @@ export function ReplaceOwnerAccess({
   );
 
   if (done) {
+    const name = providerName(done.register.storage.provider);
     return (
       <>
         <Notice tone="info" icon={CircleCheck}>
@@ -62,14 +70,13 @@ export function ReplaceOwnerAccess({
         {done.storageProblems.length > 0 && (
           <Notice tone="warn" icon={TriangleAlert}>
             The online storage is missing safety settings: {done.storageProblems.join(", ")}. They
-            may have been changed with the old access. Restore them in Google Cloud.
+            may have been changed with the old access. Restore them in {name}.
           </Notice>
         )}
         {!done.membersConfirmed && (
           <Notice tone="warn" icon={TriangleAlert}>
-            Google Cloud couldn’t confirm that this access can add and remove people. It is saved
-            anyway. If adding or removing someone keeps failing, the user guide explains what to
-            check.
+            {name} couldn’t confirm that this access can add and remove people. It is saved anyway.
+            If adding or removing someone keeps failing, the user guide explains what to check.
           </Notice>
         )}
       </>
@@ -123,10 +130,15 @@ export function ReplaceOwnerAccess({
     );
   }
 
+  if (!steps) return problem || null;
+  const words = wordsFor(steps.provider);
+
   return (
     <ol className="expect-list owner-access-steps">
       <li>
-        <p>Open Google Cloud and sign in with the Google account you created this register with.</p>
+        <p>
+          Open {words.name} and sign in with the {words.account} you created this register with.
+        </p>
         <div className="button-row">
           <button
             type="button"
@@ -137,19 +149,21 @@ export function ReplaceOwnerAccess({
             }}
           >
             <ExternalLink aria-hidden size={18} />
-            {setup ? "Open it again" : "Open Google Cloud"}
+            {setup ? "Open it again" : `Open ${words.name}`}
           </button>
         </div>
       </li>
       <li>
         <p>
-          Copy this command, click into the dark panel on the Google page, paste it and press Enter.
-          It shows a new setup code; copy all of it.
+          Copy this command, click into {words.panel}, paste it and press Enter.{" "}
+          {steps.provider === "amazon"
+            ? "It ends your owner access on every computer and shows a new setup code for this one; copy all of it."
+            : "It shows a new setup code; copy all of it."}
         </p>
         {setup ? (
           <SetupCommand command={setup.command} />
         ) : (
-          <p className="muted small">The command appears here once Google Cloud is open.</p>
+          <p className="muted small">The command appears here once {words.name} is open.</p>
         )}
       </li>
       <li>
@@ -178,7 +192,7 @@ export function ReplaceOwnerAccess({
                 }}
               />
               <span id={ids.hint} className="muted small">
-                It starts with “register-setup1-”. Keep it to yourself.
+                It starts with “{words.codeStart}”. Keep it to yourself.
               </span>
             </div>
           )}
@@ -245,8 +259,8 @@ export function OwnerAccessRefused({ register }: { register: RegisterInfo }) {
   return (
     <Notice tone="problem" icon={KeyRound}>
       <p>
-        The online storage refused your owner access. If you turned it off in Google Cloud, or it
-        may be in someone else’s hands, replace it.
+        The online storage refused your owner access. If you turned it off in{" "}
+        {providerName(register.storage.provider)}, or it may be in someone else’s hands, replace it.
       </p>
       <a className="link-button" href={href({ screen: "settings", registerId: register.id })}>
         Replace owner access

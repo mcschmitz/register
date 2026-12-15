@@ -110,7 +110,17 @@ const shots = [
     name: "setup",
     hash: "#/create",
     ready: "What it costs",
-    viewport: { width: 760, height: 1000 },
+    viewport: { width: 760, height: 1250 },
+    clip: "main",
+  },
+  {
+    name: "setup-amazon",
+    hash: "#/create",
+    act: async (page) => {
+      await page.getByRole("radio", { name: /Amazon Web Services/ }).check();
+      await page.getByText("Good to know").waitFor();
+    },
+    viewport: { width: 760, height: 1450 },
     clip: "main",
   },
   {

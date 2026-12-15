@@ -90,6 +90,10 @@ const providerNames: Record<Storage["provider"], string> = {
   azure: "Microsoft Azure",
 };
 
+export function providerName(provider: Storage["provider"]): string {
+  return providerNames[provider];
+}
+
 function serviceName(storage: Storage): string {
   return storage.host ?? providerNames[storage.provider];
 }

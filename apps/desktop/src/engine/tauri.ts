@@ -17,6 +17,7 @@ import {
   type IdentityChoice,
   type InviteDetails,
   type InviteMade,
+  type OwnerAccessMode,
   type InvitePart,
   type Member,
   type LeftOver,
@@ -83,6 +84,10 @@ export class TauriEngine implements Engine {
     return call<RegisterInfo>("create_register", { input });
   }
 
+  ownerAccessSteps(folder: string) {
+    return call<StorageSetup>("owner_access_steps", { folder });
+  }
+
   openOwnerAccessSetup(folder: string) {
     return call<StorageSetup>("open_owner_access_setup", { folder });
   }
@@ -95,8 +100,8 @@ export class TauriEngine implements Engine {
     return call<OwnerAccessReplaced>("replace_owner_access", { folder });
   }
 
-  openOwnedRegisterSetup() {
-    return call<StorageSetup>("open_owned_register_setup");
+  openOwnedRegisterSetup(provider: StorageProvider, mode: OwnerAccessMode) {
+    return call<StorageSetup>("open_owned_register_setup", { provider, mode });
   }
 
   checkOwnedSetupCode(setupCode: string) {

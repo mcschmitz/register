@@ -255,8 +255,11 @@ async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
         .unwrap();
     kim.trash(song, "").await.unwrap();
     let erased_on = alex.project(song).await.unwrap().summary.erased_on.unwrap();
-    let in_three_days = chrono::Utc::now() + chrono::TimeDelta::days(3);
-    assert!((erased_on - in_three_days).abs() < chrono::TimeDelta::minutes(1));
+    let in_three_days = Timestamp::now()
+        .checked_add(Duration::from_secs(3 * 24 * 60 * 60))
+        .unwrap();
+    let off_by = (erased_on.since(in_three_days)).or_else(|| in_three_days.since(erased_on));
+    assert!(off_by.unwrap() < Duration::from_secs(60));
     let preview = kim.preview_erase(song).await.unwrap();
     assert!(preview.versions == 7 && preview.frees_bytes > 0);
     assert!(matches!(alex.erase(song).await, Err(Error::NotOwner)));

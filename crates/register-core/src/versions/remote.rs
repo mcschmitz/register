@@ -3,13 +3,13 @@ use std::io;
 use std::path::Path;
 use std::sync::PoisonError;
 
-use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError, project_name};
 use crate::model::{ContentHash, FORMAT_VERSION, FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{self, Diff, diff};
 use crate::store::{CreateOutcome, Progress, StoreError, Transferred, Uploaded, keys};
+use crate::timestamp::Timestamp;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSummary {
@@ -42,13 +42,13 @@ pub struct UnreadableProject {
 pub enum HistoryEntry {
     Version {
         version: Version,
-        published_at: DateTime<Utc>,
+        published_at: Timestamp,
         /// Against the previous readable version; for the first, every file is added.
         changes: Diff,
     },
     Unreadable {
         number: u64,
-        published_at: DateTime<Utc>,
+        published_at: Timestamp,
         /// [`VersionsError::DamagedVersion`] or [`VersionsError::UnsupportedFormat`].
         reason: VersionsError,
     },
@@ -305,7 +305,7 @@ impl Register {
 
     /// Version numbers with the time the storage received each, oldest first. Keys that are
     /// not exactly a version key are left out.
-    async fn version_list(&self, project: ProjectId) -> Result<Vec<(u64, DateTime<Utc>)>> {
+    async fn version_list(&self, project: ProjectId) -> Result<Vec<(u64, Timestamp)>> {
         let listing = self.store.list(&keys::versions(project)).await?;
         let mut versions: Vec<_> = listing
             .objects
@@ -313,7 +313,7 @@ impl Register {
             .filter_map(|object| {
                 let number = keys::version_number(&object.location)?;
                 (number > 0 && object.location == keys::version(project, number))
-                    .then_some((number, object.last_modified))
+                    .then_some((number, Timestamp::stored(&object)))
             })
             .collect();
         versions.sort_unstable_by_key(|(number, _)| *number);

@@ -15,14 +15,15 @@ mod tests;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use ulid::Ulid;
 
 pub use erase::{Erased, Erasure, ProjectUsage, Usage};
 
 use crate::model::{ProjectId, TrashRetention, Version};
 use crate::store::{StoreError, keys};
+use crate::timestamp::Timestamp;
 use crate::versions::{self, VersionsError};
 
 #[derive(Debug, thiserror::Error)]
@@ -48,7 +49,7 @@ pub type Result<T, E = MaintenanceError> = std::result::Result<T, E>;
 /// what has expired.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StorageTime {
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub can_delete: bool,
 }
 
@@ -59,7 +60,7 @@ pub struct Maintenance {
     /// Erased projects with the number and storage time of their erased record, so a pass reads
     /// each once. The time tells a record that replaced it, as when the owner undid the erase
     /// and the project was brought back under the same number.
-    erased: Mutex<HashMap<ProjectId, (u64, DateTime<Utc>)>>,
+    erased: Mutex<HashMap<ProjectId, (u64, Timestamp)>>,
 }
 
 impl Maintenance {
@@ -83,7 +84,7 @@ impl Maintenance {
             Err(e) => return Err(e.into()),
         };
         Ok(StorageTime {
-            now: written.last_modified,
+            now: Timestamp::stored(&written),
             can_delete,
         })
     }
@@ -93,12 +94,14 @@ impl Maintenance {
 /// storage received `at`. `None` when it is not in the trash or stays there until erased by
 /// hand. The marker carries the retention in effect when the project was moved to the trash,
 /// so a later change of the setting never makes it go sooner.
-pub fn erased_on(marker: &Version, at: DateTime<Utc>) -> Option<DateTime<Utc>> {
+pub fn erased_on(marker: &Version, at: Timestamp) -> Option<Timestamp> {
     if !marker.deleted || marker.erased {
         return None;
     }
     match marker.trash_retention.unwrap_or_default().clamped() {
-        TrashRetention::Days(days) => at.checked_add_signed(TimeDelta::days(days.into())),
+        TrashRetention::Days(days) => {
+            at.checked_add(Duration::from_secs(u64::from(days) * 24 * 60 * 60))
+        }
         TrashRetention::Never => None,
     }
 }

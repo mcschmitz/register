@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::model::{FileEntry, RelPath};
 use crate::scan::{Diff, Problem, Resolution, classify};
@@ -96,7 +96,7 @@ impl Plan {
 /// Names the local file of a conflict `name (conflict, <member>, <date>).ext`.
 pub(super) struct ConflictNames<'a> {
     pub member: &'a str,
-    pub date: NaiveDate,
+    pub date: Date,
     /// Whether anything is on disk at a path, including files a scan does not list.
     pub exists: &'a dyn Fn(&RelPath) -> bool,
 }
@@ -133,7 +133,7 @@ impl ConflictNames<'_> {
         if !member.trim().is_empty() {
             tag += &format!("{}, ", member.trim());
         }
-        tag += &self.date.format("%Y-%m-%d").to_string();
+        tag += &self.date.strftime("%Y-%m-%d").to_string();
         if n > 1 {
             tag += &format!(", {n}");
         }
@@ -307,4 +307,28 @@ fn lower(path: &RelPath) -> String {
 
 fn by_path(entries: &[FileEntry]) -> BTreeMap<&RelPath, &FileEntry> {
     entries.iter().map(|entry| (&entry.path, entry)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflict_copy_carries_the_date_it_is_given_as_year_month_day() {
+        let names = ConflictNames {
+            member: "Bo",
+            date: jiff::civil::date(2026, 1, 9),
+            exists: &|_| false,
+        };
+        let path = RelPath::new("Song/Song.als").unwrap();
+
+        let first = names.name(&path, 1).unwrap();
+        let second = names.name(&path, 2).unwrap();
+
+        assert_eq!(first.as_str(), "Song/Song (conflict, Bo, 2026-01-09).als");
+        assert_eq!(
+            second.as_str(),
+            "Song/Song (conflict, Bo, 2026-01-09, 2).als"
+        );
+    }
 }

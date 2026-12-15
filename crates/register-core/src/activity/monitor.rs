@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-use chrono::Utc;
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -13,6 +12,7 @@ use super::local::{self, FolderMap, Inspection};
 use super::tracker::Tracker;
 use super::{Settings, Update};
 use crate::model::ProjectId;
+use crate::timestamp::Timestamp;
 use crate::versions::{Register, VersionsError};
 
 /// Watches a register, keeps this member's activity events up to date and polls the bucket.
@@ -102,7 +102,7 @@ impl Monitor {
             let produced = tokio::select! {
                 command = commands.recv() => match command {
                     None => break,
-                    Some(Command::Poll) => tracker.poll(Utc::now()).await,
+                    Some(Command::Poll) => tracker.poll(Timestamp::now()).await,
                     Some(Command::Check(project)) => {
                         checks.start(&tracker, project);
                         Vec::new()
@@ -129,7 +129,7 @@ impl Monitor {
                     Vec::new()
                 },
                 Some((project, inspection)) = checks.next() => {
-                    let produced = tracker.checked(project, inspection, Utc::now()).await;
+                    let produced = tracker.checked(project, inspection, Timestamp::now()).await;
                     if checks.again.remove(&project) {
                         checks.start(&tracker, project);
                     } else if tracker.unsettled(project) {
@@ -138,7 +138,7 @@ impl Monitor {
                     produced
                 },
                 _ = poll.tick() => {
-                    let produced = tracker.poll(Utc::now()).await;
+                    let produced = tracker.poll(Timestamp::now()).await;
                     for project in tracker.unchecked() {
                         checks.start(&tracker, project);
                     }

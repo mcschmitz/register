@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
@@ -9,6 +8,7 @@ use super::{Register, Result};
 use crate::activity::{self, Control, Settings, Update, Working};
 use crate::maintenance::Maintenance;
 use crate::model::{Author, MemberId, ProjectId};
+use crate::timestamp::Timestamp;
 use crate::versions::VersionsError;
 
 /// Another member with unshared changes in a project.
@@ -17,7 +17,7 @@ use crate::versions::VersionsError;
 pub struct Activity {
     pub member: Author,
     /// From the storage's timestamps, not from the member's clock.
-    pub since: DateTime<Utc>,
+    pub since: Timestamp,
 }
 
 impl From<Working> for Activity {
@@ -236,7 +236,7 @@ impl Register {
     /// Who else is working on which project now.
     pub(super) async fn others_working(&self) -> Result<Vec<ProjectActivity>> {
         let window = Settings::default().window;
-        let now = Utc::now();
+        let now = Timestamp::now();
         let read = activity::read(self.versions.store(), now, window).await?;
         let me = self.config.member.id;
         Ok((read.projects.into_iter())

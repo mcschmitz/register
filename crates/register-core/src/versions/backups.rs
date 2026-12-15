@@ -2,10 +2,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use futures::{StreamExt, stream};
+use jiff::civil;
 use ulid::Ulid;
 
 use super::apply::{STAGING, staging_dir, step};
@@ -14,13 +14,14 @@ use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, ProjectId, RelPath};
 use crate::scan::{self, IgnoreRules, Problem, ScanCache};
 use crate::store::keys;
+use crate::timestamp::Timestamp;
 
 /// Files the app moved aside while they held content that is not stored in the register.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Backup {
     /// Names the backup for [`Register::remove_backup`].
     pub id: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// The folder holding the files, to show in the file manager.
     pub path: PathBuf,
     /// Relative to `path`; the first component is the project folder.
@@ -36,7 +37,19 @@ pub struct Staged {
     pub size: u64,
 }
 
-const ID_FORMAT: &str = "%Y-%m-%dT%H-%M-%S%.3fZ";
+fn id(time: Timestamp) -> String {
+    let time = time.utc();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}-{:02}-{:02}.{:03}Z",
+        time.year(),
+        time.month(),
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.subsec_nanosecond() / 1_000_000
+    )
+}
 
 impl Register {
     /// Oldest first.
@@ -237,21 +250,32 @@ fn backups_dir(root: &Path) -> PathBuf {
     root.join(LOCAL_DIR).join("backups")
 }
 
-fn created_at(id: &str) -> Option<DateTime<Utc>> {
-    let time = NaiveDateTime::parse_from_str(id, ID_FORMAT).ok()?.and_utc();
-    (time.format(ID_FORMAT).to_string() == id).then_some(time)
+fn created_at(id: &str) -> Option<Timestamp> {
+    let number = |range: std::ops::Range<usize>| id.get(range)?.parse::<i16>().ok();
+    let time = civil::DateTime::new(
+        number(0..4)?,
+        number(5..7)? as i8,
+        number(8..10)? as i8,
+        number(11..13)? as i8,
+        number(14..16)? as i8,
+        number(17..19)? as i8,
+        i32::from(number(20..23)?) * 1_000_000,
+    )
+    .ok()?;
+    let time = Timestamp::from_utc(time)?;
+    (self::id(time) == id).then_some(time)
 }
 
 /// A new folder named after the current time, unique even within the same millisecond.
 async fn create_unique(backups: &Path) -> io::Result<PathBuf> {
     tokio::fs::create_dir_all(backups).await?;
-    let mut time = Utc::now();
+    let mut time = Timestamp::now();
     loop {
-        let dir = backups.join(time.format(ID_FORMAT).to_string());
+        let dir = backups.join(id(time));
         match tokio::fs::create_dir(&dir).await {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                time += TimeDelta::milliseconds(1);
+                time = time.checked_add(Duration::from_millis(1)).unwrap_or(time);
             }
             Err(e) => return Err(e),
         }
@@ -301,4 +325,35 @@ fn remove_empty_folders(dir: &Path) {
         }
     }
     let _ = fs::remove_dir(dir);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_folders_are_named_after_the_utc_time_to_the_millisecond() {
+        let near_midnight = Timestamp::from_unix(1_780_360_200, 123_456_789).unwrap();
+
+        assert_eq!(id(near_midnight), "2026-06-02T00-30-00.123Z");
+        let read = created_at("2026-06-02T00-30-00.123Z").unwrap();
+        assert_eq!(
+            read,
+            Timestamp::from_unix(1_780_360_200, 123_000_000).unwrap()
+        );
+        assert_eq!(read.to_string(), "2026-06-02T00:30:00.123Z");
+    }
+
+    #[test]
+    fn folders_that_are_not_named_like_a_backup_are_not_backups() {
+        for name in [
+            "2026-06-02T00-30-00.123456Z",
+            "2026-06-02T00-30-00Z",
+            "2026-6-2T0-30-00.123Z",
+            "2026-06-02T24-00-00.000Z",
+            "2026-02-30T00-00-00.000Z",
+        ] {
+            assert_eq!(created_at(name), None, "{name}");
+        }
+    }
 }

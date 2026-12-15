@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
-use chrono::Local;
 use futures::FutureExt;
 use proptest::prelude::*;
 use ulid::Ulid;
@@ -14,6 +13,7 @@ use crate::model::{ContentHash, TrashRetention};
 use crate::scan::Diff;
 use crate::scan::IgnoreRules;
 use crate::store::keys;
+use crate::timestamp::Timestamp;
 
 /// Every file below `dir` with its content, by `/`-separated path.
 fn contents(dir: &Path) -> BTreeMap<String, String> {
@@ -103,7 +103,10 @@ fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 pub(super) fn today() -> String {
-    Local::now().date_naive().format("%Y-%m-%d").to_string()
+    Timestamp::now()
+        .local_date()
+        .strftime("%Y-%m-%d")
+        .to_string()
 }
 
 #[tokio::test]

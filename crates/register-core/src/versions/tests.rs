@@ -12,6 +12,7 @@ use crate::model::{ContentHash, MemberId, TrashRetention};
 use crate::scan::IgnoreRules;
 use crate::scan::{Scan, ScanCache};
 use crate::store::{Transferred, keys};
+use crate::timestamp::Timestamp;
 
 pub(super) fn no_progress(_: Transferred) {}
 
@@ -366,7 +367,7 @@ async fn publishing_an_unchanged_folder_is_refused() {
 async fn history_lists_each_version_with_its_changes() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);
-    let started = Utc::now();
+    let started = Timestamp::now();
     let project = add_song(&alex).await.project;
     write(&alex, "Song/Song.als", "set 2");
     write(&alex, "Song/vox.wav", "vox");

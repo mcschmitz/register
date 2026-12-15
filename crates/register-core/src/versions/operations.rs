@@ -2,8 +2,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::Local;
-
 use super::apply::{Target, step};
 use super::backups::{Backup, BackupDir, remove_staging};
 use super::plan::{self, Choice, Choices, ConflictNames, Plan, UpdatePlan};
@@ -16,6 +14,7 @@ use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, RelPath, Version};
 use crate::scan::{self, Diff, IgnoreRules, Problem, ScanCache};
 use crate::store::Progress;
+use crate::timestamp::Timestamp;
 
 #[derive(Debug)]
 pub struct Applied {
@@ -260,7 +259,7 @@ impl WorkingCopy {
         };
         let names = ConflictNames {
             member: "",
-            date: Local::now().date_naive(),
+            date: Timestamp::now().local_date(),
             exists: &|_| false,
         };
         plan::plan(
@@ -447,7 +446,7 @@ impl WorkingCopy {
         let root = self.register.root.join(folder);
         let names = ConflictNames {
             member: &self.register.author.name,
-            date: Local::now().date_naive(),
+            date: Timestamp::now().local_date(),
             exists: &|path: &RelPath| path.to_native(&root).symlink_metadata().is_ok(),
         };
         plan::plan(base, local, problems, target, choices, &names).map_err(VersionsError::Blocked)

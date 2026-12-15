@@ -3,10 +3,9 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use register_core::engine::{
     Activity, ActivityUpdate, LatestVersion, MemberId, NewerVersion, ProjectId, RegisterId,
-    SharedVersion,
+    SharedVersion, Timestamp,
 };
 use serde::Serialize;
 
@@ -181,7 +180,7 @@ pub fn announce_both_changing(
     project: ProjectId,
     name: &str,
     others: &[Activity],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Announcement {
     let names: Vec<&str> = others.iter().map(|o| o.member.name.as_str()).collect();
     let started: Vec<String> = (others.iter().enumerate())
@@ -220,9 +219,9 @@ fn listed<S: AsRef<str>>(items: &[S]) -> String {
 }
 
 /// Without a clock time: the system notification cannot know how this person reads times.
-fn ago(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let minutes = (now - since).num_minutes().max(0);
-    let count = |n: i64, unit: &str| match n {
+fn ago(since: Timestamp, now: Timestamp) -> String {
+    let minutes = now.since(since).map_or(0, |elapsed| elapsed.as_secs() / 60);
+    let count = |n: u64, unit: &str| match n {
         1 => format!("1 {unit} ago"),
         n => format!("{n} {unit}s ago"),
     };
@@ -236,7 +235,8 @@ fn ago(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use std::time::Duration;
+
     use register_core::engine::Author;
     use ulid::Ulid;
 
@@ -253,15 +253,15 @@ mod tests {
         }
     }
 
-    fn working(name: &str, minutes: i64) -> Activity {
+    fn working(name: &str, minutes: u64) -> Activity {
         Activity {
             member: member(name),
-            since: now() - TimeDelta::minutes(minutes),
+            since: now().saturating_sub(Duration::from_secs(minutes * 60)),
         }
     }
 
-    fn now() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_800_000_000, 0).unwrap()
+    fn now() -> Timestamp {
+        Timestamp::from_unix(1_800_000_000, 0).unwrap()
     }
 
     fn local(project: ProjectId, has_changes: bool, others: &[Activity]) -> ActivityUpdate {

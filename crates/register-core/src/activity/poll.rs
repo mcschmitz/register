@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use object_store::path::Path;
 use ulid::Ulid;
 
 use super::events::{self, Activity, EventCache, Working};
 use crate::model::ProjectId;
 use crate::store::{RemoteStore, StoreError, keys};
+use crate::timestamp::Timestamp;
 
 /// What changed in the bucket since the previous poll.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Poller {
         &mut self,
         store: &RemoteStore,
         checked_out: &HashMap<ProjectId, u64>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         window: Duration,
     ) -> Result<PollReport, StoreError> {
         let latest = latest_versions(store).await?;

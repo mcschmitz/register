@@ -66,6 +66,11 @@ clock/<ulid>.json                     written and deleted again to read the stor
   (Finder tags, resource forks) and creation and modification dates are not recorded.
   The scan uses a file's modification time to reuse hashes and to tell when it
   changed, but a version does not carry it.
+- Every time in a record, in local state and in what the window receives has one text form,
+  from `crates/register-core/src/timestamp.rs`: RFC 3339 in UTC with a `Z`, whole seconds and,
+  only when there is a fraction, 3, 6 or 9 digits. Records already stored use it, so it does not
+  change. Reading accepts any RFC 3339 offset. The storage library's own times are converted
+  there once, where an object's timestamp is read.
 - Wire types are in `crates/register-core/src/model.rs`.
 
 ## Local layout

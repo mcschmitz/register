@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::activity::Activity;
@@ -13,6 +12,7 @@ use crate::model::{Author, FileEntry, MemberId, ProjectId, RegisterId, RelPath, 
 use crate::profile::{self, Details, LiveVersion, Warning};
 use crate::scan::{Diff, Problem, diff};
 use crate::store::{Bucket, RemoteLocation};
+use crate::timestamp::Timestamp;
 use crate::versions::{self, Absent, Backup, Choice};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,9 +141,9 @@ pub struct VersionInfo {
     pub number: u64,
     pub author: Author,
     /// The author's clock.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the storage received the version; set where it is known.
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Timestamp>,
     pub message: String,
     pub restored_from: Option<u64>,
     /// This version moved the project to the trash.
@@ -157,7 +157,7 @@ impl VersionInfo {
     pub(super) fn new(
         version: &Version,
         previous: &[FileEntry],
-        published_at: Option<DateTime<Utc>>,
+        published_at: Option<Timestamp>,
     ) -> Self {
         Self::with_changes(version, &diff(previous, &version.files), published_at)
     }
@@ -165,7 +165,7 @@ impl VersionInfo {
     pub(super) fn with_changes(
         version: &Version,
         changes: &Diff,
-        published_at: Option<DateTime<Utc>>,
+        published_at: Option<Timestamp>,
     ) -> Self {
         Self {
             number: version.number,
@@ -193,10 +193,10 @@ pub struct ProjectSummary {
     /// Present when the folder has changes that are not shared.
     pub local_changes: Option<ChangeCounts>,
     /// Present for projects in the trash.
-    pub trashed_at: Option<DateTime<Utc>>,
+    pub trashed_at: Option<Timestamp>,
     /// When every member's app erases the project for good: present for projects in the trash,
     /// unless the register kept them until erased by hand when they were moved there.
-    pub erased_on: Option<DateTime<Utc>>,
+    pub erased_on: Option<Timestamp>,
     /// The project folder, when the project is on this computer; for
     /// [`ProjectStatus::FolderMissing`], where it was.
     pub folder: Option<PathBuf>,
@@ -246,7 +246,7 @@ pub struct AddingProject {
 #[serde(rename_all = "camelCase")]
 pub struct UnreadableVersion {
     pub number: u64,
-    pub published_at: DateTime<Utc>,
+    pub published_at: Timestamp,
     pub reason: String,
 }
 
@@ -492,7 +492,7 @@ pub struct Conflict {
     /// The author of the newer version.
     pub theirs: Author,
     /// Absent when the local file was removed.
-    pub mine_modified_at: Option<DateTime<Utc>>,
+    pub mine_modified_at: Option<Timestamp>,
     /// Absent when the newer version removed the file.
     pub theirs_size_bytes: Option<u64>,
     pub choice: ConflictChoice,
@@ -612,7 +612,7 @@ pub struct Restored {
 #[serde(rename_all = "camelCase")]
 pub struct BackupInfo {
     pub id: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub folder: PathBuf,
     /// Relative to `folder`; the first component is the project folder.
     pub files: Vec<PathBuf>,
@@ -714,4 +714,40 @@ pub(super) fn totals<'a>(entries: impl IntoIterator<Item = &'a FileEntry>) -> (u
         .fold((0, 0), |(bytes, files), entry| {
             (bytes + entry.size, files + 1)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use ulid::Ulid;
+
+    use super::*;
+    use crate::model::FORMAT_VERSION;
+
+    #[test]
+    fn window_receives_times_as_text_with_the_precision_they_have() {
+        let version = Version {
+            format: FORMAT_VERSION,
+            project: ProjectId(Ulid::new()),
+            number: 2,
+            name: "Song".into(),
+            author: Author {
+                id: MemberId(Ulid::new()),
+                name: "Kim".into(),
+            },
+            created_at: Timestamp::from_unix(1_796_843_100, 0).unwrap(),
+            message: String::new(),
+            restored_from: None,
+            deleted: false,
+            trash_retention: None,
+            erased: false,
+            files: Vec::new(),
+        };
+        let published = Timestamp::from_unix(1_796_843_160, 120_000_000);
+
+        let info = VersionInfo::with_changes(&version, &Diff::default(), published);
+
+        let sent = serde_json::to_value(&info).unwrap();
+        assert_eq!(sent["createdAt"], "2026-12-09T19:05:00Z");
+        assert_eq!(sent["publishedAt"], "2026-12-09T19:06:00.120Z");
+    }
 }

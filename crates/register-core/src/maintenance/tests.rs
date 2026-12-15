@@ -16,6 +16,7 @@ use super::*;
 use crate::model::{Author, ContentHash, FORMAT_VERSION, MemberId, SettingsRecord};
 use crate::scan::IgnoreRules;
 use crate::store::RemoteStore;
+use crate::timestamp::Timestamp;
 use crate::versions::PublishOutcome;
 
 type Hook = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
@@ -300,7 +301,7 @@ async fn trash_whose_time_ran_out_is_erased_with_everything_it_stored() {
 
 #[test]
 fn erase_date_comes_from_the_trash_record_itself() {
-    let at = Utc::now();
+    let at = Timestamp::from_unix(1_796_843_100, 250_000_000).unwrap();
     let marker = |retention| Version {
         format: FORMAT_VERSION,
         project: ProjectId(Ulid::new()),
@@ -319,9 +320,12 @@ fn erase_date_comes_from_the_trash_record_itself() {
         files: Vec::new(),
     };
 
-    assert_eq!(erased_on(&marker(None), at), Some(at + TimeDelta::days(30)));
+    let on = |marker| erased_on(&marker, at).map(|time| time.to_string());
+    assert_eq!(on(marker(None)).unwrap(), "2027-01-08T19:05:00.250Z");
+    let one_day = marker(Some(TrashRetention::Days(1)));
+    assert_eq!(on(one_day).unwrap(), "2026-12-10T19:05:00.250Z");
     let long = marker(Some(TrashRetention::Days(9000)));
-    assert_eq!(erased_on(&long, at), Some(at + TimeDelta::days(365)));
+    assert_eq!(on(long).unwrap(), "2027-12-09T19:05:00.250Z");
     assert_eq!(erased_on(&marker(Some(TrashRetention::Never)), at), None);
 }
 

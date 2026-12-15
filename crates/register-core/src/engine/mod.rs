@@ -37,6 +37,7 @@ pub use crate::provision::{
     BucketProblem, MemberAccess, MemberRights, OwnerSetup, Provisioner, SetupCodeError,
 };
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
+pub use crate::timestamp::Timestamp;
 
 use crate::access::{self, RegisterConfig, Role};
 use crate::maintenance::Maintenance;

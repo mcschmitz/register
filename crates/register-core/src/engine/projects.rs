@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 use unicode_normalization::UnicodeNormalization;
 
@@ -24,6 +23,7 @@ use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile::{self, Profile};
 use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
 use crate::store::{Transferred, keys};
+use crate::timestamp::Timestamp;
 use crate::versions::{
     Choices, HistoryEntry, ProjectState, PublishOutcome, RestoreOutcome, Status, UpdatePlan,
     VersionsError, WorkingCopy,
@@ -797,13 +797,13 @@ impl Register {
     }
 
     /// From the storage's timestamp of the version that moved the project to the trash.
-    async fn erased_on(&self, latest: &Version) -> Result<Option<DateTime<Utc>>> {
+    async fn erased_on(&self, latest: &Version) -> Result<Option<Timestamp>> {
         if !latest.deleted {
             return Ok(None);
         }
         let key = keys::version(latest.project, latest.number);
         let stored = self.versions.store().head(&key).await?;
-        Ok(stored.and_then(|stored| maintenance::erased_on(latest, stored.last_modified)))
+        Ok(stored.and_then(|stored| maintenance::erased_on(latest, Timestamp::stored(&stored))))
     }
 
     /// Compared with the version before it, or with nothing when that one cannot be read.
@@ -1040,9 +1040,9 @@ fn holds_files_of(folder: &Path, version: &Version) -> bool {
         })
 }
 
-fn modified_at(path: &Path) -> Option<DateTime<Utc>> {
+fn modified_at(path: &Path) -> Option<Timestamp> {
     let modified = fs::symlink_metadata(path).ok()?.modified().ok()?;
-    Some(modified.into())
+    Timestamp::from_system_time(modified)
 }
 
 /// Whether two folder names would be the same folder on macOS or Windows.

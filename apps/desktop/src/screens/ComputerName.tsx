@@ -24,17 +24,24 @@ export function ComputerNameField({
       <input
         id={ids.field}
         value={value}
-        maxLength={100}
+        aria-invalid={!fitsStorage(value)}
         aria-describedby={ids.hint}
         onChange={(event) => {
           onChange(event.target.value);
         }}
       />
-      <span id={ids.hint} className="muted small">
-        Your other computers show it in their list of your computers as owner.
+      <span id={ids.hint} className={fitsStorage(value) ? "muted small" : "small problem-text"}>
+        {fitsStorage(value)
+          ? "Your other computers show it in their list of your computers as owner."
+          : "This name is too long for the online storage. Shorten it."}
       </span>
     </div>
   );
+}
+
+/** The storage keeps at most 100 bytes of a name; letters with accents take two or more. */
+export function fitsStorage(name: string): boolean {
+  return new TextEncoder().encode(name.trim()).length <= 100;
 }
 
 export function nameOrNull(name: string): string | null {

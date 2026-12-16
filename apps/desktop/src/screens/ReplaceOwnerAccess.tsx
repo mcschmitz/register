@@ -13,7 +13,7 @@ import {
 } from "../engine/types";
 import { providerName } from "../format";
 import { Notice, errorMessage } from "../ui/ui";
-import { ComputerNameField, nameOrNull, useComputerName } from "./ComputerName";
+import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
 import { SetupCommand } from "./CreateRegister";
 import { Choices } from "./OpenOwnRegister";
 import { wordsFor } from "./setupProviders";
@@ -51,7 +51,6 @@ export function ReplaceOwnerAccess({
   const [opened, setSetup] = useState<StorageSetup | null>(null);
   const [openedFor, setOpenedFor] = useState({ mode, named });
   const setup = openedFor.mode === mode && openedFor.named === named ? opened : null;
-  const [doneMode, setDoneMode] = useState<OwnerAccessMode | null>(null);
   const [code, setCode] = useState("");
   const [kept, setKept] = useState(false);
   const [working, setWorking] = useState(false);
@@ -76,8 +75,8 @@ export function ReplaceOwnerAccess({
     return (
       <>
         <Notice tone="info" icon={CircleCheck}>
-          {doneMode === "add-one"
-            ? "This computer has owner access again. Your other computers keep theirs."
+          {done.register.storage.provider === "amazon"
+            ? "This computer has owner access again. Whether your other computers kept theirs depends on the command you ran; Your computers as owner in the register’s Settings shows which still have it."
             : "Your owner access is replaced. Setup codes made before this one no longer work."}
         </Notice>
         {done.storageProblems.length > 0 && (
@@ -106,7 +105,6 @@ export function ReplaceOwnerAccess({
         setKept(true);
       }
       const replaced = await engine.replaceOwnerAccess(folder);
-      setDoneMode(mode);
       setDone(replaced);
       onReplaced?.(replaced);
     } catch (caught) {
@@ -181,7 +179,7 @@ export function ReplaceOwnerAccess({
             <button
               type="button"
               className={setup ? "button" : "button button-primary"}
-              disabled={mode === null}
+              disabled={mode === null || (amazon && !fitsStorage(computer))}
               onClick={() => {
                 if (mode === null) return;
                 setError(null);
@@ -262,7 +260,13 @@ export function ReplaceOwnerAccess({
                 className="button button-primary"
                 disabled={working || (!kept && !code.trim())}
               >
-                {working ? "Replacing…" : kept ? "Try again" : "Replace owner access"}
+                {working
+                  ? "Saving…"
+                  : kept
+                    ? "Try again"
+                    : mode === "add-one"
+                      ? "Give this computer owner access"
+                      : "Replace owner access"}
               </button>
             </div>
           </form>

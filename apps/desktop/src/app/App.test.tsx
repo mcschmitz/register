@@ -926,4 +926,44 @@ describe("App", () => {
       await screen.findByText("Google Cloud can’t show your computers as owner yet."),
     ).toBeInTheDocument();
   });
+
+  it("names another computer without a name by when it was added, never as this computer", async () => {
+    const engine = new MockEngine({ delayScale: 0, amazon: true });
+    vi.spyOn(engine, "ownerDevices").mockResolvedValue({
+      devices: [
+        {
+          id: "o-this",
+          name: "Mia’s MacBook Pro",
+          added: "2026-05-10T09:00:00Z",
+          thisComputer: true,
+        },
+        { id: "o-other", name: null, added: "2026-11-02T09:00:00Z", thisComputer: false },
+      ],
+      endingTakesEffect: "within-a-minute",
+    });
+    const { user } = renderApp(`${studio}/settings`, engine);
+    await user.click(
+      await screen.findByRole("button", {
+        name: /End owner access: the computer without a name added Nov 2/,
+      }),
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByRole("heading", {
+        name: "End the owner access of the computer without a name added Nov 2?",
+      }),
+    ).toBeInTheDocument();
+    expect(dialog.queryByText(/This computer/)).toBeNull();
+  });
+
+  it("won’t open the terminal with a computer name too long for the storage", async () => {
+    const { user } = renderApp("#/create");
+    await user.click(await screen.findByRole("radio", { name: /Amazon Web Services/ }));
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await user.type(screen.getByLabelText("This computer’s name"), "é".repeat(51));
+
+    expect(screen.getByText(/too long for the online storage/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Amazon Web Services" })).toBeDisabled();
+  });
 });

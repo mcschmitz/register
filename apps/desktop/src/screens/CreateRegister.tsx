@@ -20,7 +20,7 @@ import {
 } from "../engine/types";
 import { describeStorage } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
-import { ComputerNameField, nameOrNull, useComputerName } from "./ComputerName";
+import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
 import { type SetupProvider, setupProviders, setupWords, wordsFor } from "./setupProviders";
 import { RetentionSelect, defaultRetention } from "./trashRetention";
 
@@ -373,6 +373,7 @@ function OpenStep({
         <button
           type="button"
           className={setup ? "button" : "button button-primary"}
+          disabled={provider === "amazon" && !fitsStorage(computer)}
           onClick={() => {
             setError(null);
             const named = provider === "amazon" ? nameOrNull(computer) : null;

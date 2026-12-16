@@ -73,7 +73,7 @@ export function OwnerComputers({ register }: { register: RegisterInfo }) {
               aria-label={
                 device.thisComputer
                   ? "Stop using this computer as owner"
-                  : `End owner access: ${device.name ?? "a computer without a name"}`
+                  : `End owner access: ${otherComputer(device)}`
               }
               onClick={() => {
                 setEnding(device);
@@ -124,7 +124,8 @@ function EndComputerDialog({
   const tasks = useTasks();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const name = device.name ?? "This computer";
+  const other = otherComputer(device);
+  const Other = other.charAt(0).toUpperCase() + other.slice(1);
   const soon =
     listed.endingTakesEffect === "within-a-minute" ? "within a minute" : "within an hour";
   const onlyOne = listed.devices.length === 1;
@@ -139,7 +140,7 @@ function EndComputerDialog({
           navigate({ screen: "registers" });
           return;
         }
-        tasks.notify(`${name} no longer has owner access to ${register.name}.`);
+        tasks.notify(`${Other} no longer has owner access to ${register.name}.`);
         onEnded();
       },
       (caught: unknown) => {
@@ -154,7 +155,7 @@ function EndComputerDialog({
       title={
         device.thisComputer
           ? "Stop using this computer as owner?"
-          : `End the owner access of ${name}?`
+          : `End the owner access of ${other}?`
       }
       onClose={onClose}
       busy={working}
@@ -204,7 +205,7 @@ function EndComputerDialog({
       ) : (
         <>
           <p>
-            <strong>What stops:</strong> {name} can no longer open {register.name} as its owner. It
+            <strong>What stops:</strong> {Other} can no longer open {register.name} as its owner. It
             stops reaching the online storage {soon}. The register folder on it stays as it is.
           </p>
           <p>
@@ -221,4 +222,12 @@ function EndComputerDialog({
       )}
     </Modal>
   );
+}
+
+/** Another computer as the owner can tell it apart: by its name, or else by when it was added. */
+function otherComputer(device: OwnerDevice): string {
+  if (device.name) return device.name;
+  return device.added
+    ? `the computer without a name added ${formatDay(device.added)}`
+    : "a computer without a name";
 }

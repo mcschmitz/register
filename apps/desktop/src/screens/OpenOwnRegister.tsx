@@ -14,7 +14,7 @@ import {
 } from "../engine/types";
 import { describeStorage, formatDay, plural, providerName } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
-import { ComputerNameField, nameOrNull, useComputerName } from "./ComputerName";
+import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
 import { FolderPicker, SetupCommand } from "./CreateRegister";
 import { type SetupProvider, setupProviders, setupWords } from "./setupProviders";
 
@@ -252,6 +252,7 @@ function GetTheCode({
             <button
               type="button"
               className={setup ? "button" : "button button-primary"}
+              disabled={provider === "amazon" && !fitsStorage(computer)}
               onClick={() => {
                 setError(null);
                 engine.openOwnedRegisterSetup(provider, mode, named).then((opened) => {

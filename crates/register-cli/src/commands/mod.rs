@@ -32,13 +32,6 @@ pub(super) async fn run(cli: &Cli) -> Outcome {
     let progress = Reported::new(&progress);
     let progress = &|p| progress.report(p);
     match &cli.command {
-        Command::SetupStorage { .. }
-        | Command::Create { .. }
-        | Command::Join { .. }
-        | Command::JoinAgain => setup::run(cli, &engine, &out).await?,
-        Command::ReplaceOwnerAccess { .. } | Command::OpenAsOwner { .. } => {
-            owner::run(cli, &engine, &out).await?;
-        }
         command => {
             let register = engine.open(&cli.register)?;
             on_register(&register, command, &out, progress).await?;
@@ -60,30 +53,11 @@ async fn on_register(
         | Command::JoinAgain
         | Command::ReplaceOwnerAccess { .. }
         | Command::OpenAsOwner { .. } => {}
-        Command::Info
-        | Command::List
-        | Command::Watch
-        | Command::Status { .. }
-        | Command::History { .. }
-        | Command::Folders
-        | Command::Add { .. }
-        | Command::Download { .. }
-        | Command::Share { .. }
-        | Command::Update { .. }
-        | Command::Restore { .. }
-        | Command::Free { .. }
-        | Command::Trash { .. }
-        | Command::PutBack { .. } => projects::run(register, command, out, progress).await?,
+        Command::Download { project } => {
+        }
         Command::Compare(args) => args.run(register, out, progress).await?,
-        Command::Backups
-        | Command::RemoveBackup { .. }
-        | Command::Staged
-        | Command::RemoveStaged { .. } => leftovers::run(register, command, out).await?,
-        Command::Invite { .. }
-        | Command::Members
-        | Command::Revoke { .. }
-        | Command::Devices
-        | Command::EndDevice { .. } => owner::on_register(register, command, out).await?,
+        Command::RemoveStaged { project } => {
+        }
     }
     Ok(())
 }

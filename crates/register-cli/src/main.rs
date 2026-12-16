@@ -20,16 +20,11 @@ impl From<Error> for Failure {
         let mut lines = vec![error.to_string()];
         if let Error::BlockedByFiles(problems) = &error {
             lines.extend(problems.iter().map(problem_text));
-        }
         Self(lines.join("\n"))
-    }
-}
 
 impl From<std::io::Error> for Failure {
     fn from(error: std::io::Error) -> Self {
         Self(format!("could not read the input: {error}"))
-    }
-}
 
 type Outcome = Result<(), Failure>;
 
@@ -43,8 +38,4 @@ async fn main() -> ExitCode {
                 println!("{}", json!({ "error": message }));
             } else {
                 eprintln!("register: {message}");
-            }
             ExitCode::FAILURE
-        }
-    }
-}

@@ -31,29 +31,9 @@ pub(super) struct Cli {
 #[derive(Subcommand)]
 pub(super) enum Command {
     /// Show how to set up storage for a new register.
-    SetupStorage {
-        provider: Provider,
-        /// The name your other computers show for this one, where the storage keeps it.
-        #[arg(long)]
-        computer: Option<String>,
-    },
     /// Make FOLDER a new register. Reads the setup code from standard input.
-    Create {
-        folder: PathBuf,
-        #[arg(long)]
-        name: String,
-        /// Your name, as other members see it.
-        #[arg(long)]
-        me: String,
-    },
     /// Join a register with FOLDER as its folder. Reads the invite code from standard input
     /// and its passphrase, if any, from REGISTER_PASSPHRASE.
-    Join {
-        folder: PathBuf,
-        /// Only show where the invite code leads.
-        #[arg(long)]
-        check: bool,
-    },
     /// For a member whose access stopped working: join the register in --register again with a
     /// new invite code to it, read from standard input like `join`.
     JoinAgain,
@@ -71,13 +51,6 @@ pub(super) enum Command {
     /// List folders in the register that are not projects yet.
     Folders,
     /// Make a folder in the register a project and share it.
-    Add {
-        folder: String,
-        #[arg(long, short, default_value = "")]
-        message: String,
-        #[arg(long)]
-        preview: bool,
-    },
     /// Download a project that is not on this computer.
     Download { project: String },
     /// Compare a folder in the register that has a project's name, while the project is not on
@@ -88,56 +61,11 @@ pub(super) enum Command {
     /// --folder, becomes its folder at once.
     Compare(Compare),
     /// Share the changes in a project's folder as a new version.
-    Share {
-        project: String,
-        #[arg(long, short, default_value = "")]
-        message: String,
-        #[arg(long)]
-        preview: bool,
-    },
     /// Get the latest version. Conflicts keep both files unless chosen otherwise.
-    Update {
-        project: String,
-        #[arg(long)]
-        preview: bool,
-        /// Keep this computer's file for a conflicting path.
-        #[arg(long, value_name = "PATH")]
-        keep_mine: Vec<String>,
-        /// Take the newer version's file for a conflicting path.
-        #[arg(long, value_name = "PATH")]
-        take_theirs: Vec<String>,
-        /// The version a preview showed; by default the latest.
-        #[arg(long, value_name = "VERSION")]
-        to: Option<u64>,
-    },
     /// Make the folder match an old version and share that as a new version.
-    Restore {
-        project: String,
-        version: u64,
-        #[arg(long, short, default_value = "")]
-        message: String,
-        #[arg(long)]
-        preview: bool,
-    },
     /// Remove a project's files from this computer.
-    Free {
-        project: String,
-        /// Also when the folder has unshared changes; they are kept in a backup.
-        #[arg(long)]
-        discard_unshared: bool,
-    },
     /// Move a project to the trash for every member.
-    Trash {
-        project: String,
-        #[arg(long, short, default_value = "")]
-        message: String,
-    },
     /// Bring a project back from the trash.
-    PutBack {
-        project: String,
-        #[arg(long, short, default_value = "")]
-        message: String,
-    },
     /// List files the app moved aside because their content was not shared.
     Backups,
     /// Delete a backup for good.
@@ -148,11 +76,6 @@ pub(super) enum Command {
     RemoveStaged { project: String },
     /// For the owner: give a new member access and write their invite code to FILE, which
     /// must not exist yet. Protects the code with REGISTER_PASSPHRASE when it is set.
-    Invite {
-        name: String,
-        #[arg(long)]
-        file: PathBuf,
-    },
     /// For the owner: list the members.
     Members,
     /// For the owner: take a member's access away.
@@ -165,20 +88,6 @@ pub(super) enum Command {
     EndDevice { device: String },
     /// For the owner: give this computer new owner access, after the old one leaked, stopped
     /// working or was lost. Reads the new setup code from standard input.
-    ReplaceOwnerAccess {
-        /// Only show how to get the new setup code.
-        #[arg(long)]
-        steps: bool,
-        /// With --steps: keep the owner access of your other computers, where the storage
-        /// allows it, as after this computer was ended. Without it the command ends owner access
-        /// on every computer, as after a lost computer or a leaked code.
-        #[arg(long, requires = "steps")]
-        keep_others: bool,
-        /// With --steps: the name your other computers show for this one, where the storage
-        /// keeps it.
-        #[arg(long, requires = "steps")]
-        computer: Option<String>,
-    },
     /// For the owner: open a register you own on this computer, which does not have it yet,
     /// with FOLDER as its folder, after the computer that had it was lost. Reads a setup code
     /// from standard input. Making that code ends your owner access on every other computer.
@@ -187,36 +96,36 @@ pub(super) enum Command {
     /// register as its owner. Paste only a code you made yourself, in your own account. A code
     /// someone else sent you can lead you into their storage, and what you share there is
     /// theirs.
-    OpenAsOwner {
-        #[arg(required_unless_present = "steps")]
-        folder: Option<PathBuf>,
-        /// Only show how to get the setup code.
-        #[arg(long, conflicts_with = "folder")]
-        steps: bool,
-        /// With --steps: where the register is stored.
-        #[arg(long, value_enum, default_value = "google", requires = "steps")]
-        provider: Provider,
-        /// With --steps: keep the owner access of your other computers, where the storage
-        /// allows it. Without it the command ends owner access on every other computer.
-        #[arg(long, requires = "steps")]
-        keep_others: bool,
-        /// With --steps: the name your other computers show for this one, where the storage
-        /// keeps it.
-        #[arg(long, requires = "steps")]
-        computer: Option<String>,
-        /// Only show the register the code leads to and who you can be in it.
-        #[arg(long, conflicts_with_all = ["as_member", "me"])]
-        check: bool,
-        /// Be the person with this id from `--check`, so your versions stay yours.
-        #[arg(long = "as", value_name = "MEMBER_ID", conflicts_with = "me")]
-        as_member: Option<String>,
-        /// Be someone new in the register, with this name.
-        #[arg(long, value_name = "NAME")]
-        me: Option<String>,
-    },
 }
 
 #[derive(clap::Args)]
+    provider: Provider,
+    /// The name your other computers show for this one, where the storage keeps it.
+    #[arg(long)]
+    computer: Option<String>,
+}
+
+    folder: PathBuf,
+    #[arg(long)]
+    name: String,
+    /// Your name, as other members see it.
+    #[arg(long)]
+    me: String,
+}
+
+    folder: PathBuf,
+    /// Only show where the invite code leads.
+    #[arg(long)]
+    check: bool,
+}
+
+    folder: String,
+    #[arg(long, short, default_value = "")]
+    message: String,
+    #[arg(long)]
+    preview: bool,
+}
+
 pub(super) struct Compare {
     pub(super) project: String,
     /// For a project whose folder is missing: another folder directly in the register,
@@ -246,6 +155,97 @@ pub(super) struct Compare {
     /// so that the answer applies to those files only.
     #[arg(long, value_name = "CODE", requires = "absent")]
     pub(super) missing: Option<String>,
+}
+
+    project: String,
+    #[arg(long, short, default_value = "")]
+    message: String,
+    #[arg(long)]
+    preview: bool,
+}
+
+    project: String,
+    #[arg(long)]
+    preview: bool,
+    /// Keep this computer's file for a conflicting path.
+    #[arg(long, value_name = "PATH")]
+    keep_mine: Vec<String>,
+    /// Take the newer version's file for a conflicting path.
+    #[arg(long, value_name = "PATH")]
+    take_theirs: Vec<String>,
+    /// The version a preview showed; by default the latest.
+    #[arg(long, value_name = "VERSION")]
+    to: Option<u64>,
+}
+
+    project: String,
+    version: u64,
+    #[arg(long, short, default_value = "")]
+    message: String,
+    #[arg(long)]
+    preview: bool,
+}
+
+    project: String,
+    /// Also when the folder has unshared changes; they are kept in a backup.
+    #[arg(long)]
+    discard_unshared: bool,
+}
+
+    project: String,
+    #[arg(long, short, default_value = "")]
+    message: String,
+}
+
+    project: String,
+    #[arg(long, short, default_value = "")]
+    message: String,
+}
+
+    name: String,
+    #[arg(long)]
+    file: PathBuf,
+}
+
+    /// Only show how to get the new setup code.
+    #[arg(long)]
+    steps: bool,
+    /// With --steps: keep the owner access of your other computers, where the storage
+    /// allows it, as after this computer was ended. Without it the command ends owner access
+    /// on every computer, as after a lost computer or a leaked code.
+    #[arg(long, requires = "steps")]
+    keep_others: bool,
+    /// With --steps: the name your other computers show for this one, where the storage
+    /// keeps it.
+    #[arg(long, requires = "steps")]
+    computer: Option<String>,
+}
+
+    #[arg(required_unless_present = "steps")]
+    folder: Option<PathBuf>,
+    /// Only show how to get the setup code.
+    #[arg(long, conflicts_with = "folder")]
+    steps: bool,
+    /// With --steps: where the register is stored.
+    #[arg(long, value_enum, default_value = "google", requires = "steps")]
+    provider: Provider,
+    /// With --steps: keep the owner access of your other computers, where the storage
+    /// allows it. Without it the command ends owner access on every other computer.
+    #[arg(long, requires = "steps")]
+    keep_others: bool,
+    /// With --steps: the name your other computers show for this one, where the storage
+    /// keeps it.
+    #[arg(long, requires = "steps")]
+    computer: Option<String>,
+    /// Only show the register the code leads to and who you can be in it.
+    #[arg(long, conflicts_with_all = ["as_member", "me"])]
+    check: bool,
+    /// Be the person with this id from `--check`, so your versions stay yours.
+    #[arg(long = "as", value_name = "MEMBER_ID", conflicts_with = "me")]
+    as_member: Option<String>,
+    /// Be someone new in the register, with this name.
+    #[arg(long, value_name = "NAME")]
+    me: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

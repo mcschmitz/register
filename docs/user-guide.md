@@ -97,8 +97,10 @@ Choose **Amazon Web Services** in the first step. The steps are the same, at Ama
 
 **What it costs.** Amazon bills you directly, at Amazon's prices. In December 2026 that was about
 $0.023 per GB each month for the space your projects take, and $0.09 per GB that people download
-after the first 100 GB each month. Storing 50 GB and downloading 50 GB in one month costs about
-$1.20, plus up to about 50 cents a month for each person who keeps Register open all day.
+after the first 100 GB each month, when the files are kept in the US or Ireland. Frankfurt, Tokyo
+and Sydney cost a little more: up to $0.025 per GB of space, and from Tokyo and Sydney about
+$0.11 per GB downloaded. Storing 50 GB and downloading 50 GB in one month costs about $1.20 to
+$1.25, plus up to about 50 cents a month for each person who keeps Register open all day.
 [setup/amazon/README.md](../setup/amazon/README.md#what-it-costs) has the details. Members pay
 nothing.
 

@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 
 use register_core::engine::{Credential, OwnerSetup, Storage};
 
+mod scripts;
+
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/google/setup.sh");
 const BUCKET: &str = "register-band-k3x9";
 
@@ -49,18 +51,14 @@ fn run(state: &Path) -> Output {
 fn run_with(state: &Path, args: &[&str], typed: &str) -> Output {
     let bin = state.join("bin");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let mut child = Command::new("bash")
-        .arg(SCRIPT)
-        .args(args)
-        .env("PATH", path)
-        .env("FAKE_GCLOUD_STATE", state)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), typed.as_bytes()).unwrap();
-    child.wait_with_output().unwrap()
+    let child = scripts::start(
+        Command::new("bash")
+            .arg(SCRIPT)
+            .args(args)
+            .env("PATH", path)
+            .env("FAKE_GCLOUD_STATE", state),
+    );
+    scripts::finish(child, typed)
 }
 
 /// A stand-in for `gcloud` in a fresh folder.

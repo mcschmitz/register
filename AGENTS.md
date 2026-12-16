@@ -26,6 +26,9 @@ moon toolchain plugins.
   level.
 - Comments and doc comments only where a name cannot say it. No header comments restating the
   file or function name.
+- Prefer short source files, Rust and TypeScript alike. When a file that is not a test grows
+  past about 600 lines, look for a part that stands on its own and give it its own module. This
+  is a recommendation, not a limit: do not split a file only to meet the number.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
 - Every pull request keeps the documentation true. When behaviour or the window changes, update
   `README.md`, `docs/user-guide.md` and `docs/how-it-works.md` in the same change, and retake the

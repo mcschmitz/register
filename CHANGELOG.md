@@ -31,8 +31,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 - With Amazon Web Services, `register devices` lists the owner's computers, with their names
   and when they were added, and `register end-device` ends one, from another computer or from
-  itself. The commands that show what to run in CloudShell take `--computer NAME`, the name the
-  other computers show for this one.
+  itself. `register replace-owner-access --steps --keep-others` gives a computer its owner
+  access back without ending the others'. The commands that show what to run in CloudShell take
+  `--computer NAME`, the name the other computers show for this one.
 
 ### Changed
 

@@ -257,12 +257,14 @@ impl Engine {
         self.open(folder)
     }
 
-    /// For the owner of the register in `folder`: how to get a setup code that replaces this
-    /// computer's owner access, named `computer` as in [`storage_setup`]. Works without that
-    /// access.
+    /// For the owner of the register in `folder`: how to get a setup code that gives this
+    /// computer owner access again, ending it on every computer or, where the storage offers it,
+    /// leaving the owner's other computers theirs ([`owner_access_modes`]). Named `computer` as
+    /// in [`storage_setup`]. Works without the old access.
     pub fn owner_access_setup(
         &self,
         folder: &Path,
+        mode: OwnerAccessMode,
         computer: Option<&str>,
     ) -> Result<StorageSetup> {
         let config = RegisterConfig::load(folder)?;
@@ -270,22 +272,16 @@ impl Engine {
             return Err(Error::NotOwner);
         }
         match &config.location.bucket {
-            Bucket::Gcs { bucket } if config.location.prefix.is_empty() => owner_access_steps_at(
-                StorageProvider::Google,
-                Some(bucket),
-                OwnerAccessMode::ReplaceAll,
-                computer,
-            ),
+            Bucket::Gcs { bucket } if config.location.prefix.is_empty() => {
+                owner_access_steps_at(StorageProvider::Google, Some(bucket), mode, computer)
+            }
             Bucket::S3 {
                 bucket,
                 endpoint: None,
                 ..
-            } if config.location.prefix.is_empty() => owner_access_steps_at(
-                StorageProvider::Amazon,
-                Some(bucket),
-                OwnerAccessMode::ReplaceAll,
-                computer,
-            ),
+            } if config.location.prefix.is_empty() => {
+                owner_access_steps_at(StorageProvider::Amazon, Some(bucket), mode, computer)
+            }
             _ => Err(Error::Unsupported),
         }
     }

@@ -184,6 +184,11 @@ enum Command {
         /// Only show how to get the new setup code.
         #[arg(long)]
         steps: bool,
+        /// With --steps: keep the owner access of your other computers, where the storage
+        /// allows it, as after this computer was ended. Without it the command ends owner access
+        /// on every computer, as after a lost computer or a leaked code.
+        #[arg(long, requires = "steps")]
+        keep_others: bool,
         /// With --steps: the name your other computers show for this one, where the storage
         /// keeps it.
         #[arg(long, requires = "steps")]
@@ -206,6 +211,10 @@ enum Command {
         /// With --steps: where the register is stored.
         #[arg(long, value_enum, default_value = "google", requires = "steps")]
         provider: Provider,
+        /// With --steps: keep the owner access of your other computers, where the storage
+        /// allows it. Without it the command ends owner access on every other computer.
+        #[arg(long, requires = "steps")]
+        keep_others: bool,
         /// With --steps: the name your other computers show for this one, where the storage
         /// keeps it.
         #[arg(long, requires = "steps")]
@@ -389,14 +398,18 @@ async fn run(cli: &Cli) -> Outcome {
         }
         Command::ReplaceOwnerAccess {
             steps: true,
+            keep_others,
             computer,
         } => {
-            let setup = engine.owner_access_setup(&cli.register, computer.as_deref())?;
+            let mode = owner_access_mode(*keep_others);
+            let setup = engine.owner_access_setup(&cli.register, mode, computer.as_deref())?;
             out.print(&setup, |s| {
                 format!(
-                    "Open {} and run:\n\n{}\n\nThen run `register replace-owner-access` with the \
-                     setup code it prints.",
-                    s.url, s.command
+                    "Open {} and run:\n\n{}\n\n{} Then run `register replace-owner-access` with \
+                     the setup code it prints.",
+                    s.url,
+                    s.command,
+                    others_after(mode)
                 )
             });
         }
@@ -415,20 +428,19 @@ async fn run(cli: &Cli) -> Outcome {
         Command::OpenAsOwner {
             steps: true,
             provider,
+            keep_others,
             computer,
             ..
         } => {
-            let setup = engine::owner_access_steps(
-                (*provider).into(),
-                engine::OwnerAccessMode::ReplaceAll,
-                computer.as_deref(),
-            )?;
+            let mode = owner_access_mode(*keep_others);
+            let setup = engine::owner_access_steps((*provider).into(), mode, computer.as_deref())?;
             out.print(&setup, |s| {
                 format!(
-                    "Open {} and run:\n\n{}\n\nThis ends your owner access on every other \
-                     computer. Then run `register open-as-owner FOLDER --check` with the setup \
-                     code it prints.",
-                    s.url, s.command
+                    "Open {} and run:\n\n{}\n\n{} Then run `register open-as-owner FOLDER \
+                     --check` with the setup code it prints.",
+                    s.url,
+                    s.command,
+                    others_after(mode)
                 )
             });
         }
@@ -739,7 +751,8 @@ async fn on_register(
                 engine::Ended::AnotherComputer => format!("Ended the owner access of {device}"),
                 engine::Ended::ThisComputer => "This computer is no longer one of the owner's. \
                     The register opens here again once you add this computer in the storage \
-                    provider's terminal."
+                    provider's terminal: `register replace-owner-access --steps --keep-others` \
+                    shows the command, which leaves your other computers their owner access."
                     .into(),
             });
         }
@@ -1011,6 +1024,25 @@ impl<'a> Reported<'a> {
         if *last != key {
             *last = key;
             (self.inner)(progress);
+        }
+    }
+}
+
+fn owner_access_mode(keep_others: bool) -> engine::OwnerAccessMode {
+    match keep_others {
+        true => engine::OwnerAccessMode::AddOne,
+        false => engine::OwnerAccessMode::ReplaceAll,
+    }
+}
+
+fn others_after(mode: engine::OwnerAccessMode) -> &'static str {
+    match mode {
+        engine::OwnerAccessMode::AddOne => {
+            "It gives this computer owner access and leaves your other computers theirs."
+        }
+        engine::OwnerAccessMode::ReplaceAll => {
+            "It ends your owner access on every other computer: use it after a computer was \
+             lost or a setup code may have leaked."
         }
     }
 }

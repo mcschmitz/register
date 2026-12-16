@@ -286,7 +286,8 @@ differs:
 - **Your computers as owner.** Each has its own owner key. `register devices` lists them and
   `register end-device` ends one within a minute, from another of your computers or from the
   computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
-  as below, since its key may already have been copied.
+  as below, since its key may already have been copied. Listing them also tidies away owner
+  identities left without a key once they are ten minutes old.
 - **A lost or leaked owner key** can end your other computers' owner access, which locks you out
   of managing members until you act. It can never make owner access, so it never outlives a
   replacement: run the command `register replace-owner-access --steps` shows in CloudShell (from

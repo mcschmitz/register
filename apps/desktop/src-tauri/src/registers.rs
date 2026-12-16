@@ -444,7 +444,9 @@ impl Registers {
     /// that replaces their access.
     pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup, Problem> {
         let folder = self.listed(folder)?;
-        Ok(self.engine.owner_access_setup(&folder, None)?)
+        Ok(self
+            .engine
+            .owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, None)?)
     }
 
     /// Keeps a setup code for [`Self::replace_owner_access`] in `folder` until the next check.

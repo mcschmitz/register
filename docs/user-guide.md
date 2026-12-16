@@ -404,14 +404,18 @@ On the command line: `register open-as-owner --steps` shows the command,
 its history, and `register open-as-owner FOLDER --as ID` (or `--me NAME`) reads the code again
 and opens the register.
 
-**Your computers as owner, with Amazon Web Services.** Each of your computers has its own owner
-access. On the command line, `register devices` lists them, with their names and when they were
-added, and marks this one; `register end-device ID` ends one within a minute, another computer
-or this one. A computer you ended no longer opens the register as its owner until you add it
-again in CloudShell. For a lost or stolen computer, replace owner access on all of them instead,
-since its access may already have been copied. Google Cloud can't list your computers yet.
+**Using a register as its owner on more than one computer.** With Google Cloud this isn't
+possible yet: getting a setup code for one computer ends the owner access of the others.
 
-Using one register as its owner on two computers at the same time is not possible yet.
+With Amazon Web Services each of your computers has its own owner access. To add one, choose
+**Open a register you own** on it and keep your other computers' owner access; on the command
+line, `register open-as-owner --steps --provider amazon --keep-others` shows the command.
+`register devices` lists your computers, with their names and when they were added, and marks
+this one; `register end-device ID` ends one within a minute, another computer or this one. A
+computer you ended no longer opens the register as its owner until you add it again:
+`register replace-owner-access --steps --keep-others` shows the command, which leaves your other
+computers their owner access. For a lost or stolen computer, replace owner access on all of them
+instead, since its access may already have been copied.
 
 ## Updating Register
 

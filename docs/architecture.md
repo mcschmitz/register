@@ -697,9 +697,13 @@ access: adding a computer and replacing all stay in the provider's terminal. Nam
 computer after it was added (`Provisioner::name_this_device`) is for kinds that do not take the
 name when adding. A kind that cannot do this answers `OwnerDevicesUnsupported`, as Google Cloud
 and Azure do for now; one that can once its storage is updated answers `NeedsStorageUpdate`.
-Nothing assumes a number of computers. The command line has `register devices` and
-`register end-device ID`; the three commands that show a terminal command take
-`--computer NAME`, which goes to storage that keeps names when adding.
+Nothing assumes a number of computers. A computer that was ended gets owner access back the
+way any computer does; for a register already on it, `Engine::owner_access_setup` takes the
+mode too, so where the storage offers `AddOne` the way back leaves the other computers theirs.
+The command line has `register devices` and `register end-device ID`; `replace-owner-access
+--steps` and `open-as-owner --steps` take `--keep-others` for `AddOne` (replacing all stays the
+default and the printed text says which it is), and the three commands that show a terminal
+command take `--computer NAME`, which goes to storage that keeps names when adding.
 
 ### Google Cloud
 

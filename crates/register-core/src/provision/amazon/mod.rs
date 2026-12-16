@@ -18,10 +18,13 @@ pub use api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, Us
 pub use http::HttpAmazonApi;
 
 use super::{
-    BucketProblem, MemberAccess, MemberRights, OwnerAccessMode, ProvisionError, Provisioner,
+    BucketProblem, Ended, EndingTakesEffect, MemberAccess, MemberRights, OwnerAccessMode,
+    OwnerDevice, OwnerDevices, ProvisionError, Provisioner,
 };
+use crate::access::is_valid_name;
 use crate::model::{Author, MemberId};
 use crate::store::Credential;
+use crate::timestamp::Timestamp;
 
 /// The owner's own CloudShell terminal, signed in as them.
 pub const CLOUD_SHELL_URL: &str = "https://console.aws.amazon.com/cloudshell/home";
@@ -53,6 +56,12 @@ pub fn owner_access_command(mode: OwnerAccessMode, bucket: Option<&str>) -> Opti
     }
 }
 
+/// The option that names the computer the setup command gives owner access, encoded so that
+/// nothing of the name reaches the shell. `None` for a name Register would not accept.
+pub fn name_option(name: &str) -> Option<String> {
+    is_valid_name(name).then(|| format!("--name {}", name_tag(name)))
+}
+
 /// The bucket names the setup makes: `register-` and lowercase letters and digits.
 fn is_register_bucket(bucket: &str) -> bool {
     bucket.strip_prefix("register-").is_some_and(|suffix| {
@@ -65,6 +74,10 @@ const MEMBER_USER_PREFIX: &str = "m-";
 /// The member's name, base64url without padding: tag values allow too few characters for names.
 const NAME_TAG: &str = "register-name";
 const NAME_MAX_BYTES: usize = 100;
+
+/// An owner identity without a key that is younger than this may be a computer the terminal is
+/// adding right now, so it is left alone.
+const LEFTOVER_AGE: Duration = Duration::from_secs(10 * 60);
 
 /// How long to wait for a user created moments ago to become visible to the rest of IAM.
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +100,8 @@ pub struct AmazonProvisioner<A> {
     api: A,
     bucket: String,
     retry: Retry,
+    /// The id of the key in use, where known.
+    own_key: Option<String>,
 }
 
 impl AmazonProvisioner<HttpAmazonApi> {
@@ -98,13 +113,21 @@ impl AmazonProvisioner<HttpAmazonApi> {
         secret: &crate::store::Secret,
     ) -> Result<Self, ProvisionError> {
         let api = HttpAmazonApi::new(region, access_key_id, secret)?;
-        Ok(Self::new(api, bucket.to_owned(), Retry::default()))
+        Ok(Self {
+            own_key: Some(access_key_id.to_owned()),
+            ..Self::new(api, bucket.to_owned(), Retry::default())
+        })
     }
 }
 
 impl<A: AmazonApi> AmazonProvisioner<A> {
     pub fn new(api: A, bucket: String, retry: Retry) -> Self {
-        Self { api, bucket, retry }
+        Self {
+            api,
+            bucket,
+            retry,
+            own_key: None,
+        }
     }
 
     fn members_path(&self) -> String {
@@ -113,6 +136,29 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
 
     fn members_group(&self) -> String {
         format!("{}-members", self.bucket)
+    }
+
+    fn owners_path(&self) -> String {
+        format!("/{}/owners/", self.bucket)
+    }
+
+    fn owners_group(&self) -> String {
+        format!("{}-owners", self.bucket)
+    }
+
+    /// The owner identity the key in use belongs to.
+    fn this_device(&self, caller: &Caller) -> Option<String> {
+        let (_, path) = caller.arn.split_once(":user")?;
+        let name = path.strip_prefix(&self.owners_path())?;
+        (!name.contains('/')).then(|| name.to_owned())
+    }
+
+    /// The users of the owners group in the owners path: the provider's own list, which nothing
+    /// a member can write changes.
+    async fn owner_users(&self) -> Result<Vec<User>, ApiError> {
+        let path = self.owners_path();
+        let users = self.api.group_users(&self.owners_group()).await?;
+        Ok(users.into_iter().filter(|user| user.path == path).collect())
     }
 
     fn member_policy(&self, account: &str) -> String {
@@ -154,15 +200,11 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
 
     /// Keys first, so that access ends at the first step; the user stays listed until it is out
     /// of the group, so calling this again finishes a removal that stopped part-way.
-    async fn remove_user(&self, user: &str) -> Result<(), ApiError> {
+    async fn remove_user(&self, user: &str, group: &str) -> Result<(), ApiError> {
         for key in absent_as_empty(self.api.access_keys(user).await)? {
             absent_as_done(self.api.delete_access_key(user, &key).await)?;
         }
-        absent_as_done(
-            self.api
-                .remove_user_from_group(&self.members_group(), user)
-                .await,
-        )?;
+        absent_as_done(self.api.remove_user_from_group(group, user).await)?;
         absent_as_done(self.api.delete_user(user).await)
     }
 }
@@ -291,7 +333,7 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
             Ok(credential) => Ok(credential),
             Err(e) => {
                 // Best effort: the error that matters to the owner is `e`.
-                let _ = self.remove_user(&name).await;
+                let _ = self.remove_user(&name, &self.members_group()).await;
                 Err(e.into())
             }
         }
@@ -314,7 +356,63 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
     }
 
     async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError> {
-        Ok(self.remove_user(&user_name(member)).await?)
+        Ok(self
+            .remove_user(&user_name(member), &self.members_group())
+            .await?)
+    }
+
+    /// Identities without a key are left over from a computer whose ending or adding stopped
+    /// part-way; they reach nothing, are never listed, and once old enough are removed.
+    async fn owner_devices(&self) -> Result<OwnerDevices, ProvisionError> {
+        let this = self.this_device(&self.api.caller().await?);
+        let now = Timestamp::now();
+        let mut devices = Vec::new();
+        for user in self.owner_users().await? {
+            if absent_as_empty(self.api.access_keys(&user.name).await)?.is_empty() {
+                let old = (user.created).is_some_and(|created| {
+                    now.since(created).is_some_and(|age| age > LEFTOVER_AGE)
+                });
+                if old {
+                    // Best effort: it reaches nothing whether or not it goes now.
+                    let _ = self.remove_user(&user.name, &self.owners_group()).await;
+                }
+                continue;
+            }
+            let tags = absent_as_empty(self.api.user_tags(&user.name).await)?;
+            devices.push(OwnerDevice {
+                this_computer: this.as_deref() == Some(user.name.as_str()),
+                name: name_of(&tags),
+                added: user.created,
+                id: user.name,
+            });
+        }
+        Ok(OwnerDevices {
+            devices,
+            ending_takes_effect: EndingTakesEffect::WithinAMinute,
+        })
+    }
+
+    /// Another computer loses its keys, then its place in the owners group, then its identity.
+    /// This computer only deletes its own keys, the key in use last: after that it can do
+    /// nothing more, and its identity is tidied away later from another computer.
+    async fn end_owner_device(&self, device: &str) -> Result<Ended, ProvisionError> {
+        let this = self.this_device(&self.api.caller().await?);
+        if !(self.owner_users().await?)
+            .iter()
+            .any(|user| user.name == device)
+        {
+            return Err(ProvisionError::UnknownDevice);
+        }
+        if this.as_deref() != Some(device) {
+            self.remove_user(device, &self.owners_group()).await?;
+            return Ok(Ended::AnotherComputer);
+        }
+        let mut keys = absent_as_empty(self.api.access_keys(device).await)?;
+        keys.sort_by_key(|key| Some(key) == self.own_key.as_ref());
+        for key in keys {
+            absent_as_done(self.api.delete_access_key(device, &key).await)?;
+        }
+        Ok(Ended::ThisComputer)
     }
 }
 

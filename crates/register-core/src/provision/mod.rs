@@ -21,6 +21,7 @@ use crate::model::{Author, FORMAT_VERSION, MemberId, RegisterId, RegisterRecord}
 use crate::store::{
     Bucket, CreateOutcome, Credential, RemoteLocation, RemoteStore, StoreError, keys,
 };
+use crate::timestamp::Timestamp;
 use crate::versions::{self, Sharer};
 
 /// Manages one bucket's member credentials with the owner's admin credential.
@@ -44,6 +45,62 @@ pub trait Provisioner: Send + Sync {
     /// Deletes the member's credential at the provider. Succeeds when the
     /// member has none.
     async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError>;
+
+    /// The owner's computers with owner access, as the provider lists them. Fails with
+    /// [`ProvisionError::OwnerDevicesUnsupported`] where this kind of storage cannot list them,
+    /// and with [`ProvisionError::NeedsStorageUpdate`] where it can once its setup is updated.
+    async fn owner_devices(&self) -> Result<OwnerDevices, ProvisionError> {
+        Err(ProvisionError::OwnerDevicesUnsupported)
+    }
+
+    /// Ends the owner access of `device`, one of [`Self::owner_devices`]. It can never make
+    /// owner access, for this computer or another.
+    async fn end_owner_device(&self, device: &str) -> Result<Ended, ProvisionError> {
+        let _ = device;
+        Err(ProvisionError::OwnerDevicesUnsupported)
+    }
+
+    /// Gives this computer the name the owner's other computers show for it, where the name is
+    /// not given when the computer is added.
+    async fn name_this_device(&self, name: &str) -> Result<(), ProvisionError> {
+        let _ = name;
+        Err(ProvisionError::OwnerDevicesUnsupported)
+    }
+}
+
+/// One of the owner's computers with owner access to the storage.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDevice {
+    /// Means something only to the kind of storage that gave it.
+    pub id: String,
+    /// What the owner called the computer; a hint, never what the list is made from.
+    pub name: Option<String>,
+    pub added: Option<Timestamp>,
+    pub this_computer: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerDevices {
+    pub devices: Vec<OwnerDevice>,
+    pub ending_takes_effect: EndingTakesEffect,
+}
+
+/// How soon a computer whose owner access was ended stops reaching the storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EndingTakesEffect {
+    WithinAMinute,
+    WithinAnHour,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ended {
+    AnotherComputer,
+    /// Its key no longer works, so it must forget its owner access.
+    ThisComputer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +197,12 @@ pub enum ProvisionError {
     SetupCodeCannotManageMembers,
     #[error("members cannot be managed from the app for this kind of storage yet")]
     Unsupported,
+    #[error("this kind of storage cannot show or end the owner's computers yet")]
+    OwnerDevicesUnsupported,
+    #[error("the storage needs an update before it can show the owner's computers")]
+    NeedsStorageUpdate,
+    #[error("none of the owner's computers has this id")]
+    UnknownDevice,
     #[error("the saved access details cannot manage members")]
     InvalidCredential,
     #[error("the owner's access to the storage was refused")]

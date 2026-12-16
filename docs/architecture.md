@@ -685,6 +685,26 @@ every computer. Azure offers neither yet. Nothing in opening as owner assumes on
 per owner, a credential in the keychain or a location that reads the same on every computer: a
 register is recognised by its id.
 
+The owner's computers with owner access come from the provider (`Provisioner::owner_devices`):
+each has an id that means something only to its kind of storage, a name and the date it was
+added where the storage keeps them, and a mark for this computer. The list is only ever made
+from what the provider says; a name is a hint shown next to it, and a kind of storage whose
+names a member could write ignores one that belongs to no computer. With the list comes how soon
+ending takes effect, so nothing promises more than the storage does. `Provisioner::end_owner_device`
+ends one, another computer or this one; ending this one also deletes the access saved here, so
+the register then asks for owner access again (`Ended::ThisComputer`). Neither can make owner
+access: adding a computer and replacing all stay in the provider's terminal. Naming this
+computer after it was added (`Provisioner::name_this_device`) is for kinds that do not take the
+name when adding. A kind that cannot do this answers `OwnerDevicesUnsupported`, as Google Cloud
+and Azure do for now; one that can once its storage is updated answers `NeedsStorageUpdate`.
+Nothing assumes a number of computers. A computer that was ended gets owner access back the
+way any computer does; for a register already on it, `Engine::owner_access_setup` takes the
+mode too, so where the storage offers `AddOne` the way back leaves the other computers theirs.
+The command line has `register devices` and `register end-device ID`; `replace-owner-access
+--steps` and `open-as-owner --steps` take `--keep-others` for `AddOne` (replacing all stays the
+default and the printed text says which it is), and the three commands that show a terminal
+command take `--computer NAME`, which goes to storage that keeps names when adding.
+
 ### Google Cloud
 
 The app shows one command and opens the owner's Cloud Shell terminal
@@ -821,9 +841,22 @@ printed, including when CloudShell's window closes (it ignores SIGPIPE and turns
 TERM into an exit), removes what it made, so no key is left that nobody holds.
 `--add-device [BUCKET]` makes owner access for one more computer; `--replace-owner-access
 [BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
-`register-…` with an owners group) and ask, and replacing asks to confirm. The app builds these
-commands from the bucket in the register's config and refuses a name the setup could not have
-made. There is no audit trail of file writes: what was deleted can be brought back from the
+`register-…` with an owners group) and ask, and replacing asks to confirm. Every mode takes
+`--name NAME`, the computer's name for the owner's other computers: the app checks it as it
+checks member names and passes it base64url-encoded, the script accepts only that exact
+encoding of such a name and stores it unchanged as the user's `register-name` tag, so nothing of
+the name reaches the shell. The app builds these commands from the bucket in the register's
+config and refuses a name the setup could not have made.
+
+The owner's computers are listed from the owners group, filtered to the owners path, with their
+name from the tag and the date the user was made; the one whose user the key in use belongs to
+(from `sts:GetCallerIdentity`) is this computer. An owner key ends another computer as removing a
+member does: its keys, its place in the owners group, then its user. A computer ending itself
+deletes only its own keys, the one in use last, since nothing works after that; the engine then
+deletes the access saved on that computer. A user in the owners group without a key is never
+listed: it is a computer whose ending or adding stopped part way, or one the terminal is adding
+right now, so it is removed only once it is more than 10 minutes old. Ending takes effect within
+a minute. None of this can make owner access. There is no audit trail of file writes: what was deleted can be brought back from the
 older versions, but not who deleted it; changes to users, keys and the bucket's settings are in
 CloudTrail's event history for 90 days.
 

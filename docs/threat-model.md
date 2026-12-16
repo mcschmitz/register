@@ -283,11 +283,17 @@ differs:
   history for 90 days.
 - **Temporary credentials.** Any key can get temporary credentials from Amazon, and nothing can
   stop that; the bucket refuses them to every key of the register, so they reach nothing.
-- **A lost or leaked owner key** can also end your other computers' owner access, which locks
-  you out of managing members until you act. It cannot make owner access, so it never outlives
-  a replacement: run the command `register replace-owner-access --steps` shows in CloudShell
-  (from a computer without the register, `register open-as-owner --steps --provider amazon`). It
-  ends owner access on every computer and makes one new. Then remove members you do not know.
+- **Your computers as owner.** Each has its own owner key. `register devices` lists them and
+  `register end-device` ends one within a minute, from another of your computers or from the
+  computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
+  as below, since its key may already have been copied. Listing them also tidies away owner
+  identities left without a key once they are ten minutes old.
+- **A lost or leaked owner key** can end your other computers' owner access, which locks you out
+  of managing members until you act. It can never make owner access, so it never outlives a
+  replacement: run the command `register replace-owner-access --steps` shows in CloudShell (from
+  a computer without the register, `register open-as-owner --steps --provider amazon`). It ends
+  owner access on every computer and makes one new. Then add your other computers again with
+  `--add-device`, and remove members you do not know.
 - **Removing someone** deletes their keys, then their user. It takes effect within a minute,
   temporary credentials included.
 - **The free plan.** Amazon closes an account on its free plan after six months, or sooner once

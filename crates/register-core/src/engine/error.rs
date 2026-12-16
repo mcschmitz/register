@@ -64,6 +64,12 @@ pub enum Error {
     NotOwner,
     #[error("members cannot be managed from the app for this kind of storage yet")]
     Unsupported,
+    #[error("this kind of storage cannot show or end the owner's computers yet")]
+    OwnerDevicesUnsupported,
+    #[error("the storage needs an update before it can show the owner's computers")]
+    NeedsStorageUpdate,
+    #[error("none of the owner's computers has this id")]
+    UnknownDevice,
     #[error("the saved access details cannot manage members")]
     CannotManageMembers,
     #[error("the storage is not set up safely: {}", list(.0))]
@@ -254,6 +260,9 @@ impl From<ProvisionError> for Error {
             ProvisionError::SetupCodeRefused => Self::SetupCodeRefused,
             ProvisionError::SetupCodeCannotManageMembers => Self::SetupCodeCannotManageMembers,
             ProvisionError::Unsupported => Self::Unsupported,
+            ProvisionError::OwnerDevicesUnsupported => Self::OwnerDevicesUnsupported,
+            ProvisionError::NeedsStorageUpdate => Self::NeedsStorageUpdate,
+            ProvisionError::UnknownDevice => Self::UnknownDevice,
             ProvisionError::InvalidCredential => Self::CannotManageMembers,
             ProvisionError::PermissionDenied => Self::AccessDenied,
             ProvisionError::Unreachable(_) => Self::Offline,

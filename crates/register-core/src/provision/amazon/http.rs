@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use super::api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, User};
 use crate::provision::ProvisionError;
 use crate::store::Secret;
+use crate::timestamp::Timestamp;
 
 /// IAM has one endpoint for every region, signed as `us-east-1`.
 const IAM: &str = "https://iam.amazonaws.com/";
@@ -279,6 +280,8 @@ struct UserEntry {
     name: String,
     #[serde(rename = "Path", default)]
     path: String,
+    #[serde(rename = "CreateDate")]
+    created: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -523,6 +526,7 @@ impl AmazonApi for HttpAmazonApi {
             .map(|user| User {
                 name: user.name,
                 path: user.path,
+                created: user.created.as_deref().and_then(Timestamp::parse),
             })
             .collect())
     }

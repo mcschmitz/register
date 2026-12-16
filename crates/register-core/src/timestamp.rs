@@ -22,6 +22,11 @@ impl Timestamp {
         jiff::Timestamp::new(seconds, nanoseconds).ok().map(Self)
     }
 
+    /// RFC 3339 text with any offset; `None` for anything else.
+    pub fn parse(text: &str) -> Option<Self> {
+        text.parse().ok().map(Self)
+    }
+
     /// `None` for a time too far from today to be a real file time.
     pub fn from_system_time(time: SystemTime) -> Option<Self> {
         jiff::Timestamp::try_from(time).ok().map(Self)

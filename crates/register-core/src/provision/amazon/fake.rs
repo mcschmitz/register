@@ -5,6 +5,7 @@ use async_trait::async_trait;
 
 use super::api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, User};
 use crate::store::Secret;
+use crate::timestamp::Timestamp;
 
 pub(crate) const BUCKET: &str = "register-k3x9q2mzab";
 pub(crate) const ACCOUNT: &str = "111122223333";
@@ -31,6 +32,8 @@ pub(crate) struct State {
     pub simulator_denied: bool,
     /// What the simulator was asked: action, resource and boundary.
     pub asked: Vec<(String, String, Option<String>)>,
+    /// Every key deleted, in order.
+    pub deleted_keys: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,6 +42,7 @@ pub(crate) struct FakeUser {
     pub boundary: String,
     pub tags: Vec<(String, String)>,
     pub keys: Vec<String>,
+    pub created: Option<Timestamp>,
 }
 
 impl Default for FakeAmazon {
@@ -116,6 +120,7 @@ impl AmazonApi for FakeAmazon {
                 boundary: user.boundary.into(),
                 tags,
                 keys: Vec::new(),
+                created: Some(Timestamp::now()),
             },
         );
         Ok(())
@@ -153,6 +158,7 @@ impl AmazonApi for FakeAmazon {
             .map(|name| User {
                 name: name.clone(),
                 path: state.users[name].path.clone(),
+                created: state.users[name].created,
             })
             .collect())
     }
@@ -200,6 +206,7 @@ impl AmazonApi for FakeAmazon {
         if user.keys.len() == before {
             return Err(ApiError::NotFound);
         }
+        state.deleted_keys.push(key_id.into());
         Ok(())
     }
 

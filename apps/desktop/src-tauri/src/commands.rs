@@ -66,7 +66,7 @@ pub fn list_registers(registers: State<'_, Registers>) -> Vec<RegisterEntry> {
 /// Opens the provider's setup page in the browser and returns the command to run there.
 #[tauri::command]
 pub fn open_storage_setup(app: AppHandle, provider: StorageProvider) -> Answer<StorageSetup> {
-    let setup = engine::storage_setup(provider)?;
+    let setup = engine::storage_setup(provider, None)?;
     open(app.opener().open_url(&setup.url, None::<&str>))?;
     Ok(setup)
 }

@@ -251,3 +251,20 @@ fn owner_key_command_names_the_bucket_and_refuses_what_a_shell_would_run() {
         None
     );
 }
+
+#[tokio::test]
+async fn owner_computers_cannot_be_shown_or_ended_yet() {
+    let provisioner = provisioner(FakeGoogle::default());
+
+    let listed = provisioner.owner_devices().await;
+    let ended = provisioner.end_owner_device("any").await;
+
+    assert!(matches!(
+        listed,
+        Err(ProvisionError::OwnerDevicesUnsupported)
+    ));
+    assert!(matches!(
+        ended,
+        Err(ProvisionError::OwnerDevicesUnsupported)
+    ));
+}

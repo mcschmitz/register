@@ -30,7 +30,10 @@ print("register-setup2-" + base64.b32encode(packed).decode().rstrip("=").lower()
 PY
 }
 
-random_name() { LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c "$1" || true; }
+random_name() {
+  python3 -c 'import secrets, string, sys
+print("".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(int(sys.argv[1]))))' "$1"
+}
 
 signed_in() {
   account=$(aws sts get-caller-identity --query Account --output text 2>/dev/null) && [[ -n "$account" ]] ||

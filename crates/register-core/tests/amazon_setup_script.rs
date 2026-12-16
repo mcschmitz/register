@@ -5,10 +5,12 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
 use register_core::engine::{Credential, OwnerSetup, RemoteLocation};
+
+mod scripts;
 
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/amazon/setup.sh");
 const BUCKET: &str = "register-band4k3x9q2m";
@@ -84,12 +86,23 @@ case "$op" in
 esac
 "#;
 
+/// Like the `tr` on macOS, which goes on reading its input after a write fails, where the one
+/// on Linux stops.
+const MACOS_TR: &str = r#"#!/usr/bin/env bash
+/usr/bin/tr "$@" | { cat 2>/dev/null; cat >/dev/null; }
+"#;
+
 fn fake_aws() -> tempfile::TempDir {
     let state = tempfile::tempdir().unwrap();
     fs::create_dir_all(state.path().join("bin")).unwrap();
-    let aws = state.path().join("bin/aws");
-    fs::write(&aws, FAKE_AWS.replace("$BUCKET", BUCKET)).unwrap();
-    fs::set_permissions(&aws, fs::Permissions::from_mode(0o755)).unwrap();
+    for (name, script) in [
+        ("aws", FAKE_AWS.replace("$BUCKET", BUCKET)),
+        ("tr", MACOS_TR.into()),
+    ] {
+        let tool = state.path().join("bin").join(name);
+        fs::write(&tool, script).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     state
 }
 
@@ -99,22 +112,17 @@ fn start(state: &Path, args: &[&str]) -> Child {
         state.join("bin").display(),
         std::env::var("PATH").unwrap()
     );
-    Command::new("bash")
-        .arg(SCRIPT)
-        .args(args)
-        .env("PATH", path)
-        .env("FAKE_AWS_STATE", state)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+    scripts::start(
+        Command::new("bash")
+            .arg(SCRIPT)
+            .args(args)
+            .env("PATH", path)
+            .env("FAKE_AWS_STATE", state),
+    )
 }
 
 fn run(state: &Path, args: &[&str], typed: &str) -> Output {
-    let mut child = start(state, args);
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), typed.as_bytes()).unwrap();
-    child.wait_with_output().unwrap()
+    scripts::finish(start(state, args), typed)
 }
 
 /// An existing register with two owner computers and one member.
@@ -246,11 +254,10 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     drop(child.stdin.take());
     let waiting = Instant::now();
     while !state.join("reached").exists() {
-        assert!(
-            waiting.elapsed() < Duration::from_secs(30),
-            "{}",
-            calls(state)
-        );
+        if waiting.elapsed() > Duration::from_secs(30) {
+            scripts::stop(&mut child);
+            panic!("the setup never asked for a key:\n{}", calls(state));
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
 
@@ -263,7 +270,7 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     assert!(hang_up.success());
     fs::write(state.join("go"), "").unwrap();
 
-    assert!(!child.wait().unwrap().success());
+    assert!(!scripts::wait(&mut child).success());
     assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
     assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
     assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);

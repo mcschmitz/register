@@ -44,8 +44,11 @@ moon toolchain plugins.
   run the unit tests, and the full checks too while the repository is public (they are skipped
   while it is private, since macOS and Windows minutes cost money then).
   Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
-  that already contains this manual trigger.
-  Code touching paths, file metadata or the keychain must work on all three.
+  that already contains this manual trigger. Each platform's checks stop after 45 minutes.
+  Code touching paths, file metadata or the keychain must work on all three, and so must the
+  tests of the setup scripts, though the scripts themselves run only in the providers' Linux
+  terminals. Those tests run the scripts through `crates/register-core/tests/scripts`, which
+  stops a script after a minute.
 - `Dependency audit` runs `cargo audit --file Cargo.lock --deny yanked` and `pnpm audit` on
   Mondays, on pull requests changing either lockfile or the workflow, and on manual runs.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag

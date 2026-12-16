@@ -11,7 +11,13 @@ function renderApp(engine: MockEngine, checksForUpdates: boolean) {
   render(
     <EngineProvider
       engine={engine}
-      app={{ trial: false, version: "0.1.0", checksForUpdates, savesPrivateFiles: true }}
+      app={{
+        trial: false,
+        version: "0.1.0",
+        checksForUpdates,
+        savesPrivateFiles: true,
+        computerName: null,
+      }}
     >
       <TasksProvider>
         <App />

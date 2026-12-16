@@ -873,6 +873,15 @@ as unavailable, so it can be found again or removed. A member's register without
 the list, and one whose storage refuses the member's access, offers "Join again with a new invite
 code", which joins again into the same folder. Only one copy of the app runs at a time.
 
+An owner register's Settings list the owner's computers where the storage can (otherwise one
+sentence says it cannot yet) and end them after a confirmation that says how soon it takes
+effect and that a lost or stolen computer calls for replacing all. After this computer ends its
+own owner access, its register stays in the list as without the owner's access, which offers
+replacing it or removing the register from the list. Where the storage offers both owner access
+modes, Replace owner access asks which before it shows the command. The app offers the name the
+system gives this computer (its host name, without `.local`) as the name the setup command
+gives the storage; the owner can change or clear it.
+
 The window reaches the engine only through the Tauri commands in
 `apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new

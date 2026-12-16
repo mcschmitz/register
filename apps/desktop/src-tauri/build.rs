@@ -48,6 +48,8 @@ const COMMANDS: &[&str] = &[
     "remove_backup",
     "remove_staged",
     "list_members",
+    "owner_devices",
+    "end_owner_device",
     "invite_member",
     "copy_invite",
     "save_invite",

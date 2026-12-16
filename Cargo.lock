@@ -4538,6 +4538,8 @@ dependencies = [
 name = "register-desktop"
 version = "0.2.1"
 dependencies = [
+ "async-trait",
+ "gethostname",
  "getrandom 0.3.4",
  "register-core",
  "serde",

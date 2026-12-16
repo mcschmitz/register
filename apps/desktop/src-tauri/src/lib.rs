@@ -161,6 +161,8 @@ pub fn run(mode: Mode) {
             commands::remove_backup,
             commands::remove_staged,
             commands::list_members,
+            commands::owner_devices,
+            commands::end_owner_device,
             commands::invite_member,
             commands::copy_invite,
             commands::save_invite,

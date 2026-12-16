@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
-    FolderComparison, InviteDetails, Member, MemberId, NewFolder, OwnerAccessMode, Progress,
-    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
-    RelPath, Restored, Settled, SharePreview, StagedContent, Storage, StorageProvider,
-    StorageSetup, StorageUsage, TrashRetention, VersionInfo,
+    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, Ended, ErasePreview,
+    FolderComparison, InviteDetails, Member, MemberId, NewFolder, OwnerAccessMode, OwnerDevices,
+    Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId,
+    RegisterInfo, RelPath, Restored, Settled, SharePreview, StagedContent, Storage,
+    StorageProvider, StorageSetup, StorageUsage, TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -35,6 +35,8 @@ pub struct AppInfo {
     version: String,
     checks_for_updates: bool,
     saves_private_files: bool,
+    /// What the system calls this computer, as a name for the owner's other computers to show.
+    computer_name: Option<String>,
 }
 
 #[tauri::command]
@@ -48,7 +50,14 @@ pub fn app_info(
         version: app.package_info().version.to_string(),
         checks_for_updates: updates.enabled(),
         saves_private_files: cfg!(unix),
+        computer_name: computer_name(),
     }
+}
+
+fn computer_name() -> Option<String> {
+    let name = gethostname::gethostname().into_string().ok()?;
+    let name = name.strip_suffix(".local").unwrap_or(&name).trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[tauri::command]
@@ -65,8 +74,12 @@ pub fn list_registers(registers: State<'_, Registers>) -> Vec<RegisterEntry> {
 
 /// Opens the provider's setup page in the browser and returns the command to run there.
 #[tauri::command]
-pub fn open_storage_setup(app: AppHandle, provider: StorageProvider) -> Answer<StorageSetup> {
-    let setup = engine::storage_setup(provider, None)?;
+pub fn open_storage_setup(
+    app: AppHandle,
+    provider: StorageProvider,
+    computer: Option<String>,
+) -> Answer<StorageSetup> {
+    let setup = engine::storage_setup(provider, computer.as_deref())?;
     open(app.opener().open_url(&setup.url, None::<&str>))?;
     Ok(setup)
 }
@@ -135,7 +148,7 @@ pub fn owner_access_steps(
     registers: State<'_, Registers>,
     folder: PathBuf,
 ) -> Answer<StorageSetup> {
-    registers.owner_access_setup(&folder)
+    registers.owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, None)
 }
 
 /// For the owner of the register in `folder`: opens the provider's page and returns the command
@@ -145,8 +158,10 @@ pub fn open_owner_access_setup(
     app: AppHandle,
     registers: State<'_, Registers>,
     folder: PathBuf,
+    mode: OwnerAccessMode,
+    computer: Option<String>,
 ) -> Answer<StorageSetup> {
-    let setup = registers.owner_access_setup(&folder)?;
+    let setup = registers.owner_access_setup(&folder, mode, computer.as_deref())?;
     open(app.opener().open_url(&setup.url, None::<&str>))?;
     Ok(setup)
 }
@@ -177,8 +192,9 @@ pub fn open_owned_register_setup(
     registers: State<'_, Registers>,
     provider: StorageProvider,
     mode: OwnerAccessMode,
+    computer: Option<String>,
 ) -> Answer<StorageSetup> {
-    let setup = registers.owned_register_setup(provider, mode)?;
+    let setup = registers.owned_register_setup(provider, mode, computer.as_deref())?;
     open(app.opener().open_url(&setup.url, None::<&str>))?;
     Ok(setup)
 }
@@ -558,6 +574,23 @@ pub async fn list_members(
     register: RegisterId,
 ) -> Answer<Vec<Member>> {
     registers.members(register).await
+}
+
+#[tauri::command]
+pub async fn owner_devices(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+) -> Answer<OwnerDevices> {
+    registers.owner_devices(register).await
+}
+
+#[tauri::command]
+pub async fn end_owner_device(
+    registers: State<'_, Registers>,
+    register: RegisterId,
+    device: String,
+) -> Answer<Ended> {
+    registers.end_owner_device(register, &device).await
 }
 
 /// The invite code stays in the app; the window copies or saves it with the commands below.

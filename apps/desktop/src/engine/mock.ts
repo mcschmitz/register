@@ -30,6 +30,9 @@ import {
   type Progress,
   type OwnedDetails,
   type OwnerAccessMode,
+  type OwnerDevice,
+  type OwnerDevices,
+  type Ended,
   type OwnerAccessReplaced,
   type ProjectDetail,
   type ProjectList,
@@ -128,6 +131,8 @@ interface MockRegister {
   members: Member[];
   /** Null keeps projects in the trash until the owner erases them. */
   trashDays: number | null;
+  /** The owner's computers, where the storage lists them. */
+  ownerDevices?: OwnerDevice[];
 }
 
 interface MockOptions {
@@ -143,6 +148,8 @@ interface MockOptions {
   missingFolder?: boolean;
   /** A downloaded project's folder was missing and came back with other files. */
   returnedFolder?: boolean;
+  /** The owner's main register keeps its files with Amazon Web Services. */
+  amazon?: boolean;
 }
 
 const INVITED_REGISTER = "Spring Catalogue";
@@ -176,6 +183,7 @@ export class MockEngine implements Engine {
     if (demo && options.simulateOthers) this.simulateOthers();
     if (demo && options.missingFolder) this.renameAFolder();
     if (demo && options.returnedFolder) this.returnAFolder();
+    if (demo && options.amazon) this.keepStudioAtAmazon();
     this.unavailable = demo
       ? [
           {
@@ -209,6 +217,7 @@ export class MockEngine implements Engine {
       version: "0.1.0",
       checksForUpdates: true,
       savesPrivateFiles: true,
+      computerName: COMPUTER_NAME,
     });
   }
 
@@ -219,8 +228,8 @@ export class MockEngine implements Engine {
     ]);
   }
 
-  openStorageSetup(provider: StorageProvider): Promise<StorageSetup> {
-    return this.settle(setupSteps(provider, ""));
+  openStorageSetup(provider: StorageProvider, computer: string | null): Promise<StorageSetup> {
+    return this.settle(setupSteps(provider, "", computer));
   }
 
   chooseFolder(): Promise<string | null> {
@@ -265,8 +274,12 @@ export class MockEngine implements Engine {
     return this.settle(undefined);
   }
 
-  openOwnedRegisterSetup(provider: StorageProvider, mode: OwnerAccessMode): Promise<StorageSetup> {
-    return this.settle(setupSteps(provider, ownerAccessOption(provider, mode)));
+  openOwnedRegisterSetup(
+    provider: StorageProvider,
+    mode: OwnerAccessMode,
+    computer: string | null,
+  ): Promise<StorageSetup> {
+    return this.settle(setupSteps(provider, ownerAccessOption(provider, mode), computer));
   }
 
   async checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails> {
@@ -326,14 +339,18 @@ export class MockEngine implements Engine {
   }
 
   ownerAccessSteps(folder: string): Promise<StorageSetup> {
-    const storage =
-      this.registers.find((r) => r.info.folder === folder)?.info.storage ?? setupStorage.google;
-    const option = ownerAccessOption(storage.provider, "replace-all");
-    return this.settle(setupSteps(storage.provider, `${option} ${storage.name}`));
+    return this.openOwnerAccessSetup(folder, "replace-all", null);
   }
 
-  openOwnerAccessSetup(folder: string): Promise<StorageSetup> {
-    return this.ownerAccessSteps(folder);
+  openOwnerAccessSetup(
+    folder: string,
+    mode: OwnerAccessMode,
+    computer: string | null,
+  ): Promise<StorageSetup> {
+    const storage =
+      this.registers.find((r) => r.info.folder === folder)?.info.storage ?? setupStorage.google;
+    const option = ownerAccessOption(storage.provider, mode);
+    return this.settle(setupSteps(storage.provider, `${option} ${storage.name}`, computer));
   }
 
   async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
@@ -606,6 +623,16 @@ export class MockEngine implements Engine {
   }
 
   /** "Ferry Documentary" was renamed "Ferry Documentary (my edit)" in the register folder. */
+  private keepStudioAtAmazon() {
+    const studio = this.registers[0];
+    if (!studio) return;
+    studio.info.storage = { provider: "amazon", name: "register-hl4k3x9q2mzb", host: null };
+    studio.ownerDevices = [
+      { id: "o-k3x9q2mzab", name: COMPUTER_NAME, added: daysAgo(214), thisComputer: true },
+      { id: "o-7tq4w8n2cd", name: "Studio iMac", added: daysAgo(38), thisComputer: false },
+    ];
+  }
+
   private renameAFolder() {
     const studio = this.registers[0];
     const p = studio?.projects.find((project) => project.name === "Ferry Documentary");
@@ -1102,6 +1129,45 @@ export class MockEngine implements Engine {
 
   listMembers(registerId: string): Promise<Member[]> {
     return this.settle(this.owned(registerId).members);
+  }
+
+  async ownerDevices(registerId: string): Promise<OwnerDevices> {
+    await this.wait(300);
+    const register = this.owned(registerId);
+    if (!register.ownerDevices) {
+      throw new EngineError(
+        "owner-devices-unsupported",
+        "This kind of online storage can’t show or end your computers as owner yet.",
+      );
+    }
+    return structuredClone({
+      devices: register.ownerDevices,
+      endingTakesEffect: "within-a-minute",
+    });
+  }
+
+  async endOwnerDevice(registerId: string, device: string): Promise<Ended> {
+    await this.wait(500);
+    const register = this.owned(registerId);
+    const ended = register.ownerDevices?.find((d) => d.id === device);
+    if (!register.ownerDevices || !ended) {
+      throw new EngineError(
+        "unknown-device",
+        "That computer no longer has owner access. Look at the list again.",
+      );
+    }
+    register.ownerDevices = register.ownerDevices.filter((d) => d !== ended);
+    if (!ended.thisComputer) return "another-computer";
+    this.registers = this.registers.filter((r) => r !== register);
+    this.unavailable.push({
+      state: "unavailable",
+      folder: register.info.folder,
+      reason: "owner-access-lost",
+      message:
+        "This computer no longer has your owner access to this register. Replace it with a new setup code; your files and members stay as they are.",
+    });
+    this.emit({ type: "registers-changed" });
+    return "this-computer";
   }
 
   async invite(registerId: string, name: string, withPassphrase: boolean): Promise<InviteMade> {
@@ -2377,14 +2443,27 @@ const setupStorage: Record<"google" | "amazon", Storage> = {
   amazon: { provider: "amazon", name: "register-k3x9q2mz7ab4", host: null },
 };
 
-function setupSteps(provider: StorageProvider, options: string): StorageSetup {
+const COMPUTER_NAME = "Mia’s MacBook Pro";
+
+function setupSteps(
+  provider: StorageProvider,
+  options: string,
+  computer: string | null,
+): StorageSetup {
+  const named =
+    provider === "amazon" && computer
+      ? `${options} --name ${btoa(String.fromCharCode(...new TextEncoder().encode(computer)))
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_")
+          .replace(/=+$/, "")}`
+      : options;
   return {
     provider,
     url:
       provider === "amazon"
         ? "https://console.aws.amazon.com/cloudshell/home"
         : "https://shell.cloud.google.com/?show=terminal",
-    command: `bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup ${options}`.trimEnd(),
+    command: `bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup ${named}`.trimEnd(),
   };
 }
 

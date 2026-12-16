@@ -4,7 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use register_core::engine::{ActivityUpdate, Engine, Secret, TrashRetention, local};
+use register_core::engine::{
+    ActivityUpdate, Author, BucketProblem, Credential, Ended, Engine, MemberAccess, MemberId,
+    MemberRights, Provider, Provisioner, RemoteLocation, RemoteStore, Secret, TrashRetention,
+    local,
+};
+use register_core::provision::ProvisionError;
+use register_core::store::StoreError;
 use register_desktop::{
     Event, IdentityChoice, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable,
 };
@@ -464,4 +470,82 @@ async fn refuses_to_open_a_register_it_lists_even_without_its_access() {
         &app.list()[..],
         [RegisterEntry::Unavailable { .. }]
     ));
+}
+
+/// The local folder as storage, where ending an owner computer always ends this one.
+struct EndsThisComputer(local::Folder);
+
+impl Provider for EndsThisComputer {
+    fn store(
+        &self,
+        location: &RemoteLocation,
+        key: &Credential,
+    ) -> Result<RemoteStore, StoreError> {
+        self.0.store(location, key)
+    }
+
+    fn provisioner(
+        &self,
+        location: &RemoteLocation,
+        key: &Credential,
+    ) -> Result<Box<dyn Provisioner>, ProvisionError> {
+        Ok(Box::new(ThisComputer(self.0.provisioner(location, key)?)))
+    }
+}
+
+struct ThisComputer(Box<dyn Provisioner>);
+
+#[async_trait::async_trait]
+impl Provisioner for ThisComputer {
+    async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError> {
+        self.0.bucket_problems().await
+    }
+
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        self.0.check_member_management().await
+    }
+
+    async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
+        self.0.add_member(member).await
+    }
+
+    async fn members(&self) -> Result<Vec<MemberAccess>, ProvisionError> {
+        self.0.members().await
+    }
+
+    async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError> {
+        self.0.revoke(member).await
+    }
+
+    async fn end_owner_device(&self, _: &str) -> Result<Ended, ProvisionError> {
+        Ok(Ended::ThisComputer)
+    }
+}
+
+#[tokio::test]
+async fn a_computer_that_ends_its_own_owner_access_keeps_the_register_listed_without_it() {
+    let (storage, home, files) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let engine = Engine::new(
+        Arc::new(local::Keys(home.path().join("keys"))),
+        Arc::new(EndsThisComputer(local::Folder(
+            storage.path().to_path_buf(),
+        ))),
+    );
+    let app = Registers::start(engine, true, &home.path().join("app")).unwrap();
+    let folder = picked(&app, files.path().join("Band"));
+    let band = (app.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+        .await
+        .unwrap();
+
+    let ended = app.end_owner_device(band.id, "this one").await.unwrap();
+
+    assert_eq!(ended, Ended::ThisComputer);
+    let [RegisterEntry::Unavailable { reason, .. }] = &app.list()[..] else {
+        panic!("expected one unavailable register");
+    };
+    assert_eq!(*reason, Unavailable::OwnerAccessLost);
 }

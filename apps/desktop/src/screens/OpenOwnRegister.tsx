@@ -14,6 +14,7 @@ import {
 } from "../engine/types";
 import { describeStorage, formatDay, plural, providerName } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
+import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
 import { FolderPicker, SetupCommand } from "./CreateRegister";
 import { type SetupProvider, setupProviders, setupWords } from "./setupProviders";
 
@@ -93,7 +94,7 @@ function BeforeYouStart({ provider, mode }: { provider: SetupProvider; mode: Own
   );
 }
 
-function Choices<T extends string>({
+export function Choices<T extends string>({
   title,
   name,
   value,
@@ -102,7 +103,7 @@ function Choices<T extends string>({
 }: {
   title: string;
   name: string;
-  value: T;
+  value: T | null;
   options: { value: T; label: string; hint: string }[];
   onChange: (value: T) => void;
 }) {
@@ -149,9 +150,14 @@ function GetTheCode({
   const [provider, setProvider] = useState<SetupProvider>("google");
   const [chosenMode, setMode] = useState<OwnerAccessMode>("replace-all");
   const mode = provider === "amazon" ? chosenMode : "replace-all";
+  const [computer, setComputer] = useComputerName();
+  const named = provider === "amazon" ? nameOrNull(computer) : null;
   const [opened, setSetup] = useState<StorageSetup | null>(null);
-  const [openedMode, setOpenedMode] = useState<OwnerAccessMode>(mode);
-  const setup = opened?.provider === provider && openedMode === mode ? opened : null;
+  const [openedFor, setOpenedFor] = useState({ mode, named });
+  const setup =
+    opened?.provider === provider && openedFor.mode === mode && openedFor.named === named
+      ? opened
+      : null;
   const [code, setCode] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -241,14 +247,16 @@ function GetTheCode({
           <p>
             Open {words.name} and sign in with the {words.account} you set up the register with.
           </p>
+          {provider === "amazon" && <ComputerNameField value={computer} onChange={setComputer} />}
           <div className="button-row">
             <button
               type="button"
               className={setup ? "button" : "button button-primary"}
+              disabled={provider === "amazon" && !fitsStorage(computer)}
               onClick={() => {
                 setError(null);
-                engine.openOwnedRegisterSetup(provider, mode).then((opened) => {
-                  setOpenedMode(mode);
+                engine.openOwnedRegisterSetup(provider, mode, named).then((opened) => {
+                  setOpenedFor({ mode, named });
                   setSetup(opened);
                 }, setError);
               }}

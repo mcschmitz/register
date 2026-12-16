@@ -22,6 +22,7 @@ async function chooseEngine(): Promise<Engine> {
     simulateOthers: params.has("others"),
     missingFolder: params.has("missing"),
     returnedFolder: params.has("returned"),
+    amazon: params.has("amazon"),
   });
 }
 

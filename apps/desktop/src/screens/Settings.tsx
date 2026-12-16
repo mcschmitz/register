@@ -1,4 +1,4 @@
-import { Bell, CircleAlert, HardDrive, KeyRound, Trash2 } from "lucide-react";
+import { Bell, CircleAlert, HardDrive, KeyRound, Laptop, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
@@ -11,6 +11,7 @@ import type {
 import { describeStorage, formatSize, plural } from "../format";
 import { Notice, Skeleton, StorageText, errorMessage } from "../ui/ui";
 import { AboutApp } from "./AboutApp";
+import { OwnerComputers } from "./OwnerComputers";
 import { ReplaceOwnerAccess, WhenToReplace } from "./ReplaceOwnerAccess";
 import { RetentionSelect, describeRetention } from "./trashRetention";
 
@@ -39,6 +40,14 @@ export function Settings({ register }: { register: RegisterInfo }) {
         </h2>
         <NotificationChoice />
       </section>
+      {register.isOwner && !trial && (
+        <section className="settings-section" id="owner-computers">
+          <h2>
+            <Laptop aria-hidden size={18} /> Your computers as owner
+          </h2>
+          <OwnerComputers register={register} />
+        </section>
+      )}
       {register.isOwner && (
         <section className="settings-section" id="owner-access">
           <h2>

@@ -29,6 +29,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   others, or end their access after a computer was lost. Apps released before this call an
   Amazon setup or invite code one for a newer version.
 
+- With Amazon Web Services, a register's Settings list your computers as owner, with their
+  names and when they were added. You can end another computer's owner access, or stop using
+  this computer as owner, after a confirmation that says what follows. Replace owner access asks
+  whether your other computers keep theirs, and the setup steps name this computer.
+
 - With Amazon Web Services, `register devices` lists the owner's computers, with their names
   and when they were added, and `register end-device` ends one, from another computer or from
   itself. `register replace-owner-access --steps --keep-others` gives a computer its owner

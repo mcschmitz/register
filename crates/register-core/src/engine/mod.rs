@@ -87,10 +87,12 @@ impl Provider for Cloud {
 pub fn storage_setup(provider: StorageProvider) -> Result<StorageSetup> {
     match provider {
         StorageProvider::Google => Ok(StorageSetup {
+            provider,
             url: google::CLOUD_SHELL_URL.to_owned(),
             command: google::setup_command(),
         }),
         StorageProvider::Amazon => Ok(StorageSetup {
+            provider,
             url: amazon::CLOUD_SHELL_URL.to_owned(),
             command: amazon::setup_command(),
         }),
@@ -128,10 +130,12 @@ fn owner_access_steps_at(
     }
     match provider {
         StorageProvider::Google => Ok(StorageSetup {
+            provider,
             url: google::CLOUD_SHELL_URL.to_owned(),
             command: google::replace_owner_key_command(bucket).ok_or(Error::InvalidLocation)?,
         }),
         StorageProvider::Amazon => Ok(StorageSetup {
+            provider,
             url: amazon::CLOUD_SHELL_URL.to_owned(),
             command: amazon::owner_access_command(mode, bucket).ok_or(Error::InvalidLocation)?,
         }),

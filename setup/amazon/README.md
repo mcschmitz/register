@@ -12,8 +12,8 @@ for what it makes and the exact permissions.
 2. Paste the command, press Enter, and pick where files are stored.
 3. Copy the setup code the script prints into Register, then close CloudShell.
 
-On the command line, `register setup-storage amazon` shows the command; `register create` then
-reads the code.
+In the app this is **Create a register** with Amazon Web Services chosen. On the command line,
+`register setup-storage amazon` shows the command; `register create` then reads the code.
 
 The account must be on the paid plan. Amazon closes an account on its free plan after six
 months, or sooner once its credits are used up, and later deletes everything in it; the script

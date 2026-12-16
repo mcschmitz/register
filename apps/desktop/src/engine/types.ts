@@ -31,6 +31,9 @@ export type UpdateCheck =
 
 export type StorageProvider = "google" | "amazon" | "azure";
 
+/** How the owner gets fresh owner access: ending it on every other computer, or for one more. */
+export type OwnerAccessMode = "replace-all" | "add-one";
+
 /** Where a register is stored. */
 export interface Storage {
   provider: StorageProvider;
@@ -398,6 +401,7 @@ export interface ErasePreview {
 }
 
 export interface StorageSetup {
+  provider: StorageProvider;
   url: string;
   /** To run on the page at `url`. */
   command: string;
@@ -558,8 +562,10 @@ export interface Engine {
   forgetSetupCode(): Promise<void>;
   /** Creates a register in the storage of the setup code last checked. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
-  /** For the owner of the register in `folder`, open or not: opens the provider's page and
-   * returns the command that makes a new setup code there. */
+  /** For the owner of the register in `folder`, open or not: the provider's page and the
+   * command that makes a new setup code there, without opening it. */
+  ownerAccessSteps(folder: string): Promise<StorageSetup>;
+  /** The same, opening the provider's page. */
   openOwnerAccessSetup(folder: string): Promise<StorageSetup>;
   /** The engine keeps the code for `replaceOwnerAccess`, so the UI can let go of it. Refused
    * with "trial-mode" in a trial, which needs no code. `forgetSetupCode` lets go of it. */
@@ -568,9 +574,9 @@ export interface Engine {
    * `folder`, and opens the register with it. The code stays kept when this fails. */
   replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced>;
   /** For an owner opening a register they own on this computer: opens the provider's page and
-   * returns the command that makes a setup code there. Making it ends the owner's access on
-   * every other computer. */
-  openOwnedRegisterSetup(): Promise<StorageSetup>;
+   * returns the command that makes a setup code there. With "replace-all", making it ends the
+   * owner's access on every other computer; "add-one", offered by Amazon, keeps it. */
+  openOwnedRegisterSetup(provider: StorageProvider, mode: OwnerAccessMode): Promise<StorageSetup>;
   /** Where a setup code for a register the owner has elsewhere leads, and who they can be in it.
    * The engine keeps the code and what it found for `openAsOwner`; `forgetSetupCode` lets go of
    * them. In a trial no code is needed. Refused for a register already in the list. */

@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "check_setup_code",
     "forget_setup_code",
     "create_register",
+    "owner_access_steps",
     "open_owner_access_setup",
     "check_owner_setup_code",
     "replace_owner_access",

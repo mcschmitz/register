@@ -29,6 +29,7 @@ import {
   type OnProgress,
   type Progress,
   type OwnedDetails,
+  type OwnerAccessMode,
   type OwnerAccessReplaced,
   type ProjectDetail,
   type ProjectList,
@@ -41,6 +42,8 @@ import {
   type SetupDetails,
   type SharePreview,
   type StagedContent,
+  type Storage,
+  type StorageProvider,
   type StorageSetup,
   type StorageUsage,
   type TrashRetention,
@@ -216,11 +219,8 @@ export class MockEngine implements Engine {
     ]);
   }
 
-  openStorageSetup(): Promise<StorageSetup> {
-    return this.settle({
-      url: "https://shell.cloud.google.com/?show=terminal",
-      command: "echo IyEvYmluL2Jhc2gK… | base64 -d | bash",
-    });
+  openStorageSetup(provider: StorageProvider): Promise<StorageSetup> {
+    return this.settle(setupSteps(provider, ""));
   }
 
   chooseFolder(): Promise<string | null> {
@@ -243,13 +243,18 @@ export class MockEngine implements Engine {
         "This is an invite code. Use it to join a register instead.",
       );
     }
-    if (!code.startsWith("register-setup1-") || code.length < 30) {
+    const provider = code.startsWith("register-setup2-")
+      ? "amazon"
+      : code.startsWith("register-setup1-")
+        ? "google"
+        : null;
+    if (!provider || code.length < 30) {
       throw new EngineError(
         "setup-code-invalid",
         "The setup code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    this.setup = { storage: { provider: "google", name: "register-k3x9q2mz", host: null } };
+    this.setup = { storage: setupStorage[provider] };
     return structuredClone(this.setup);
   }
 
@@ -260,25 +265,25 @@ export class MockEngine implements Engine {
     return this.settle(undefined);
   }
 
-  openOwnedRegisterSetup(): Promise<StorageSetup> {
-    return this.settle({
-      url: "https://shell.cloud.google.com/?show=terminal",
-      command: 'bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup --replace-owner-key',
-    });
+  openOwnedRegisterSetup(provider: StorageProvider, mode: OwnerAccessMode): Promise<StorageSetup> {
+    return this.settle(setupSteps(provider, ownerAccessOption(provider, mode)));
   }
 
   async checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails> {
     this.checkedOwned = null;
+    let storage: Storage = {
+      provider: "amazon",
+      name: "local-folder",
+      host: "local-folder.invalid",
+    };
     if (!this.trial) {
-      await this.checkSetupCode(setupCode);
+      storage = (await this.checkSetupCode(setupCode)).storage;
       this.setup = null;
     }
     await this.wait(600);
     this.checkedOwned = {
       registerName: OWNED_REGISTER,
-      storage: this.trial
-        ? { provider: "amazon", name: "local-folder", host: "local-folder.invalid" }
-        : { provider: "google", name: "register-r7w2m4kd", host: null },
+      storage,
       identities: [
         { member: ME, versions: 23, lastShared: daysAgo(4) },
         { member: { id: "mem-noor", name: "Noor" }, versions: 6, lastShared: daysAgo(61) },
@@ -320,12 +325,15 @@ export class MockEngine implements Engine {
     });
   }
 
-  openOwnerAccessSetup(): Promise<StorageSetup> {
-    return this.settle({
-      url: "https://shell.cloud.google.com/?show=terminal",
-      command:
-        'bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup --replace-owner-key register-k3x9q2mz',
-    });
+  ownerAccessSteps(folder: string): Promise<StorageSetup> {
+    const storage =
+      this.registers.find((r) => r.info.folder === folder)?.info.storage ?? setupStorage.google;
+    const option = ownerAccessOption(storage.provider, "replace-all");
+    return this.settle(setupSteps(storage.provider, `${option} ${storage.name}`));
+  }
+
+  openOwnerAccessSetup(folder: string): Promise<StorageSetup> {
+    return this.ownerAccessSteps(folder);
   }
 
   async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
@@ -2362,4 +2370,25 @@ function demoRegisters(): MockRegister[] {
   };
 
   return [studio, shortFilm];
+}
+
+const setupStorage: Record<"google" | "amazon", Storage> = {
+  google: { provider: "google", name: "register-k3x9q2mz", host: null },
+  amazon: { provider: "amazon", name: "register-k3x9q2mz7ab4", host: null },
+};
+
+function setupSteps(provider: StorageProvider, options: string): StorageSetup {
+  return {
+    provider,
+    url:
+      provider === "amazon"
+        ? "https://console.aws.amazon.com/cloudshell/home"
+        : "https://shell.cloud.google.com/?show=terminal",
+    command: `bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup ${options}`.trimEnd(),
+  };
+}
+
+function ownerAccessOption(provider: StorageProvider, mode: OwnerAccessMode): string {
+  if (provider !== "amazon") return "--replace-owner-key";
+  return mode === "add-one" ? "--add-device" : "--replace-owner-access";
 }

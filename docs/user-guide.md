@@ -47,15 +47,19 @@ The installers are not signed yet, so your system asks once before the first sta
 
 ## Setting up a register
 
-You need a Google account and a payment method such as a card: Google asks for one even when
-you stay within its free allowance. Some company Google accounts are not allowed to create the
-key Register needs; the setup tells you if yours is one of them.
+The files can be kept with Google Cloud or with Amazon Web Services, in an account of your own.
+You choose in the first step.
 
-<img src="images/setup.png" width="560" alt="The first step of Create a register: what you need and what it costs">
+With **Google Cloud** you need a Google account and a payment method such as a card: Google asks
+for one even when you stay within its free allowance. Some company Google accounts are not
+allowed to create the key Register needs; the setup tells you if yours is one of them.
+
+<img src="images/setup.png" width="560" alt="The first step of Create a register: where to keep the files, what you need and what it costs">
 
 Choose **Create a register**. Register walks you through five steps:
 
-1. **Before you start** shows what you need and what it costs (see below).
+1. **Before you start**: choose where the files are kept, and see what you need and what it
+   costs (see below).
 2. **Open Google Cloud** opens a Google page called Cloud Shell in your browser. Sign in if it
    asks. If you have never used Google Cloud, Google first asks you to accept its terms.
 3. **Run the setup**: copy the command Register shows, click into the dark panel at the bottom
@@ -74,12 +78,36 @@ Before free allowances, storing 50 GB and downloading 50 GB in one month costs a
 request charges. The [free allowance](../setup/google/README.md#what-it-costs) depends on the
 region and where people download the files. Members pay nothing.
 
-**Keeping the files with Amazon Web Services** is set up from the command line for now:
-`register setup-storage amazon` shows a command to run in AWS CloudShell, signed in to your own
-Amazon account, and `register create` takes the setup code it prints. Amazon accounts on the
-free plan are refused, because Amazon closes them after six months. What it costs and how to give
-your other computers owner access are in [setup/amazon/README.md](../setup/amazon/README.md).
-Members join with an invite code as usual.
+### With Amazon Web Services
+
+You need an Amazon Web Services account with a payment method, on Amazon's paid plan. Amazon
+closes accounts on its free plan after six months and deletes what they hold, so the setup stops
+on one before making anything. Switching to the paid plan costs nothing by itself.
+
+<img src="images/setup-amazon.png" width="560" alt="The first step of Create a register with Amazon Web Services chosen: what you need, what it costs and what to know">
+
+Choose **Amazon Web Services** in the first step. The steps are the same, at Amazon:
+
+- **Open Amazon Web Services** opens an Amazon page called CloudShell. Sign in with the
+  account's email address and password, or as someone allowed to manage it. If Amazon shows a
+  welcome message, close it.
+- **Run the setup**: paste the command into the dark window on that page and press Enter, then
+  type the number of the place to keep your files. After a minute it shows a setup code that
+  starts with `register-setup2-`.
+
+**What it costs.** Amazon bills you directly, at Amazon's prices. In December 2026 that was about
+$0.023 per GB each month for the space your projects take, and $0.09 per GB that people download
+after the first 100 GB each month. Storing 50 GB and downloading 50 GB in one month costs about
+$1.20, plus up to about 50 cents a month for each person who keeps Register open all day.
+[setup/amazon/README.md](../setup/amazon/README.md#what-it-costs) has the details. Members pay
+nothing.
+
+**What is different.** Files deleted or replaced in the storage can be brought back for 7 days.
+Amazon storage keeps no record of who changed which file: Register shows who shared each version,
+but if files are changed outside Register, nothing tells you by whom.
+
+On the command line, `register setup-storage amazon` shows the command and `register create`
+takes the setup code.
 
 ## Inviting people
 
@@ -332,10 +360,10 @@ already got working for a while. Then replace it as below.
 
 **You are the owner and need new owner access** (after the steps above, or because Register
 says your access stopped working): open the register's **Settings** and choose **Replace owner
-access…**, or choose it next to the register in the list. Register opens Google Cloud Shell with
-one command; it makes a new setup code and turns off every older one. Paste the code into
-Register. Your projects and members stay as they are. This needs the register's folder on your
-computer.
+access…**, or choose it next to the register in the list. Register opens Google Cloud Shell, or
+CloudShell at Amazon, with one command; it makes a new setup code and turns off every older one.
+Paste the code into Register. Your projects and members stay as they are. This needs the
+register's folder on your computer.
 
 If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
 new access is saved all the same: Google doesn't always answer that question in full. To see
@@ -348,13 +376,16 @@ check the storage's access as in step 3 of
 register on another computer with a new setup code; nothing from the old computer is needed.
 Turn the lost computer's access off first, as above.
 
-1. Choose **Open a register you own** in the list of registers.
-2. Read the warning at the top. A setup code is your owner access: only paste one that you made
-   yourself, in your own Google account. A code someone sent you can lead you into their
-   storage. Making the code ends your owner access on every other computer.
-3. Choose **Open Google Cloud**, copy the command into the dark panel there and press Enter. It
-   finds your Register storage, asks which register if you have several, shows the one it will
-   use, and once you type `yes` prints a setup code.
+1. Choose **Open a register you own** in the list of registers, and choose where its files are
+   kept. With Amazon Web Services, also choose whether your other computers keep their owner
+   access: end it after a computer was lost, keep it to add this computer next to them.
+2. Read the warning. A setup code is your owner access: only paste one that you made yourself,
+   in your own account. A code someone sent you can lead you into their storage. Unless you chose
+   to keep it, making the code ends your owner access on every other computer.
+3. Choose **Open Google Cloud** or **Open Amazon Web Services**, copy the command into the dark
+   panel there and press Enter. It finds your Register storage, asks which register if you have
+   several, shows the one it will use, and once you type `yes` prints a setup code. When your
+   other computers keep their access, it prints the code without asking.
 4. Paste the code and choose **Check the code**. Register shows the register and where it is
    kept.
 5. Choose who you are: your own name from the register's history, so the versions you shared

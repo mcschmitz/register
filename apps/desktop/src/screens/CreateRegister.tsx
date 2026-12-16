@@ -20,23 +20,29 @@ import {
 } from "../engine/types";
 import { describeStorage } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
+import { type SetupProvider, setupProviders, setupWords, wordsFor } from "./setupProviders";
 import { RetentionSelect, defaultRetention } from "./trashRetention";
 
 type StepId = "start" | "open" | "run" | "code" | "details";
 
-const steps: { id: StepId; title: string }[] = [
-  { id: "start", title: "Before you start" },
-  { id: "open", title: "Open Google Cloud" },
-  { id: "run", title: "Run the setup" },
-  { id: "code", title: "Paste the setup code" },
-  { id: "details", title: "Name it and choose a folder" },
-];
+function stepsFor(provider: SetupProvider): { id: StepId; title: string }[] {
+  return [
+    { id: "start", title: "Before you start" },
+    { id: "open", title: `Open ${setupWords[provider].name}` },
+    { id: "run", title: "Run the setup" },
+    { id: "code", title: "Paste the setup code" },
+    { id: "details", title: "Name it and choose a folder" },
+  ];
+}
 
 export function CreateRegister() {
   const engine = useEngine();
   const { trial } = useAppInfo();
   const [step, setStep] = useState<StepId>(trial ? "details" : "start");
-  const [setup, setSetup] = useState<StorageSetup | null>(null);
+  const [provider, setProvider] = useState<SetupProvider>("google");
+  const [opened, setSetup] = useState<StorageSetup | null>(null);
+  const setup = opened?.provider === provider ? opened : null;
+  const steps = stepsFor(provider);
   const [checked, setChecked] = useState<SetupDetails | null>(null);
   const created = useRef(false);
 
@@ -56,10 +62,18 @@ export function CreateRegister() {
   let body: ReactNode;
   switch (step) {
     case "start":
-      body = <StartStep onNext={to("open")} />;
+      body = <StartStep provider={provider} onProvider={setProvider} onNext={to("open")} />;
       break;
     case "open":
-      body = <OpenStep setup={setup} onOpened={setSetup} onBack={to("start")} onNext={to("run")} />;
+      body = (
+        <OpenStep
+          provider={provider}
+          setup={setup}
+          onOpened={setSetup}
+          onBack={to("start")}
+          onNext={to("run")}
+        />
+      );
       break;
     case "run":
       body = setup && <RunStep setup={setup} onBack={to("open")} onNext={to("code")} />;
@@ -67,6 +81,7 @@ export function CreateRegister() {
     case "code":
       body = (
         <CodeStep
+          provider={provider}
           checked={checked}
           onChecked={setChecked}
           onBack={to("run")}
@@ -154,7 +169,57 @@ function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode 
   );
 }
 
-function StartStep({ onNext }: { onNext: () => void }) {
+function StartStep({
+  provider,
+  onProvider,
+  onNext,
+}: {
+  provider: SetupProvider;
+  onProvider: (provider: SetupProvider) => void;
+  onNext: () => void;
+}) {
+  const legend = useId();
+  return (
+    <>
+      <fieldset aria-labelledby={legend}>
+        <legend id={legend}>
+          <h3>Where should the files be kept?</h3>
+        </legend>
+        <div className="choice-list">
+          {setupProviders.map((option) => (
+            <label key={option} className={provider === option ? "option selected" : "option"}>
+              <input
+                type="radio"
+                name="provider"
+                value={option}
+                checked={provider === option}
+                onChange={() => {
+                  onProvider(option);
+                }}
+              />
+              <span>
+                <strong>{setupWords[option].name}</strong>
+                <span className="muted small">
+                  {option === "google"
+                    ? "With a Google account, such as the one you use for Gmail."
+                    : "With an Amazon Web Services account on the paid plan."}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {provider === "google" ? <GoogleStart /> : <AmazonStart />}
+      <Footer>
+        <button type="button" className="button button-primary" onClick={onNext}>
+          Start
+        </button>
+      </Footer>
+    </>
+  );
+}
+
+function GoogleStart() {
   return (
     <>
       <p>
@@ -186,21 +251,66 @@ function StartStep({ onNext }: { onNext: () => void }) {
         month. If you choose North America as the place to keep files, a small register stays within
         Google’s free allowance of 5 GB of space and 100 GB of downloads a month.
       </p>
-      <Footer>
-        <button type="button" className="button button-primary" onClick={onNext}>
-          Start
-        </button>
-      </Footer>
+    </>
+  );
+}
+
+function AmazonStart() {
+  return (
+    <>
+      <p>
+        Register sets up storage for you in your own Amazon Web Services account. You copy one
+        command into an Amazon page and paste one code back here. It takes about ten minutes.
+      </p>
+      <h3>You need</h3>
+      <ul className="fact-list">
+        <Fact icon={Check}>
+          An Amazon Web Services account and its sign-in, with a payment method such as a card.
+        </Fact>
+        <Fact icon={Check}>
+          The account on Amazon’s paid plan. Amazon closes accounts on its free plan after six
+          months and deletes what they hold, so the setup stops on one. Switching to the paid plan
+          costs nothing by itself.
+        </Fact>
+      </ul>
+      <h3>What it costs</h3>
+      <p>
+        Amazon bills you directly, at Amazon’s prices, not ours. In December 2026 they were about:
+      </p>
+      <ul className="price-list">
+        <li>
+          <strong>$0.023</strong> per GB each month for the space your projects take
+        </li>
+        <li>
+          <strong>$0.09</strong> per GB that people download, after the first 100 GB each month
+        </li>
+      </ul>
+      <p className="muted">
+        For example, 50 GB of projects that people download 50 GB of each month costs about $1.20 a
+        month, plus up to about 50 cents a month for each person who keeps Register open all day.
+      </p>
+      <h3>Good to know</h3>
+      <ul className="fact-list">
+        <Fact icon={ShieldCheck}>
+          Files that are deleted or replaced in the storage can be brought back for 7 days.
+        </Fact>
+        <Fact icon={CircleAlert}>
+          Amazon storage keeps no record of who changed which file. Register shows who shared each
+          version, but if files are changed outside Register, nothing tells you by whom.
+        </Fact>
+      </ul>
     </>
   );
 }
 
 function OpenStep({
+  provider,
   setup,
   onOpened,
   onBack,
   onNext,
 }: {
+  provider: SetupProvider;
   setup: StorageSetup | null;
   onOpened: (setup: StorageSetup) => void;
   onBack: () => void;
@@ -208,32 +318,54 @@ function OpenStep({
 }) {
   const engine = useEngine();
   const [error, setError] = useState<unknown>(null);
+  const { name } = setupWords[provider];
   return (
     <>
-      <p>
-        Register opens Google Cloud in your browser, on a page called Cloud Shell. Sign in with your
-        Google account if it asks.
-      </p>
-      <ul className="fact-list">
-        <Fact icon={ShieldCheck}>
-          If you’ve never used Google Cloud, Google first asks you to accept its terms.
-        </Fact>
-        <Fact icon={KeyRound}>
-          A dark panel opens at the bottom of the page. The setup command goes there in the next
-          step.
-        </Fact>
-      </ul>
+      {provider === "google" ? (
+        <>
+          <p>
+            Register opens Google Cloud in your browser, on a page called Cloud Shell. Sign in with
+            your Google account if it asks.
+          </p>
+          <ul className="fact-list">
+            <Fact icon={ShieldCheck}>
+              If you’ve never used Google Cloud, Google first asks you to accept its terms.
+            </Fact>
+            <Fact icon={KeyRound}>
+              A dark panel opens at the bottom of the page. The setup command goes there in the next
+              step.
+            </Fact>
+          </ul>
+        </>
+      ) : (
+        <>
+          <p>
+            Register opens Amazon Web Services in your browser, on a page called CloudShell. Sign in
+            to your Amazon account if it asks.
+          </p>
+          <ul className="fact-list">
+            <Fact icon={ShieldCheck}>
+              Sign in with the email address and password of the account, or as someone allowed to
+              manage it.
+            </Fact>
+            <Fact icon={KeyRound}>
+              A dark window opens on the page. If Amazon shows a welcome message first, close it.
+              The setup command goes into the dark window in the next step.
+            </Fact>
+          </ul>
+        </>
+      )}
       <div className="button-row">
         <button
           type="button"
           className={setup ? "button" : "button button-primary"}
           onClick={() => {
             setError(null);
-            engine.openStorageSetup("google").then(onOpened, setError);
+            engine.openStorageSetup(provider).then(onOpened, setError);
           }}
         >
           <ExternalLink aria-hidden size={18} />
-          {setup ? "Open it again" : "Open Google Cloud"}
+          {setup ? "Open it again" : `Open ${name}`}
         </button>
       </div>
       {setup && (
@@ -265,10 +397,11 @@ function RunStep({
   onBack: () => void;
   onNext: () => void;
 }) {
+  const amazon = setup.provider === "amazon";
   return (
     <>
       <p>
-        Copy this command, click into the dark panel on the Google page, paste it and press Enter.
+        Copy this command, click into {wordsFor(setup.provider).panel}, paste it and press Enter.
       </p>
       <SetupCommand command={setup.command} />
       <h3>What happens there</h3>
@@ -277,12 +410,24 @@ function RunStep({
           It asks where to keep your files. Type the number of the place closest to you and the
           people you share with, then press Enter.
         </li>
-        <li>
-          If Google needs a payment method, it says so and shows a link. Open it, add one, then
-          paste the command again.
-        </li>
-        <li>If you pay Google from more than one account, it asks which one should pay.</li>
-        <li>After a minute or two it shows a long setup code. Copy all of it.</li>
+        {amazon ? (
+          <>
+            <li>
+              If your account is still on Amazon’s free plan, it stops before making anything and
+              says so. Switch the account to the paid plan, then paste the command again.
+            </li>
+            <li>After a minute it shows a long setup code. Copy all of it.</li>
+          </>
+        ) : (
+          <>
+            <li>
+              If Google needs a payment method, it says so and shows a link. Open it, add one, then
+              paste the command again.
+            </li>
+            <li>If you pay Google from more than one account, it asks which one should pay.</li>
+            <li>After a minute or two it shows a long setup code. Copy all of it.</li>
+          </>
+        )}
       </ol>
       <Notice tone="info" icon={KeyRound}>
         Keep the setup code to yourself. Anyone who has it can reach everything in your storage.
@@ -297,11 +442,13 @@ function RunStep({
 }
 
 function CodeStep({
+  provider,
   checked,
   onChecked,
   onBack,
   onNext,
 }: {
+  provider: SetupProvider;
   checked: SetupDetails | null;
   onChecked: (details: SetupDetails | null) => void;
   onBack: () => void;
@@ -382,7 +529,7 @@ function CodeStep({
           }}
         />
         <span id={ids.hint} className="muted small">
-          It starts with “register-setup1-”. Paste all of it.
+          It starts with “{setupWords[provider].codeStart}”. Paste all of it.
         </span>
       </div>
       {error !== null && (

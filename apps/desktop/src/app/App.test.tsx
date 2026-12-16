@@ -635,6 +635,26 @@ describe("App", () => {
     });
   });
 
+  it("sets up Amazon storage with Amazon’s own steps and setup code", async () => {
+    const { engine, user } = renderApp("#/create");
+    const openStorageSetup = vi.spyOn(engine, "openStorageSetup");
+    await user.click(await screen.findByRole("radio", { name: /Amazon Web Services/ }));
+    expect(screen.getByText(/keeps no record of who changed which file/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await user.click(screen.getByRole("button", { name: "Open Amazon Web Services" }));
+    expect(openStorageSetup).toHaveBeenCalledWith("amazon");
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(screen.getByText(/still on Amazon’s free plan/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "I have the code" }));
+    expect(screen.getByText(/It starts with “register-setup2-”/)).toBeInTheDocument();
+    await user.type(
+      screen.getByLabelText("Setup code"),
+      "register-setup2-abcdefghijklmnopqrstuvwxyz",
+    );
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    expect(await screen.findByText(/with Amazon Web Services/)).toBeInTheDocument();
+  });
+
   it("invites with a generated passphrase and removes a member’s access", async () => {
     const { engine, user } = renderApp(`${studio}/people`);
     const copyInvite = vi.spyOn(engine, "copyInvite");
@@ -773,6 +793,25 @@ describe("App", () => {
     expect(screen.queryByLabelText("New setup code")).not.toBeInTheDocument();
   });
 
+  it("replaces owner access with the steps of the register’s own provider", async () => {
+    const { engine, user } = renderApp("#/");
+    const amazon = {
+      provider: "amazon" as const,
+      url: "https://console.aws.amazon.com/cloudshell/home",
+      command: "bash -c … register-setup --replace-owner-access register-k3x9q2mz7ab4",
+    };
+    vi.spyOn(engine, "ownerAccessSteps").mockResolvedValue(amazon);
+    vi.spyOn(engine, "openOwnerAccessSetup").mockResolvedValue(amazon);
+    await user.click(await screen.findByRole("link", { name: "Replace owner access…" }));
+    expect(await screen.findByText(/the Amazon account you created/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Amazon Web Services" }));
+
+    expect(
+      await screen.findByText(/--replace-owner-access register-k3x9q2mz7ab4/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/It starts with “register-setup2-”/)).toBeInTheDocument();
+  });
+
   it("lets a member without access join again into the same folder", async () => {
     const { engine, user } = renderApp("#/");
     const joinAgain = vi.spyOn(engine, "joinAgain");
@@ -813,5 +852,25 @@ describe("App", () => {
       "/Users/mia/Projects/Register",
     );
     expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("opens an owner’s Amazon register on one more computer, keeping the others", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    const openSetup = vi.spyOn(engine, "openOwnedRegisterSetup");
+    const main = within(await screen.findByRole("main"));
+    await user.click(main.getByRole("radio", { name: /Amazon Web Services/ }));
+    await user.click(main.getByRole("radio", { name: /Keep their owner access/ }));
+    expect(main.getByText(/Your other computers keep their owner access/)).toBeInTheDocument();
+    expect(main.queryByText(/ends your owner access on every other computer/)).toBeNull();
+    await user.click(main.getByRole("button", { name: "Open Amazon Web Services" }));
+
+    expect(openSetup).toHaveBeenCalledWith("amazon", "add-one");
+    expect(await main.findByText(/--add-device/)).toBeInTheDocument();
+    await user.type(
+      main.getByLabelText("Setup code"),
+      "register-setup2-abcdefghijklmnopqrstuvwxyz",
+    );
+    await user.click(main.getByRole("button", { name: "Check the code" }));
+    expect(await main.findByText(/with Amazon Web Services/)).toBeInTheDocument();
   });
 });

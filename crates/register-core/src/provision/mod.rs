@@ -61,7 +61,8 @@ pub struct OwnerAccessChecked {
 }
 
 /// Ways to get fresh owner access, each kind of storage offering its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum OwnerAccessMode {
     /// New owner access that ends every earlier one, as after a lost computer.
     ReplaceAll,

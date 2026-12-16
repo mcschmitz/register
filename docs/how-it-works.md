@@ -156,8 +156,6 @@ flowchart TB
 
 ### On Google Cloud
 
-The app sets up Google Cloud from its own window.
-
 - The owner runs one setup script in Google Cloud Shell. It makes a Google Cloud project that
   holds only this register, a bucket with soft delete and an audit log, and an admin service
   account whose key goes into the setup code. That key works with the files and adds and removes
@@ -169,8 +167,8 @@ The app sets up Google Cloud from its own window.
 
 ### On Amazon Web Services
 
-For now the owner sets Amazon storage up from the command line: `register setup-storage amazon`
-shows a command to run in AWS CloudShell, signed in to the owner's own Amazon account.
+The owner runs one setup command in AWS CloudShell, signed in to their own Amazon account; the
+app shows it, as it does for Google Cloud.
 
 - The command makes a bucket that keeps deleted and replaced files for 7 days, a group for the
   members and one for the owner's computers, and an owner key for this computer, which goes into

@@ -7,12 +7,15 @@ import { useAppInfo, useEngine } from "../engine/context";
 import {
   type IdentityChoice,
   type OwnedDetails,
+  type OwnerAccessMode,
   type OwnerAccessReplaced,
+  type StorageProvider,
   type StorageSetup,
 } from "../engine/types";
-import { describeStorage, formatDay, plural } from "../format";
+import { describeStorage, formatDay, plural, providerName } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { FolderPicker, SetupCommand } from "./CreateRegister";
+import { type SetupProvider, setupProviders, setupWords } from "./setupProviders";
 
 /** For an owner whose register is not on this computer, as after losing the one that had it. */
 export function OpenOwnRegister() {
@@ -63,29 +66,75 @@ export function OpenOwnRegister() {
             }}
           />
         ) : (
-          <>
-            {!trial && <BeforeYouStart />}
-            <GetTheCode trial={trial} onChecked={setDetails} />
-          </>
+          <GetTheCode trial={trial} onChecked={setDetails} />
         )}
       </main>
     </>
   );
 }
 
-function BeforeYouStart() {
+function BeforeYouStart({ provider, mode }: { provider: SetupProvider; mode: OwnerAccessMode }) {
   return (
     <Notice tone="warn" icon={ShieldAlert}>
       <p>
-        <strong>Only paste a setup code you made yourself, in your own Google account.</strong> A
-        setup code is your owner access: whoever has one can open your register as its owner. A code
-        someone else sent you can lead you into their storage, and what you share there is theirs.
+        <strong>
+          Only paste a setup code you made yourself, in your own {setupWords[provider].account}.
+        </strong>{" "}
+        A setup code is your owner access: whoever has one can open your register as its owner. A
+        code someone else sent you can lead you into their storage, and what you share there is
+        theirs.
       </p>
       <p>
-        Making the code ends your owner access on every other computer. Afterwards only this
-        computer works as the owner.
+        {mode === "replace-all"
+          ? "Making the code ends your owner access on every other computer. Afterwards only this computer works as the owner."
+          : "Your other computers keep their owner access. If one of them is lost or may be in someone else’s hands, choose to end it instead."}
       </p>
     </Notice>
+  );
+}
+
+function Choices<T extends string>({
+  title,
+  name,
+  value,
+  options,
+  onChange,
+}: {
+  title: string;
+  name: string;
+  value: T;
+  options: { value: T; label: string; hint: string }[];
+  onChange: (value: T) => void;
+}) {
+  const legend = useId();
+  return (
+    <fieldset aria-labelledby={legend}>
+      <legend id={legend}>
+        <h2>{title}</h2>
+      </legend>
+      <div className="choice-list">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className={value === option.value ? "option selected" : "option"}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => {
+                onChange(option.value);
+              }}
+            />
+            <span>
+              <strong>{option.label}</strong>
+              <span className="muted small">{option.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 
@@ -97,11 +146,17 @@ function GetTheCode({
   onChecked: (details: OwnedDetails) => void;
 }) {
   const engine = useEngine();
-  const [setup, setSetup] = useState<StorageSetup | null>(null);
+  const [provider, setProvider] = useState<SetupProvider>("google");
+  const [chosenMode, setMode] = useState<OwnerAccessMode>("replace-all");
+  const mode = provider === "amazon" ? chosenMode : "replace-all";
+  const [opened, setSetup] = useState<StorageSetup | null>(null);
+  const [openedMode, setOpenedMode] = useState<OwnerAccessMode>(mode);
+  const setup = opened?.provider === provider && openedMode === mode ? opened : null;
   const [code, setCode] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const ids = { code: useId(), hint: useId() };
+  const words = setupWords[provider];
 
   const check = () => {
     setWorking(true);
@@ -144,74 +199,124 @@ function GetTheCode({
   }
 
   return (
-    <ol className="expect-list owner-access-steps">
-      <li>
-        <p>Open Google Cloud and sign in with the Google account you set up the register with.</p>
-        <div className="button-row">
-          <button
-            type="button"
-            className={setup ? "button" : "button button-primary"}
-            onClick={() => {
-              setError(null);
-              engine.openOwnedRegisterSetup().then(setSetup, setError);
-            }}
-          >
-            <ExternalLink aria-hidden size={18} />
-            {setup ? "Open it again" : "Open Google Cloud"}
-          </button>
+    <>
+      <div className="step plain">
+        <Choices<SetupProvider>
+          title="Where are its files kept?"
+          name="provider"
+          value={provider}
+          options={setupProviders.map((option) => ({
+            value: option,
+            label: setupWords[option].name,
+            hint: `In your own ${setupWords[option].account}.`,
+          }))}
+          onChange={setProvider}
+        />
+      </div>
+      {provider === "amazon" && (
+        <div className="step plain">
+          <Choices<OwnerAccessMode>
+            title="Your other computers"
+            name="mode"
+            value={chosenMode}
+            options={[
+              {
+                value: "replace-all",
+                label: "End their owner access",
+                hint: "For a lost computer, or one that may be in someone else’s hands.",
+              },
+              {
+                value: "add-one",
+                label: "Keep their owner access",
+                hint: "This computer gets owner access too.",
+              },
+            ]}
+            onChange={setMode}
+          />
         </div>
-      </li>
-      <li>
-        <p>
-          Copy this command, click into the dark panel on the Google page, paste it and press Enter.
-          It finds your registers and asks which one if you have several. It then names the register
-          and waits until you type <strong>yes</strong>, and shows a setup code; copy all of it.
-        </p>
-        {setup ? (
-          <SetupCommand command={setup.command} />
-        ) : (
-          <p className="muted small">The command appears here once Google Cloud is open.</p>
-        )}
-      </li>
-      <li>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (code.trim()) check();
-          }}
-        >
-          <div className="field">
-            <label className="field-label" htmlFor={ids.code}>
-              Setup code
-            </label>
-            <textarea
-              id={ids.code}
-              rows={4}
-              value={code}
-              spellCheck={false}
-              autoComplete="off"
-              aria-describedby={ids.hint}
-              onChange={(event) => {
-                setCode(event.target.value);
-              }}
-            />
-            <span id={ids.hint} className="muted small">
-              It starts with “register-setup1-”. Keep it to yourself.
-            </span>
-          </div>
-          {problem}
+      )}
+      <BeforeYouStart provider={provider} mode={mode} />
+      <ol className="expect-list owner-access-steps">
+        <li>
+          <p>
+            Open {words.name} and sign in with the {words.account} you set up the register with.
+          </p>
           <div className="button-row">
             <button
-              type="submit"
-              className="button button-primary"
-              disabled={working || !code.trim()}
+              type="button"
+              className={setup ? "button" : "button button-primary"}
+              onClick={() => {
+                setError(null);
+                engine.openOwnedRegisterSetup(provider, mode).then((opened) => {
+                  setOpenedMode(mode);
+                  setSetup(opened);
+                }, setError);
+              }}
             >
-              {working ? "Checking…" : "Check the code"}
+              <ExternalLink aria-hidden size={18} />
+              {setup ? "Open it again" : `Open ${words.name}`}
             </button>
           </div>
-        </form>
-      </li>
-    </ol>
+        </li>
+        <li>
+          <p>
+            Copy this command, click into {words.panel}, paste it and press Enter. It finds your
+            registers and asks which one if you have several.{" "}
+            {mode === "replace-all" ? (
+              <>
+                It then names the register and waits until you type <strong>yes</strong>, and shows
+                a setup code; copy all of it.
+              </>
+            ) : (
+              "It then shows a setup code for this computer; copy all of it."
+            )}
+          </p>
+          {setup ? (
+            <SetupCommand command={setup.command} />
+          ) : (
+            <p className="muted small">The command appears here once {words.name} is open.</p>
+          )}
+        </li>
+        <li>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (code.trim()) check();
+            }}
+          >
+            <div className="field">
+              <label className="field-label" htmlFor={ids.code}>
+                Setup code
+              </label>
+              <textarea
+                id={ids.code}
+                rows={4}
+                value={code}
+                spellCheck={false}
+                autoComplete="off"
+                aria-describedby={ids.hint}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                }}
+              />
+              <span id={ids.hint} className="muted small">
+                It starts with “{words.codeStart}”. Keep it to yourself.
+              </span>
+            </div>
+            {problem}
+            <div className="button-row">
+              <button
+                type="submit"
+                className="button button-primary"
+                disabled={working || !code.trim()}
+              >
+                {working ? "Checking…" : "Check the code"}
+              </button>
+            </div>
+          </form>
+        </li>
+      </ol>
+    </>
   );
 }
 
@@ -274,7 +379,11 @@ function ChooseAndOpen({
           </p>
         </div>
       </section>
-      <AccessNotes problems={details.storageProblems} confirmed={details.membersConfirmed} />
+      <AccessNotes
+        provider={details.storage.provider}
+        problems={details.storageProblems}
+        confirmed={details.membersConfirmed}
+      />
       <div className="step plain">
         <fieldset aria-describedby={ids.legend}>
           <legend>
@@ -371,20 +480,28 @@ function ChooseAndOpen({
   );
 }
 
-function AccessNotes({ problems, confirmed }: { problems: string[]; confirmed: boolean }) {
+function AccessNotes({
+  provider,
+  problems,
+  confirmed,
+}: {
+  provider: StorageProvider;
+  problems: string[];
+  confirmed: boolean;
+}) {
+  const name = providerName(provider);
   return (
     <>
       {problems.length > 0 && (
         <Notice tone="warn" icon={TriangleAlert}>
-          The online storage is missing safety settings: {problems.join(", ")}. Restore them in
-          Google Cloud.
+          The online storage is missing safety settings: {problems.join(", ")}. Restore them in{" "}
+          {name}.
         </Notice>
       )}
       {!confirmed && (
         <Notice tone="warn" icon={TriangleAlert}>
-          Google Cloud couldn’t confirm that this access can add and remove people. It is used
-          anyway. If adding or removing someone keeps failing, the user guide explains what to
-          check.
+          {name} couldn’t confirm that this access can add and remove people. It is used anyway. If
+          adding or removing someone keeps failing, the user guide explains what to check.
         </Notice>
       )}
     </>
@@ -397,7 +514,11 @@ function Opened({ result }: { result: OwnerAccessReplaced }) {
       <Notice tone="info" icon={ShieldCheck}>
         {result.register.name} is open on this computer, with you as its owner.
       </Notice>
-      <AccessNotes problems={result.storageProblems} confirmed={result.membersConfirmed} />
+      <AccessNotes
+        provider={result.register.storage.provider}
+        problems={result.storageProblems}
+        confirmed={result.membersConfirmed}
+      />
       <div className="button-row">
         <a
           className="button button-primary"

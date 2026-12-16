@@ -144,6 +144,7 @@ impl From<versions::Sharer> for KnownIdentity {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageSetup {
+    pub provider: StorageProvider,
     pub url: String,
     pub command: String,
 }

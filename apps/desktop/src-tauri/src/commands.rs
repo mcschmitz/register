@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use register_core::engine::{
     self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
-    FolderComparison, InviteDetails, Member, MemberId, NewFolder, Progress, ProjectDetail,
-    ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo, RelPath, Restored,
-    Settled, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
-    TrashRetention, VersionInfo,
+    FolderComparison, InviteDetails, Member, MemberId, NewFolder, OwnerAccessMode, Progress,
+    ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId, RegisterInfo,
+    RelPath, Restored, Settled, SharePreview, StagedContent, Storage, StorageProvider,
+    StorageSetup, StorageUsage, TrashRetention, VersionInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
@@ -128,6 +128,16 @@ pub async fn create_register(
     .await
 }
 
+/// For the owner of the register in `folder`: the provider's page and the command that makes a
+/// new setup code there, without opening it.
+#[tauri::command]
+pub fn owner_access_steps(
+    registers: State<'_, Registers>,
+    folder: PathBuf,
+) -> Answer<StorageSetup> {
+    registers.owner_access_setup(&folder)
+}
+
 /// For the owner of the register in `folder`: opens the provider's page and returns the command
 /// that makes a new setup code there.
 #[tauri::command]
@@ -165,8 +175,10 @@ pub async fn replace_owner_access(
 pub fn open_owned_register_setup(
     app: AppHandle,
     registers: State<'_, Registers>,
+    provider: StorageProvider,
+    mode: OwnerAccessMode,
 ) -> Answer<StorageSetup> {
-    let setup = registers.owned_register_setup()?;
+    let setup = registers.owned_register_setup(provider, mode)?;
     open(app.opener().open_url(&setup.url, None::<&str>))?;
     Ok(setup)
 }

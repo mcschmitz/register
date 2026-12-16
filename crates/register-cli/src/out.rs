@@ -1,0 +1,113 @@
+struct Out {
+    json: bool,
+}
+
+impl Out {
+    fn owner_access_replaced(&self, replaced: &engine::OwnerAccessReplaced, done: String) {
+        let result = json!({
+            "register": replaced.register.info(),
+            "storageProblems": problem_texts(&replaced.storage_problems),
+            "membersConfirmed": replaced.member_rights == engine::MemberRights::Confirmed,
+        });
+        self.print(&result, |_| {
+            done + &access_notes(&replaced.storage_problems, replaced.member_rights, "saved")
+        });
+    }
+
+    fn owned_register(&self, owned: &engine::OwnedRegister) {
+        let result = json!({
+            "register": owned.register,
+            "registerName": owned.register_name,
+            "storage": owned.storage,
+            "identities": owned.identities,
+            "storageProblems": problem_texts(&owned.storage_problems),
+            "membersConfirmed": owned.member_rights == engine::MemberRights::Confirmed,
+        });
+        self.print(&result, |_| {
+            let mut lines = vec![format!(
+                "Opens {} as its owner; its files are kept {}",
+                owned.register_name,
+                owned.storage.describe()
+            )];
+            if owned.identities.is_empty() {
+                lines.push("Nobody shared a version yet; choose your name with --me.".into());
+            } else {
+                lines
+                    .push("Who you can be: --as with the id, or --me NAME for someone new:".into());
+                lines.extend(owned.identities.iter().map(|known| {
+                    let versions = match known.versions {
+                        1 => "1 version".to_owned(),
+                        n => format!("{n} versions"),
+                    };
+                    format!(
+                        "{}  {}  {versions}, the last on {}",
+                        known.member.id,
+                        known.member.name,
+                        known.last_shared.utc_minutes()
+                    )
+                }));
+            }
+            lines.join("\n")
+                + &access_notes(&owned.storage_problems, owned.member_rights, "accepted")
+        });
+    }
+
+    fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
+        if self.json {
+            match serde_json::to_string_pretty(value) {
+                Ok(json) => println!("{json}"),
+                Err(e) => eprintln!("register: the result could not be written as JSON: {e}"),
+            }
+        } else {
+            let text = text(value);
+            if !text.is_empty() {
+                println!("{text}");
+            }
+        }
+    }
+
+    fn warn(&self, warnings: &[Warning]) {
+        if !self.json {
+            for warning in warnings {
+                eprintln!("warning: {}", warning_text(warning));
+            }
+        }
+    }
+
+    fn progress(&self, progress: engine::Progress) {
+        if !self.json {
+            eprintln!(
+                "{}: {} of {} files, {} of {}",
+                to_text(&progress.phase),
+                progress.done_files,
+                progress.total_files,
+                size(progress.done_bytes),
+                size(progress.total_bytes)
+            );
+        }
+    }
+}
+
+/// Passes on progress only when the phase or the number of finished files changes.
+struct Reported<'a> {
+    inner: engine::OnProgress<'a>,
+    last: Mutex<Option<(Phase, u64)>>,
+}
+
+impl<'a> Reported<'a> {
+    fn new(inner: engine::OnProgress<'a>) -> Self {
+        Self {
+            inner,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn report(&self, progress: engine::Progress) {
+        let key = Some((progress.phase, progress.done_files));
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != key {
+            *last = key;
+            (self.inner)(progress);
+        }
+    }
+}

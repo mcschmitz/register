@@ -40,8 +40,8 @@ owner access, so a leaked code never outlives a replacement.
 ## What it costs
 
 Billed by Amazon to the owner's account, at Amazon's list prices for S3 Standard in
-`us-east-1` as known in December 2026 (see [Amazon's price list](https://aws.amazon.com/s3/pricing/);
-other regions cost a little more):
+`us-east-1` and `eu-west-1` in December 2026 (see
+[Amazon's price list](https://aws.amazon.com/s3/pricing/)):
 
 - storage about $0.023 per GB per month, including deleted and replaced files for the 7 days
   they are kept;
@@ -52,7 +52,13 @@ other regions cost a little more):
   app is in the background;
 - nothing for the users, groups and policies, and nothing for CloudShell.
 
-Storing 50 GB and downloading 50 GB in a month comes to about $1.20, plus requests.
+The other places the setup offers cost a little more: storage about $0.0245 per GB per month in
+Frankfurt (`eu-central-1`) and $0.025 in Tokyo (`ap-northeast-1`) and Sydney (`ap-southeast-2`),
+and downloads beyond the free 100 GB about $0.114 per GB from Tokyo and Sydney. Requests cost
+about the same everywhere.
+
+Storing 50 GB and downloading 50 GB in a month comes to about $1.20, plus requests; about $1.25
+in Frankfurt, Tokyo or Sydney.
 
 ## Deleted and replaced files
 

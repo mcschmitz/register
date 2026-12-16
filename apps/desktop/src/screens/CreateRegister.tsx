@@ -275,7 +275,8 @@ function AmazonStart() {
       </ul>
       <h3>What it costs</h3>
       <p>
-        Amazon bills you directly, at Amazon’s prices, not ours. In December 2026 they were about:
+        Amazon bills you directly, at Amazon’s prices, not ours. In December 2026 they were about,
+        for files kept in the US or Ireland:
       </p>
       <ul className="price-list">
         <li>
@@ -286,8 +287,10 @@ function AmazonStart() {
         </li>
       </ul>
       <p className="muted">
-        For example, 50 GB of projects that people download 50 GB of each month costs about $1.20 a
-        month, plus up to about 50 cents a month for each person who keeps Register open all day.
+        Frankfurt, Tokyo and Sydney cost a little more: up to $0.025 per GB of space, and from Tokyo
+        and Sydney about $0.11 per GB downloaded. For example, 50 GB of projects that people
+        download 50 GB of each month costs about $1.20 to $1.25 a month, plus up to about 50 cents a
+        month for each person who keeps Register open all day.
       </p>
       <h3>Good to know</h3>
       <ul className="fact-list">

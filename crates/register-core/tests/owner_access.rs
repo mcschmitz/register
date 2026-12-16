@@ -4,6 +4,8 @@
 use std::sync::Arc;
 
 use register_core::engine::*;
+use register_core::provision::ProvisionError;
+use register_core::store::StoreError;
 
 #[tokio::test]
 async fn owner_without_saved_access_replaces_it_without_needing_the_old_one() {
@@ -89,4 +91,80 @@ async fn owner_opens_their_register_on_a_new_computer_as_themselves() {
         "a"
     );
     opened.register.members().await.unwrap();
+}
+
+/// The local folder, with a provisioner that ends this computer's owner access when asked.
+struct EndsThisComputer(local::Folder);
+
+impl Provider for EndsThisComputer {
+    fn store(
+        &self,
+        location: &RemoteLocation,
+        key: &Credential,
+    ) -> Result<RemoteStore, StoreError> {
+        self.0.store(location, key)
+    }
+
+    fn provisioner(
+        &self,
+        location: &RemoteLocation,
+        key: &Credential,
+    ) -> Result<Box<dyn Provisioner>, ProvisionError> {
+        Ok(Box::new(ThisComputer(self.0.provisioner(location, key)?)))
+    }
+}
+
+struct ThisComputer(Box<dyn Provisioner>);
+
+#[async_trait::async_trait]
+impl Provisioner for ThisComputer {
+    async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError> {
+        self.0.bucket_problems().await
+    }
+
+    async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
+        self.0.check_member_management().await
+    }
+
+    async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
+        self.0.add_member(member).await
+    }
+
+    async fn members(&self) -> Result<Vec<MemberAccess>, ProvisionError> {
+        self.0.members().await
+    }
+
+    async fn revoke(&self, member: MemberId) -> Result<(), ProvisionError> {
+        self.0.revoke(member).await
+    }
+
+    async fn end_owner_device(&self, _: &str) -> Result<Ended, ProvisionError> {
+        Ok(Ended::ThisComputer)
+    }
+}
+
+#[tokio::test]
+async fn a_computer_that_ends_its_own_owner_access_forgets_it() {
+    let (storage, keys, files) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let engine = Engine::new(
+        Arc::new(local::Keys(keys.path().to_path_buf())),
+        Arc::new(EndsThisComputer(local::Folder(
+            storage.path().to_path_buf(),
+        ))),
+    );
+    let folder = files.path().join("Band");
+    std::fs::create_dir(&folder).unwrap();
+    let register = (engine.create_register(&local::setup(), "Band", "Kim", &folder))
+        .await
+        .unwrap();
+
+    let ended = register.end_owner_device("this one").await.unwrap();
+
+    assert_eq!(ended, Ended::ThisComputer);
+    let refused = engine.open(&folder).err().unwrap();
+    assert!(matches!(refused, Error::OwnerAccessMissing), "{refused:?}");
 }

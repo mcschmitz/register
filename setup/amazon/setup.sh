@@ -7,6 +7,8 @@
 #                                                         without BUCKET, asks which register)
 #        bash setup.sh --replace-owner-access [BUCKET]   (ends owner access on every computer and
 #                                                         makes one new; without BUCKET, asks)
+# Each also takes --name NAME: the computer's name, base64url without padding, as the app
+# encodes it, so that nothing in it reaches the shell.
 set -euo pipefail
 umask 077
 # When the terminal goes away, writing to it fails instead of ending the script before it cleans up.
@@ -17,6 +19,38 @@ DAYS_KEPT=7
 
 say() { printf '\n%s\n' "$*"; }
 fail() { printf '\n%s\n' "$*" >&2; exit 1; }
+
+# The name, exactly as the app encodes it: text of at most 100 bytes, not only spaces, with no
+# control characters.
+valid_name() {
+  [[ "$1" =~ ^[A-Za-z0-9_-]{1,136}$ ]] && python3 -c '
+import base64, sys, unicodedata
+encoded = sys.argv[1]
+try:
+    name = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8")
+except ValueError:
+    sys.exit(1)
+again = base64.urlsafe_b64encode(name.encode()).decode().rstrip("=")
+plain = name.strip() and all(unicodedata.category(c) != "Cc" for c in name)
+sys.exit(0 if again == encoded and len(name.encode()) <= 100 and plain else 1)
+' "$1"
+}
+
+name=""
+arguments=()
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == --name ]]; then
+    if [[ $# -lt 2 ]] || ! valid_name "$2"; then
+      fail "The computer's name in this command is damaged. Copy the command from the Register app again."
+    fi
+    name=$2
+    shift 2
+  else
+    arguments+=("$1")
+    shift
+  fi
+done
+set -- "${arguments[@]+"${arguments[@]}"}"
 
 # The app parses this in crates/register-core/src/provision/setup.rs; codes for Amazon are format 2.
 setup_code() { # setup_code BUCKET REGION KEY_ID SECRET DEVICE
@@ -99,13 +133,13 @@ region_of() {
   echo "$region"
 }
 
-# A new identity for one of the owner's computers, with one key, and the setup code for it.
-add_device() { # add_device BUCKET REGION LABEL
-  local bucket=$1 region=$2 device key key_id secret tag
+# A new identity for one of the owner's computers, named --name if given, with one key, and the
+# setup code for it.
+add_device() { # add_device BUCKET REGION
+  local bucket=$1 region=$2 device key key_id secret tags=()
   device=$(random_name 10)
-  tag=$(python3 -c 'import base64, sys; print(base64.urlsafe_b64encode(sys.argv[1].encode()).decode().rstrip("="))' "$3")
-  aws iam create-user --user-name "o-$device" --path "/$bucket/owners/" \
-    --tags "Key=register-name,Value=$tag" >/dev/null
+  [[ -n "$name" ]] && tags=(--tags "Key=register-name,Value=$name")
+  aws iam create-user --user-name "o-$device" --path "/$bucket/owners/" "${tags[@]+"${tags[@]}"}" >/dev/null
   made_user="o-$device"
   aws iam add-user-to-group --user-name "o-$device" --group-name "$bucket-owners"
   key=$(aws iam create-access-key --user-name "o-$device" \
@@ -197,7 +231,7 @@ trap 'exit 143' TERM
 if [[ "${1:-}" == --add-device ]]; then
   owner_storage "${2:-}" ""
   say "Adding owner access for one more computer ..."
-  add_device "$bucket" "$region" "Added $(date -u +%Y-%m-%d)"
+  add_device "$bucket" "$region"
   echo "Your other computers keep their owner access. The files, the storage settings and the people with access were not changed."
   print_code "Copy the whole setup code below into Register under \"Open a register you own\" on the new computer."
   finished=true
@@ -212,7 +246,7 @@ if [[ "${1:-}" == --replace-owner-access ]]; then
     remove_user "$user"
     removed=$((removed + 1))
   done
-  add_device "$bucket" "$region" "Replaced $(date -u +%Y-%m-%d)"
+  add_device "$bucket" "$region"
   say "Done. What changed:"
   echo "- Ended owner access on $removed computer(s). Setup codes printed before no longer work."
   echo "- Made owner access for one computer, in the setup code below."
@@ -338,6 +372,6 @@ aws iam attach-group-policy --group-name "$bucket-members" --policy-arn "$member
 aws iam attach-group-policy --group-name "$bucket-owners" --policy-arn "$owner_policy"
 aws s3api put-bucket-policy --bucket "$bucket" --region "$region" --policy "file://$work/bucket-policy.json"
 
-add_device "$bucket" "$region" "Set up $(date -u +%Y-%m-%d)"
+add_device "$bucket" "$region"
 print_code "Done. Copy the whole setup code below into the Register app."
 finished=true

@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 
 use crate::store::Secret;
+use crate::timestamp::Timestamp;
 
 /// The calls the provisioner makes to Amazon's account service (IAM), its token service (STS)
 /// and the bucket's settings, one per request except [`AmazonApi::bucket`].
@@ -82,6 +83,7 @@ pub struct NewUser<'a> {
 pub struct User {
     pub name: String,
     pub path: String,
+    pub created: Option<Timestamp>,
 }
 
 #[derive(Debug, thiserror::Error)]

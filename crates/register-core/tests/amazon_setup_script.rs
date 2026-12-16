@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
+use data_encoding::BASE64URL_NOPAD;
 use register_core::engine::{Credential, OwnerSetup, RemoteLocation};
 
 mod scripts;
@@ -63,7 +64,8 @@ case "$op" in
   "iam attach-group-policy"|"iam detach-group-policy") ;;
   "iam list-attached-group-policies") ;;
   "iam create-user")
-    mkdir -p "$state/users/$user/keys"; arg --path "$@" >"$state/users/$user/path" ;;
+    mkdir -p "$state/users/$user/keys"; arg --path "$@" >"$state/users/$user/path"
+    tags=$(arg --tags "$@"); [[ -z "$tags" ]] || echo "$tags" >"$state/users/$user/tags" ;;
   "iam add-user-to-group") echo "$group" >"$state/users/$user/group" ;;
   "iam remove-user-from-group") rm "$state/users/$user/group" ;;
   "iam list-groups-for-user") cat "$state/users/$user/group" 2>/dev/null; echo ;;
@@ -116,6 +118,7 @@ fn start(state: &Path, args: &[&str]) -> Child {
         Command::new("bash")
             .arg(SCRIPT)
             .args(args)
+            .current_dir(state)
             .env("PATH", path)
             .env("FAKE_AWS_STATE", state),
     )
@@ -292,6 +295,27 @@ fn replacing_owner_access_ends_every_owner_computer_and_makes_one() {
         said.contains("Ended owner access on 2 computer(s)"),
         "{said}"
     );
+}
+
+#[test]
+fn a_computer_gets_the_name_in_the_command_and_nothing_in_a_name_runs() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    let hostile = "$(touch pwned) `touch pwned` \"; touch pwned; '";
+    let encoded = BASE64URL_NOPAD.encode(hostile.as_bytes());
+
+    let named = run(state, &["--add-device", BUCKET, "--name", &encoded], "");
+    let refused = run(state, &["--add-device", BUCKET, "--name", hostile], "");
+
+    let (_, device) = printed(&named, state);
+    let tags = fs::read_to_string(state.join("users").join(device).join("tags")).unwrap();
+    assert_eq!(tags.trim(), format!("Key=register-name,Value={encoded}"));
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("name in this command is damaged"), "{said}");
+    assert_eq!(users(state).len(), 4);
+    assert!(!state.join("pwned").exists());
 }
 
 #[test]

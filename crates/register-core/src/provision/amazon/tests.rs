@@ -250,3 +250,170 @@ fn owner_access_commands_name_the_bucket_and_refuse_what_a_shell_would_run() {
         None
     );
 }
+
+const THIS_COMPUTER: &str = "o-01jf0000000000000000000000";
+
+/// An identity in the owners path: in the owners group unless `grouped` is false, with keys
+/// `keys`, named `name`, made `minutes_ago`.
+fn owner_identity(
+    provisioner: &AmazonProvisioner<FakeAmazon>,
+    user: &str,
+    name: Option<&str>,
+    keys: &[&str],
+    minutes_ago: u64,
+) {
+    let mut state = provisioner.api.state();
+    let created = Timestamp::now().saturating_sub(Duration::from_secs(minutes_ago * 60));
+    state.users.insert(
+        user.into(),
+        FakeUser {
+            path: format!("/{BUCKET}/owners/"),
+            tags: name
+                .map(|name| vec![(NAME_TAG.to_owned(), name_tag(name))])
+                .unwrap_or_default(),
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+            created: Some(created),
+            ..FakeUser::default()
+        },
+    );
+    state.groups.get_mut(OWNERS).unwrap().insert(user.into());
+}
+
+#[tokio::test]
+async fn owner_computers_come_from_the_owners_group_with_their_names_and_this_one_marked() {
+    let provisioner = provisioner(FakeAmazon::default());
+    owner_identity(
+        &provisioner,
+        THIS_COMPUTER,
+        Some("Studio Mac"),
+        &["AKIATHIS"],
+        90,
+    );
+    owner_identity(&provisioner, "o-laptop", None, &["AKIALAPTOP"], 30);
+    {
+        let mut state = provisioner.api.state();
+        state.users.insert(
+            "o-elsewhere".into(),
+            FakeUser {
+                path: "/elsewhere/".into(),
+                keys: vec!["AKIAELSEWHERE".into()],
+                ..FakeUser::default()
+            },
+        );
+        state
+            .groups
+            .get_mut(OWNERS)
+            .unwrap()
+            .insert("o-elsewhere".into());
+    }
+    let alex = member("Alex");
+    provisioner.add_member(&alex).await.unwrap();
+    let issued = provisioner.api.state().keys_issued;
+
+    let listed = provisioner.owner_devices().await.unwrap();
+
+    let summary: Vec<_> = (listed.devices.iter())
+        .map(|device| {
+            (
+                device.id.as_str(),
+                device.name.as_deref(),
+                device.this_computer,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("o-01jf0000000000000000000000", Some("Studio Mac"), true),
+            ("o-laptop", None, false),
+        ]
+    );
+    assert!(listed.devices.iter().all(|device| device.added.is_some()));
+    assert_eq!(listed.ending_takes_effect, EndingTakesEffect::WithinAMinute);
+    assert_eq!(provisioner.api.state().keys_issued, issued);
+}
+
+#[tokio::test]
+async fn ending_another_computer_takes_its_keys_its_place_and_its_identity_and_makes_nothing() {
+    let provisioner = provisioner(FakeAmazon::default());
+    owner_identity(&provisioner, THIS_COMPUTER, None, &["AKIATHIS"], 90);
+    owner_identity(&provisioner, "o-laptop", None, &["AKIALAPTOP"], 30);
+
+    let ended = provisioner.end_owner_device("o-laptop").await.unwrap();
+
+    assert_eq!(ended, Ended::AnotherComputer);
+    let state = provisioner.api.state();
+    assert_eq!(state.users.keys().collect::<Vec<_>>(), [THIS_COMPUTER]);
+    assert_eq!(
+        state.groups[OWNERS].iter().collect::<Vec<_>>(),
+        [THIS_COMPUTER]
+    );
+    assert_eq!(state.users[THIS_COMPUTER].keys, ["AKIATHIS"]);
+    assert_eq!(state.keys_issued, 0);
+}
+
+#[tokio::test]
+async fn a_computer_ending_itself_deletes_its_keys_the_one_in_use_last_and_nothing_more() {
+    let mut provisioner = provisioner(FakeAmazon::default());
+    provisioner.own_key = Some("AKIAINUSE".into());
+    owner_identity(
+        &provisioner,
+        THIS_COMPUTER,
+        None,
+        &["AKIAINUSE", "AKIASPARE"],
+        90,
+    );
+
+    let ended = provisioner.end_owner_device(THIS_COMPUTER).await.unwrap();
+
+    assert_eq!(ended, Ended::ThisComputer);
+    let state = provisioner.api.state();
+    assert_eq!(state.deleted_keys, ["AKIASPARE", "AKIAINUSE"]);
+    assert!(state.groups[OWNERS].contains(THIS_COMPUTER));
+}
+
+#[tokio::test]
+async fn identities_without_a_key_are_never_listed_and_are_removed_once_old_enough() {
+    let provisioner = provisioner(FakeAmazon::default());
+    owner_identity(&provisioner, THIS_COMPUTER, None, &["AKIATHIS"], 90);
+    owner_identity(&provisioner, "o-ended", None, &[], 60);
+    owner_identity(&provisioner, "o-being-added", None, &[], 1);
+
+    let listed = provisioner.owner_devices().await.unwrap();
+
+    assert_eq!(listed.devices.len(), 1);
+    let state = provisioner.api.state();
+    assert!(!state.users.contains_key("o-ended"));
+    assert!(state.groups[OWNERS].contains("o-being-added"));
+}
+
+#[tokio::test]
+async fn only_an_owner_computer_can_be_ended() {
+    let provisioner = provisioner(FakeAmazon::default());
+    owner_identity(&provisioner, THIS_COMPUTER, None, &["AKIATHIS"], 90);
+    let alex = member("Alex");
+    provisioner.add_member(&alex).await.unwrap();
+
+    let refused = provisioner.end_owner_device(&user_of(&alex)).await;
+
+    assert!(matches!(refused, Err(ProvisionError::UnknownDevice)));
+    assert_eq!(provisioner.api.state().users[&user_of(&alex)].keys.len(), 1);
+}
+
+#[test]
+fn a_computer_name_reaches_the_setup_command_only_encoded() {
+    let hostile = "Mia's Mac\"; rm -rf ~ $(reboot) `id`";
+
+    let option = name_option(hostile).unwrap();
+
+    let encoded = option.strip_prefix("--name ").unwrap();
+    assert!(
+        (encoded.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "{encoded}"
+    );
+    assert_eq!(
+        BASE64URL_NOPAD.decode(encoded.as_bytes()).unwrap(),
+        hostile.as_bytes()
+    );
+    assert_eq!(name_option("line\nbreak"), None);
+}

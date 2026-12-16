@@ -164,6 +164,20 @@ impl From<Error> for Problem {
                 "unsupported",
                 "This isn’t possible with this kind of online storage yet.".to_owned(),
             ),
+            E::OwnerDevicesUnsupported => (
+                "owner-devices-unsupported",
+                "This kind of online storage can’t show or end your computers as owner yet."
+                    .to_owned(),
+            ),
+            E::NeedsStorageUpdate => (
+                "needs-storage-update",
+                "The online storage needs an update before it can show your computers as owner."
+                    .to_owned(),
+            ),
+            E::UnknownDevice => (
+                "unknown-device",
+                "That computer no longer has owner access. Look at the list again.".to_owned(),
+            ),
             E::StorageNotReady(problems) => {
                 let list: Vec<String> = problems.iter().map(ToString::to_string).collect();
                 (

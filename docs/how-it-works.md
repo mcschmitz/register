@@ -175,8 +175,8 @@ app shows it, as it does for Google Cloud.
   the setup code. It stops before making anything on an account on Amazon's free plan, which
   Amazon closes after six months.
 - Each of the owner's computers can have its own owner key. An owner key works with the files,
-  adds and removes members and can end the other computers' owner keys; it cannot make owner
-  keys, change the bucket's settings or give anyone wider access.
+  adds and removes members, lists the owner's computers and can end any of them, itself
+  included; it cannot make owner keys, change the bucket's settings or give anyone wider access.
 - Each member is a user in the members group, whose key can only work with files.
 - Nothing records which member changed a file; deleted files can still be brought back. Owner
   steps, costs and how to bring files back are in

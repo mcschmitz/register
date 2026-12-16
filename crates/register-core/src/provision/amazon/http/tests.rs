@@ -14,6 +14,7 @@ const GET_GROUP: &str = r#"<GetGroupResponse xmlns="https://iam.amazonaws.com/do
         <UserName>m-01jf0000000000000000000001</UserName>
         <UserId>AIDACKCEVSQ6C2EXAMPLE</UserId>
         <Arn>arn:aws:iam::111122223333:user/register-k3x9q2mzab/members/m-01jf0000000000000000000001</Arn>
+        <CreateDate>2026-12-15T10:04:21Z</CreateDate>
       </member>
       <member>
         <Path>/register-k3x9q2mzab/members/</Path>
@@ -53,6 +54,9 @@ fn a_group_page_gives_its_users_and_the_marker_of_the_next_page() {
         ]
     );
     assert_eq!(next.as_deref(), Some("next-page"));
+    let created: Vec<Option<&str>> = users.iter().map(|u| u.created.as_deref()).collect();
+    assert_eq!(created, [Some("2026-12-15T10:04:21Z"), None]);
+    assert!(Timestamp::parse("2026-12-15T10:04:21Z").is_some());
 }
 
 #[test]

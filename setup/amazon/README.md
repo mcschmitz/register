@@ -31,8 +31,16 @@ group with one key. The script makes them:
   users) and makes one new, after a computer was lost or a code may have leaked. Without a
   bucket, it lists the account's registers and asks which one, then asks to confirm.
 
+Each mode also takes `--name NAME`, the name the owner's other computers show for the one it
+makes. The app fills it in, encoded so that nothing of the name reaches the shell; the script
+refuses anything else.
+
 Neither changes the files, the bucket's settings or the members. Owner access cannot make more
 owner access, so a leaked code never outlives a replacement.
+
+Ending one computer needs no terminal: `register devices` lists the computers with owner
+access, with their names and when they were added, and `register end-device ID` ends one,
+another computer or this one, within a minute.
 
 `crates/register-core/tests/amazon_setup_script.rs` runs every mode against a stand-in for
 `aws`; what Amazon does with the commands is in the checklist below.
@@ -111,6 +119,10 @@ Run once with an account on the paid plan, then with one on the free plan:
 - [ ] Revoking the member stops their access within a minute and removes them from the member
       list and the account's IAM users.
 - [ ] `--add-device` gives a second computer owner access while the first keeps it.
+- [ ] `register devices` on either computer lists both, with the name given in `--name`, and
+      marks the computer it runs on.
+- [ ] `register end-device` from the first ends the second within a minute; ending itself from
+      the second (after adding it again) stops it too, and the first then no longer lists it.
 - [ ] `--replace-owner-access` ends the first two and its code is accepted within a minute; the
       app then shows the projects and the members, and member management is confirmed.
 - [ ] An erased project's files come back with the commands above and the recovery steps.

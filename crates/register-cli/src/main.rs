@@ -46,7 +46,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Show how to set up storage for a new register.
-    SetupStorage { provider: Provider },
+    SetupStorage {
+        provider: Provider,
+        /// The name your other computers show for this one, where the storage keeps it.
+        #[arg(long)]
+        computer: Option<String>,
+    },
     /// Make FOLDER a new register. Reads the setup code from standard input.
     Create {
         folder: PathBuf,
@@ -167,12 +172,22 @@ enum Command {
     Members,
     /// For the owner: take a member's access away.
     Revoke { member: String },
+    /// For the owner: list the computers with owner access, this one marked.
+    Devices,
+    /// For the owner: end the owner access of one of the computers `register devices` lists.
+    /// Ending this computer's makes it forget the access. Adding a computer, or replacing the
+    /// owner access of all of them, is done in the storage provider's terminal.
+    EndDevice { device: String },
     /// For the owner: give this computer new owner access, after the old one leaked, stopped
     /// working or was lost. Reads the new setup code from standard input.
     ReplaceOwnerAccess {
         /// Only show how to get the new setup code.
         #[arg(long)]
         steps: bool,
+        /// With --steps: the name your other computers show for this one, where the storage
+        /// keeps it.
+        #[arg(long, requires = "steps")]
+        computer: Option<String>,
     },
     /// For the owner: open a register you own on this computer, which does not have it yet,
     /// with FOLDER as its folder, after the computer that had it was lost. Reads a setup code
@@ -191,6 +206,10 @@ enum Command {
         /// With --steps: where the register is stored.
         #[arg(long, value_enum, default_value = "google", requires = "steps")]
         provider: Provider,
+        /// With --steps: the name your other computers show for this one, where the storage
+        /// keeps it.
+        #[arg(long, requires = "steps")]
+        computer: Option<String>,
         /// Only show the register the code leads to and who you can be in it.
         #[arg(long, conflicts_with_all = ["as_member", "me"])]
         check: bool,
@@ -320,8 +339,8 @@ async fn run(cli: &Cli) -> Outcome {
     let progress = Reported::new(&progress);
     let progress = &|p| progress.report(p);
     match &cli.command {
-        Command::SetupStorage { provider } => {
-            let setup = engine::storage_setup((*provider).into())?;
+        Command::SetupStorage { provider, computer } => {
+            let setup = engine::storage_setup((*provider).into(), computer.as_deref())?;
             out.print(&setup, |s| {
                 format!(
                     "Open {} and run:\n\n{}\n\nThen create the register with the setup code it prints.",
@@ -368,8 +387,11 @@ async fn run(cli: &Cli) -> Outcome {
                 format!("Joined {} again as {}", info.name, info.me.name)
             });
         }
-        Command::ReplaceOwnerAccess { steps: true } => {
-            let setup = engine.owner_access_setup(&cli.register)?;
+        Command::ReplaceOwnerAccess {
+            steps: true,
+            computer,
+        } => {
+            let setup = engine.owner_access_setup(&cli.register, computer.as_deref())?;
             out.print(&setup, |s| {
                 format!(
                     "Open {} and run:\n\n{}\n\nThen run `register replace-owner-access` with the \
@@ -378,7 +400,7 @@ async fn run(cli: &Cli) -> Outcome {
                 )
             });
         }
-        Command::ReplaceOwnerAccess { steps: false } => {
+        Command::ReplaceOwnerAccess { steps: false, .. } => {
             let setup = match cli.local_storage {
                 Some(_) => local::setup(),
                 None => OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?,
@@ -393,11 +415,13 @@ async fn run(cli: &Cli) -> Outcome {
         Command::OpenAsOwner {
             steps: true,
             provider,
+            computer,
             ..
         } => {
             let setup = engine::owner_access_steps(
                 (*provider).into(),
                 engine::OwnerAccessMode::ReplaceAll,
+                computer.as_deref(),
             )?;
             out.print(&setup, |s| {
                 format!(
@@ -705,6 +729,20 @@ async fn on_register(
             register.revoke(engine::MemberId(id)).await?;
             out.print(&json!({}), |_| "Revoked".into());
         }
+        Command::Devices => {
+            let devices = register.owner_devices().await?;
+            out.print(&devices, devices_text);
+        }
+        Command::EndDevice { device } => {
+            let ended = register.end_owner_device(device).await?;
+            out.print(&json!({ "ended": ended }), |_| match ended {
+                engine::Ended::AnotherComputer => format!("Ended the owner access of {device}"),
+                engine::Ended::ThisComputer => "This computer is no longer one of the owner's. \
+                    The register opens here again once you add this computer in the storage \
+                    provider's terminal."
+                    .into(),
+            });
+        }
     }
     Ok(())
 }
@@ -975,6 +1013,34 @@ impl<'a> Reported<'a> {
             (self.inner)(progress);
         }
     }
+}
+
+fn devices_text(devices: &engine::OwnerDevices) -> String {
+    let mut lines: Vec<String> = (devices.devices.iter())
+        .map(|device| {
+            let mut line = format!(
+                "{}  {}",
+                device.id,
+                device.name.as_deref().unwrap_or("(no name)")
+            );
+            if let Some(added) = device.added {
+                line.push_str(&format!(", added {}", added.local_date()));
+            }
+            if device.this_computer {
+                line.push_str("  (this computer)");
+            }
+            line
+        })
+        .collect();
+    lines.push(match devices.ending_takes_effect {
+        engine::EndingTakesEffect::WithinAMinute => {
+            "Ending a computer's owner access takes effect within a minute.".into()
+        }
+        engine::EndingTakesEffect::WithinAnHour => {
+            "Ending a computer's owner access can take up to an hour to take effect.".into()
+        }
+    });
+    lines.join("\n")
 }
 
 fn list_text(list: &engine::ProjectList) -> String {

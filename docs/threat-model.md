@@ -283,9 +283,10 @@ differs:
   history for 90 days.
 - **Temporary credentials.** Any key can get temporary credentials from Amazon, and nothing can
   stop that; the bucket refuses them to every key of the register, so they reach nothing.
-- **Your computers as owner.** Each has its own owner key. `register devices` lists them and
-  `register end-device` ends one within a minute, from another of your computers or from the
-  computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
+- **Your computers as owner.** Each has its own owner key. The register's Settings list them
+  under Your computers as owner (on the command line `register devices`), and ending one there
+  (`register end-device`) takes effect within a minute, from another of your computers or from
+  the computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
   as below, since its key may already have been copied. Listing them also tidies away owner
   identities left without a key once they are ten minutes old.
 - **A lost or leaked owner key** can end your other computers' owner access, which locks you out

@@ -20,6 +20,7 @@ import {
 } from "../engine/types";
 import { describeStorage } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
+import { ComputerNameField, nameOrNull, useComputerName } from "./ComputerName";
 import { type SetupProvider, setupProviders, setupWords, wordsFor } from "./setupProviders";
 import { RetentionSelect, defaultRetention } from "./trashRetention";
 
@@ -315,12 +316,13 @@ function OpenStep({
 }: {
   provider: SetupProvider;
   setup: StorageSetup | null;
-  onOpened: (setup: StorageSetup) => void;
+  onOpened: (setup: StorageSetup | null) => void;
   onBack: () => void;
   onNext: () => void;
 }) {
   const engine = useEngine();
   const [error, setError] = useState<unknown>(null);
+  const [computer, setComputer] = useComputerName();
   const { name } = setupWords[provider];
   return (
     <>
@@ -358,13 +360,23 @@ function OpenStep({
           </ul>
         </>
       )}
+      {provider === "amazon" && (
+        <ComputerNameField
+          value={computer}
+          onChange={(changed) => {
+            setComputer(changed);
+            onOpened(null);
+          }}
+        />
+      )}
       <div className="button-row">
         <button
           type="button"
           className={setup ? "button" : "button button-primary"}
           onClick={() => {
             setError(null);
-            engine.openStorageSetup(provider).then(onOpened, setError);
+            const named = provider === "amazon" ? nameOrNull(computer) : null;
+            engine.openStorageSetup(provider, named).then(onOpened, setError);
           }}
         >
           <ExternalLink aria-hidden size={18} />

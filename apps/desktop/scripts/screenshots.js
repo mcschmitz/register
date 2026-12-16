@@ -124,6 +124,14 @@ const shots = [
     clip: "main",
   },
   {
+    name: "computers",
+    query: "?amazon",
+    hash: `${register}/settings`,
+    ready: "Studio iMac",
+    viewport: { width: 760, height: 1000 },
+    clip: "#owner-computers",
+  },
+  {
     name: "invite",
     hash: `${register}/people`,
     act: async (page) => {
@@ -178,9 +186,9 @@ async function take(browser, base, shot) {
   if (shot.act) await shot.act(page);
   await page.waitForTimeout(600);
   const path = `${out}${shot.name}.png`;
-  if (shot.clip === "dialog" || shot.clip === "main") {
+  if (typeof shot.clip === "string") {
     await page
-      .locator(shot.clip === "dialog" ? "dialog[open]" : "main")
+      .locator(shot.clip === "dialog" ? "dialog[open]" : shot.clip)
       .first()
       .screenshot({ path });
   } else {

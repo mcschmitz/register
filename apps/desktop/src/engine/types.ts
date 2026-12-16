@@ -22,6 +22,8 @@ export interface AppInfo {
   checksForUpdates: boolean;
   /** False where a saved file takes the access rules of its folder (Windows). */
   savesPrivateFiles: boolean;
+  /** What the system calls this computer, offered as its name for the owner's other computers. */
+  computerName: string | null;
 }
 
 export type UpdateCheck =
@@ -430,6 +432,26 @@ export interface OwnedDetails {
 }
 
 /** Who the owner is on this computer: one of `OwnedDetails.identities`, or someone new. */
+/** One of the owner's computers with owner access, as the storage lists them. */
+export interface OwnerDevice {
+  /** Means something only to the kind of storage that gave it. */
+  id: string;
+  /** What the owner called the computer, where the storage keeps it. */
+  name: string | null;
+  added: string | null;
+  thisComputer: boolean;
+}
+
+export interface OwnerDevices {
+  devices: OwnerDevice[];
+  /** How soon a computer whose owner access was ended stops reaching the storage. */
+  endingTakesEffect: "within-a-minute" | "within-an-hour";
+}
+
+/** "this-computer": this computer lost its owner access; the register stays in the list
+ * without it. */
+export type Ended = "another-computer" | "this-computer";
+
 export type IdentityChoice = { kind: "known"; member: string } | { kind: "new"; name: string };
 
 export interface OwnerAccessReplaced {
@@ -530,6 +552,9 @@ type EngineErrorKind =
   | "not-owner"
   | "access-denied"
   | "owner-access-missing"
+  | "owner-devices-unsupported"
+  | "needs-storage-update"
+  | "unknown-device"
   | "setup-code-other"
   | "setup-code-refused"
   | "invite-other"
@@ -551,8 +576,9 @@ export class EngineError extends Error {
 export interface Engine {
   appInfo(): Promise<AppInfo>;
   listRegisters(): Promise<RegisterEntry[]>;
-  /** Opens the provider's setup page and returns the command to run there. */
-  openStorageSetup(provider: StorageProvider): Promise<StorageSetup>;
+  /** Opens the provider's setup page and returns the command to run there, which names this
+   * computer `computer` where the storage keeps names. */
+  openStorageSetup(provider: StorageProvider, computer: string | null): Promise<StorageSetup>;
   /** Native folder picker; `null` when cancelled. Only folders chosen here can become
    * registers. */
   chooseFolder(): Promise<string | null>;
@@ -565,8 +591,12 @@ export interface Engine {
   /** For the owner of the register in `folder`, open or not: the provider's page and the
    * command that makes a new setup code there, without opening it. */
   ownerAccessSteps(folder: string): Promise<StorageSetup>;
-  /** The same, opening the provider's page. */
-  openOwnerAccessSetup(folder: string): Promise<StorageSetup>;
+  /** The same, opening the provider's page, in `mode` and naming this computer `computer`. */
+  openOwnerAccessSetup(
+    folder: string,
+    mode: OwnerAccessMode,
+    computer: string | null,
+  ): Promise<StorageSetup>;
   /** The engine keeps the code for `replaceOwnerAccess`, so the UI can let go of it. Refused
    * with "trial-mode" in a trial, which needs no code. `forgetSetupCode` lets go of it. */
   checkOwnerSetupCode(folder: string, setupCode: string): Promise<void>;
@@ -576,7 +606,11 @@ export interface Engine {
   /** For an owner opening a register they own on this computer: opens the provider's page and
    * returns the command that makes a setup code there. With "replace-all", making it ends the
    * owner's access on every other computer; "add-one", offered by Amazon, keeps it. */
-  openOwnedRegisterSetup(provider: StorageProvider, mode: OwnerAccessMode): Promise<StorageSetup>;
+  openOwnedRegisterSetup(
+    provider: StorageProvider,
+    mode: OwnerAccessMode,
+    computer: string | null,
+  ): Promise<StorageSetup>;
   /** Where a setup code for a register the owner has elsewhere leads, and who they can be in it.
    * The engine keeps the code and what it found for `openAsOwner`; `forgetSetupCode` lets go of
    * them. In a trial no code is needed. Refused for a register already in the list. */
@@ -701,6 +735,12 @@ export interface Engine {
 
   /** For the owner: everyone else who has access. */
   listMembers(register: RegisterId): Promise<Member[]>;
+  /** For the owner: the computers with owner access. Refused with "owner-devices-unsupported"
+   * where the storage cannot list them, and "needs-storage-update" where it can after an
+   * update. */
+  ownerDevices(register: RegisterId): Promise<OwnerDevices>;
+  /** For the owner: ends one computer's owner access, this one's too. */
+  endOwnerDevice(register: RegisterId, device: string): Promise<Ended>;
   /** For the owner: gives `name` access. With `withPassphrase` the engine makes up a passphrase
    * the code needs. */
   invite(register: RegisterId, name: string, withPassphrase: boolean): Promise<InviteMade>;

@@ -18,6 +18,8 @@ import {
   type InviteDetails,
   type InviteMade,
   type OwnerAccessMode,
+  type OwnerDevices,
+  type Ended,
   type InvitePart,
   type Member,
   type LeftOver,
@@ -64,8 +66,8 @@ export class TauriEngine implements Engine {
     return call<RegisterEntry[]>("list_registers");
   }
 
-  openStorageSetup(provider: StorageProvider) {
-    return call<StorageSetup>("open_storage_setup", { provider });
+  openStorageSetup(provider: StorageProvider, computer: string | null) {
+    return call<StorageSetup>("open_storage_setup", { provider, computer });
   }
 
   chooseFolder() {
@@ -88,8 +90,8 @@ export class TauriEngine implements Engine {
     return call<StorageSetup>("owner_access_steps", { folder });
   }
 
-  openOwnerAccessSetup(folder: string) {
-    return call<StorageSetup>("open_owner_access_setup", { folder });
+  openOwnerAccessSetup(folder: string, mode: OwnerAccessMode, computer: string | null) {
+    return call<StorageSetup>("open_owner_access_setup", { folder, mode, computer });
   }
 
   checkOwnerSetupCode(folder: string, setupCode: string) {
@@ -100,8 +102,12 @@ export class TauriEngine implements Engine {
     return call<OwnerAccessReplaced>("replace_owner_access", { folder });
   }
 
-  openOwnedRegisterSetup(provider: StorageProvider, mode: OwnerAccessMode) {
-    return call<StorageSetup>("open_owned_register_setup", { provider, mode });
+  openOwnedRegisterSetup(
+    provider: StorageProvider,
+    mode: OwnerAccessMode,
+    computer: string | null,
+  ) {
+    return call<StorageSetup>("open_owned_register_setup", { provider, mode, computer });
   }
 
   checkOwnedSetupCode(setupCode: string) {
@@ -304,6 +310,14 @@ export class TauriEngine implements Engine {
 
   listMembers(register: RegisterId) {
     return call<Member[]>("list_members", { register });
+  }
+
+  ownerDevices(register: RegisterId) {
+    return call<OwnerDevices>("owner_devices", { register });
+  }
+
+  endOwnerDevice(register: RegisterId, device: string) {
+    return call<Ended>("end_owner_device", { register, device });
   }
 
   invite(register: RegisterId, name: string, withPassphrase: boolean) {

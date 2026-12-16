@@ -365,7 +365,9 @@ says your access stopped working): open the register's **Settings** and choose *
 access…**, or choose it next to the register in the list. Register opens Google Cloud Shell, or
 CloudShell at Amazon, with one command; it makes a new setup code and turns off every older one.
 Paste the code into Register. Your projects and members stay as they are. This needs the
-register's folder on your computer.
+register's folder on your computer. With Amazon Web Services you first choose what happens to
+your other computers: keep their owner access, after this computer alone was ended, or end it
+on all of them, after a computer was lost or a code may have leaked.
 
 If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
 new access is saved all the same: Google doesn't always answer that question in full. To see
@@ -380,7 +382,8 @@ Turn the lost computer's access off first, as above.
 
 1. Choose **Open a register you own** in the list of registers, and choose where its files are
    kept. With Amazon Web Services, also choose whether your other computers keep their owner
-   access: end it after a computer was lost, keep it to add this computer next to them.
+   access: end it after a computer was lost, keep it to add this computer next to them. Register
+   suggests this computer's name for your other computers to show; change it if you like.
 2. Read the warning. A setup code is your owner access: only paste one that you made yourself,
    in your own account. A code someone sent you can lead you into their storage. Unless you chose
    to keep it, making the code ends your owner access on every other computer.
@@ -408,14 +411,23 @@ and opens the register.
 possible yet: getting a setup code for one computer ends the owner access of the others.
 
 With Amazon Web Services each of your computers has its own owner access. To add one, choose
-**Open a register you own** on it and keep your other computers' owner access; on the command
-line, `register open-as-owner --steps --provider amazon --keep-others` shows the command.
-`register devices` lists your computers, with their names and when they were added, and marks
-this one; `register end-device ID` ends one within a minute, another computer or this one. A
-computer you ended no longer opens the register as its owner until you add it again:
-`register replace-owner-access --steps --keep-others` shows the command, which leaves your other
-computers their owner access. For a lost or stolen computer, replace owner access on all of them
-instead, since its access may already have been copied.
+**Open a register you own** on it and keep your other computers' owner access. The register's
+**Settings** list them under **Your computers as owner**, with their names and when they were
+added, and mark this one.
+
+<img src="images/computers.png" width="560" alt="Your computers as owner: Mia's MacBook Pro, this computer, and Studio iMac, each with the date it was added">
+
+- **End…** next to another computer ends its owner access within a minute, for a computer you
+  no longer use. For a lost or stolen one, replace owner access on all of them instead, since
+  its access may already have been copied.
+- **Stop using this computer** ends this computer's own owner access; your other computers keep
+  theirs. The register stays in your list without owner access, where you can remove it. To use
+  this computer as owner again, choose **Replace owner access…** next to it and keep your other
+  computers' owner access.
+
+On the command line, `register devices` and `register end-device ID` do the same, and
+`--keep-others` on `register open-as-owner --steps` and `register replace-owner-access --steps`
+keeps your other computers' owner access.
 
 ## Updating Register
 

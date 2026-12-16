@@ -6,13 +6,16 @@ import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine } from "../engine/context";
 import {
   EngineError,
+  type OwnerAccessMode,
   type OwnerAccessReplaced,
   type RegisterInfo,
   type StorageSetup,
 } from "../engine/types";
 import { providerName } from "../format";
 import { Notice, errorMessage } from "../ui/ui";
+import { ComputerNameField, nameOrNull, useComputerName } from "./ComputerName";
 import { SetupCommand } from "./CreateRegister";
+import { Choices } from "./OpenOwnRegister";
 import { wordsFor } from "./setupProviders";
 
 export function WhenToReplace() {
@@ -40,7 +43,15 @@ export function ReplaceOwnerAccess({
   const engine = useEngine();
   const { trial } = useAppInfo();
   const [steps, setSteps] = useState<StorageSetup | null>(null);
-  const [setup, setSetup] = useState<StorageSetup | null>(null);
+  const [chosen, setChosen] = useState<OwnerAccessMode | null>(null);
+  const [computer, setComputer] = useComputerName();
+  const amazon = steps?.provider === "amazon";
+  const mode = amazon ? chosen : "replace-all";
+  const named = amazon ? nameOrNull(computer) : null;
+  const [opened, setSetup] = useState<StorageSetup | null>(null);
+  const [openedFor, setOpenedFor] = useState({ mode, named });
+  const setup = openedFor.mode === mode && openedFor.named === named ? opened : null;
+  const [doneMode, setDoneMode] = useState<OwnerAccessMode | null>(null);
   const [code, setCode] = useState("");
   const [kept, setKept] = useState(false);
   const [working, setWorking] = useState(false);
@@ -65,7 +76,9 @@ export function ReplaceOwnerAccess({
     return (
       <>
         <Notice tone="info" icon={CircleCheck}>
-          Your owner access is replaced. Setup codes made before this one no longer work.
+          {doneMode === "add-one"
+            ? "This computer has owner access again. Your other computers keep theirs."
+            : "Your owner access is replaced. Setup codes made before this one no longer work."}
         </Notice>
         {done.storageProblems.length > 0 && (
           <Notice tone="warn" icon={TriangleAlert}>
@@ -93,6 +106,7 @@ export function ReplaceOwnerAccess({
         setKept(true);
       }
       const replaced = await engine.replaceOwnerAccess(folder);
+      setDoneMode(mode);
       setDone(replaced);
       onReplaced?.(replaced);
     } catch (caught) {
@@ -134,95 +148,127 @@ export function ReplaceOwnerAccess({
   const words = wordsFor(steps.provider);
 
   return (
-    <ol className="expect-list owner-access-steps">
-      <li>
-        <p>
-          Open {words.name} and sign in with the {words.account} you created this register with.
-        </p>
-        <div className="button-row">
-          <button
-            type="button"
-            className={setup ? "button" : "button button-primary"}
-            onClick={() => {
-              setError(null);
-              engine.openOwnerAccessSetup(folder).then(setSetup, setError);
-            }}
-          >
-            <ExternalLink aria-hidden size={18} />
-            {setup ? "Open it again" : `Open ${words.name}`}
-          </button>
+    <>
+      {amazon && (
+        <div className="step plain">
+          <Choices<OwnerAccessMode>
+            title="Your other computers"
+            name="others"
+            value={chosen}
+            options={[
+              {
+                value: "add-one",
+                label: "Keep their owner access",
+                hint: "After this computer was ended, or to add it next to the others.",
+              },
+              {
+                value: "replace-all",
+                label: "End owner access on all of them",
+                hint: "After a computer was lost or stolen, or a setup code may have leaked.",
+              },
+            ]}
+            onChange={setChosen}
+          />
         </div>
-      </li>
-      <li>
-        <p>
-          Copy this command, click into {words.panel}, paste it and press Enter.{" "}
-          {steps.provider === "amazon"
-            ? "It ends your owner access on every computer and shows a new setup code for this one; copy all of it."
-            : "It shows a new setup code; copy all of it."}
-        </p>
-        {setup ? (
-          <SetupCommand command={setup.command} />
-        ) : (
-          <p className="muted small">The command appears here once {words.name} is open.</p>
-        )}
-      </li>
-      <li>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void replace();
-          }}
-        >
-          {kept ? (
-            <p className="muted">Register has the new setup code.</p>
-          ) : (
-            <div className="field">
-              <label className="field-label" htmlFor={ids.code}>
-                New setup code
-              </label>
-              <textarea
-                id={ids.code}
-                rows={4}
-                value={code}
-                spellCheck={false}
-                autoComplete="off"
-                aria-describedby={ids.hint}
-                onChange={(event) => {
-                  setCode(event.target.value);
-                }}
-              />
-              <span id={ids.hint} className="muted small">
-                It starts with “{words.codeStart}”. Keep it to yourself.
-              </span>
-            </div>
-          )}
-          {problem}
+      )}
+      <ol className="expect-list owner-access-steps">
+        <li>
+          <p>
+            Open {words.name} and sign in with the {words.account} you created this register with.
+          </p>
+          {amazon && <ComputerNameField value={computer} onChange={setComputer} />}
           <div className="button-row">
-            {kept && (
-              <button
-                type="button"
-                className="button"
-                disabled={working}
-                onClick={() => {
-                  void engine.forgetSetupCode();
-                  setKept(false);
-                  setError(null);
-                }}
-              >
-                Use another code
-              </button>
-            )}
             <button
-              type="submit"
-              className="button button-primary"
-              disabled={working || (!kept && !code.trim())}
+              type="button"
+              className={setup ? "button" : "button button-primary"}
+              disabled={mode === null}
+              onClick={() => {
+                if (mode === null) return;
+                setError(null);
+                engine.openOwnerAccessSetup(folder, mode, named).then((opened) => {
+                  setOpenedFor({ mode, named });
+                  setSetup(opened);
+                }, setError);
+              }}
             >
-              {working ? "Replacing…" : kept ? "Try again" : "Replace owner access"}
+              <ExternalLink aria-hidden size={18} />
+              {setup ? "Open it again" : `Open ${words.name}`}
             </button>
           </div>
-        </form>
-      </li>
-    </ol>
+        </li>
+        <li>
+          <p>
+            Copy this command, click into {words.panel}, paste it and press Enter.{" "}
+            {!amazon
+              ? "It shows a new setup code; copy all of it."
+              : mode === "add-one"
+                ? "It gives this computer owner access and shows a setup code for it; your other computers keep theirs. Copy all of the code."
+                : "It ends your owner access on every computer and shows a new setup code for this one; copy all of it."}
+          </p>
+          {setup ? (
+            <SetupCommand command={setup.command} />
+          ) : (
+            <p className="muted small">The command appears here once {words.name} is open.</p>
+          )}
+        </li>
+        <li>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void replace();
+            }}
+          >
+            {kept ? (
+              <p className="muted">Register has the new setup code.</p>
+            ) : (
+              <div className="field">
+                <label className="field-label" htmlFor={ids.code}>
+                  New setup code
+                </label>
+                <textarea
+                  id={ids.code}
+                  rows={4}
+                  value={code}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-describedby={ids.hint}
+                  onChange={(event) => {
+                    setCode(event.target.value);
+                  }}
+                />
+                <span id={ids.hint} className="muted small">
+                  It starts with “{words.codeStart}”. Keep it to yourself.
+                </span>
+              </div>
+            )}
+            {problem}
+            <div className="button-row">
+              {kept && (
+                <button
+                  type="button"
+                  className="button"
+                  disabled={working}
+                  onClick={() => {
+                    void engine.forgetSetupCode();
+                    setKept(false);
+                    setError(null);
+                  }}
+                >
+                  Use another code
+                </button>
+              )}
+              <button
+                type="submit"
+                className="button button-primary"
+                disabled={working || (!kept && !code.trim())}
+              >
+                {working ? "Replacing…" : kept ? "Try again" : "Replace owner access"}
+              </button>
+            </div>
+          </form>
+        </li>
+      </ol>
+    </>
   );
 }
 

@@ -51,6 +51,8 @@
     "allow-remove-backup",
     "allow-remove-staged",
     "allow-list-members",
+    "allow-owner-devices",
+    "allow-end-owner-device",
     "allow-invite-member",
     "allow-copy-invite",
     "allow-save-invite",

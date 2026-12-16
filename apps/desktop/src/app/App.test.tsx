@@ -641,8 +641,9 @@ describe("App", () => {
     await user.click(await screen.findByRole("radio", { name: /Amazon Web Services/ }));
     expect(screen.getByText(/keeps no record of who changed which file/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Start" }));
+    await user.type(screen.getByLabelText("This computer’s name"), "Mia’s laptop");
     await user.click(screen.getByRole("button", { name: "Open Amazon Web Services" }));
-    expect(openStorageSetup).toHaveBeenCalledWith("amazon");
+    expect(openStorageSetup).toHaveBeenCalledWith("amazon", "Mia’s laptop");
     await user.click(await screen.findByRole("button", { name: "Next" }));
     expect(screen.getByText(/still on Amazon’s free plan/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "I have the code" }));
@@ -798,17 +799,21 @@ describe("App", () => {
     const amazon = {
       provider: "amazon" as const,
       url: "https://console.aws.amazon.com/cloudshell/home",
-      command: "bash -c … register-setup --replace-owner-access register-k3x9q2mz7ab4",
+      command: "bash -c … register-setup --add-device register-k3x9q2mz7ab4 --name U3R1ZGlvIGlNYWM",
     };
     vi.spyOn(engine, "ownerAccessSteps").mockResolvedValue(amazon);
-    vi.spyOn(engine, "openOwnerAccessSetup").mockResolvedValue(amazon);
+    const open = vi.spyOn(engine, "openOwnerAccessSetup").mockResolvedValue(amazon);
     await user.click(await screen.findByRole("link", { name: "Replace owner access…" }));
     expect(await screen.findByText(/the Amazon account you created/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Open Amazon Web Services" }));
+    const opener = screen.getByRole("button", { name: "Open Amazon Web Services" });
+    expect(opener).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /Keep their owner access/ }));
+    await user.type(screen.getByLabelText("This computer’s name"), "Studio iMac");
+    await user.click(opener);
 
-    expect(
-      await screen.findByText(/--replace-owner-access register-k3x9q2mz7ab4/),
-    ).toBeInTheDocument();
+    expect(open).toHaveBeenCalledWith("/Users/mia/Registers/Tour Mixes", "add-one", "Studio iMac");
+    expect(await screen.findByText(/--add-device register-k3x9q2mz7ab4/)).toBeInTheDocument();
+    expect(screen.getByText(/your other computers keep theirs/)).toBeInTheDocument();
     expect(screen.getByText(/It starts with “register-setup2-”/)).toBeInTheDocument();
   });
 
@@ -864,7 +869,7 @@ describe("App", () => {
     expect(main.queryByText(/ends your owner access on every other computer/)).toBeNull();
     await user.click(main.getByRole("button", { name: "Open Amazon Web Services" }));
 
-    expect(openSetup).toHaveBeenCalledWith("amazon", "add-one");
+    expect(openSetup).toHaveBeenCalledWith("amazon", "add-one", null);
     expect(await main.findByText(/--add-device/)).toBeInTheDocument();
     await user.type(
       main.getByLabelText("Setup code"),
@@ -872,5 +877,53 @@ describe("App", () => {
     );
     await user.click(main.getByRole("button", { name: "Check the code" }));
     expect(await main.findByText(/with Amazon Web Services/)).toBeInTheDocument();
+  });
+
+  it("lists the owner’s computers at Amazon and ends another after saying what that does", async () => {
+    const engine = new MockEngine({ delayScale: 0, amazon: true });
+    const { user } = renderApp(`${studio}/settings`, engine);
+    const section = within(
+      (await screen.findByRole("heading", { name: "Your computers as owner" })).closest(
+        "section",
+      ) as HTMLElement,
+    );
+    expect(await section.findByText("Studio iMac")).toBeInTheDocument();
+    expect(section.getByText("This computer")).toBeInTheDocument();
+    await user.click(section.getByRole("button", { name: "End owner access: Studio iMac" }));
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/within a minute/)).toBeInTheDocument();
+    expect(dialog.getByText(/Lost or stolen\?/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "End owner access" }));
+
+    await waitFor(() => {
+      expect(section.queryByText("Studio iMac")).toBeNull();
+    });
+  });
+
+  it("stops using this computer as owner only after saying what follows", async () => {
+    const engine = new MockEngine({ delayScale: 0, amazon: true });
+    const end = vi.spyOn(engine, "endOwnerDevice");
+    const { user } = renderApp(`${studio}/settings`, engine);
+    await user.click(
+      await screen.findByRole("button", { name: "Stop using this computer as owner" }),
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/your other computers keep their owner access/)).toBeInTheDocument();
+    expect(dialog.getByText(/keep your other computers’ owner access/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Stop using it as owner" }));
+
+    expect(end).toHaveBeenCalledWith("reg-harbour-lane", "o-k3x9q2mzab");
+    expect(await screen.findByRole("heading", { name: "Your registers" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Replace owner access…" })).toHaveLength(2);
+  });
+
+  it("says plainly where the storage can’t show the owner’s computers", async () => {
+    renderApp(`${studio}/settings`);
+
+    expect(
+      await screen.findByText("Google Cloud can’t show your computers as owner yet."),
+    ).toBeInTheDocument();
   });
 });

@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
-    self, Activity, ActivityUpdate, Control, Engine, Error, Identity, InviteCode, InviteDetails,
-    KnownIdentity, Member, MemberId, MemberRights, OwnedRegister, OwnerAccessMode, OwnerSetup,
-    ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings, SharedVersion, Storage,
-    StorageProvider, StorageSetup, Timestamp, TrashRetention, local,
+    self, Activity, ActivityUpdate, Control, Ended, Engine, Error, Identity, InviteCode,
+    InviteDetails, KnownIdentity, Member, MemberId, MemberRights, OwnedRegister, OwnerAccessMode,
+    OwnerDevices, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo, Secret, Settings,
+    SharedVersion, Storage, StorageProvider, StorageSetup, Timestamp, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -372,13 +372,15 @@ impl Registers {
     }
 
     /// How to get a setup code for a register the owner has on another computer, or had on a
-    /// lost one. Making it ends their owner access everywhere else.
+    /// lost one, for this computer named `computer`. With `ReplaceAll`, making it ends their
+    /// owner access everywhere else.
     pub fn owned_register_setup(
         &self,
         provider: StorageProvider,
         mode: OwnerAccessMode,
+        computer: Option<&str>,
     ) -> Result<StorageSetup, Problem> {
-        Ok(engine::owner_access_steps(provider, mode, None)?)
+        Ok(engine::owner_access_steps(provider, mode, computer)?)
     }
 
     /// Where a setup code for an existing register leads, and who the owner can be in it. The
@@ -441,12 +443,15 @@ impl Registers {
     }
 
     /// For the owner of the register in `folder`, which is in the list: how to get a setup code
-    /// that replaces their access.
-    pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup, Problem> {
+    /// that gives this computer, named `computer`, owner access again.
+    pub fn owner_access_setup(
+        &self,
+        folder: &Path,
+        mode: OwnerAccessMode,
+        computer: Option<&str>,
+    ) -> Result<StorageSetup, Problem> {
         let folder = self.listed(folder)?;
-        Ok(self
-            .engine
-            .owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, None)?)
+        Ok(self.engine.owner_access_setup(&folder, mode, computer)?)
     }
 
     /// Keeps a setup code for [`Self::replace_owner_access`] in `folder` until the next check.
@@ -527,6 +532,33 @@ impl Registers {
     /// For the owner: who has access besides them.
     pub async fn members(&self, id: RegisterId) -> Result<Vec<Member>, Problem> {
         Ok(self.get(id)?.members().await?)
+    }
+
+    /// For the owner: the computers with owner access.
+    pub async fn owner_devices(&self, id: RegisterId) -> Result<OwnerDevices, Problem> {
+        Ok(self.get(id)?.owner_devices().await?)
+    }
+
+    /// For the owner: ends one computer's owner access. After ending this computer's, the
+    /// register stays in the list without access, as after losing it.
+    pub async fn end_owner_device(&self, id: RegisterId, device: &str) -> Result<Ended, Problem> {
+        let ended = self.get(id)?.end_owner_device(device).await?;
+        if ended == Ended::ThisComputer {
+            let folder = (lock(&self.entries).iter()).find_map(|entry| match &entry.state {
+                State::Open { register, .. } if register.info().id == id => {
+                    Some(entry.folder.clone())
+                }
+                _ => None,
+            });
+            if let Some(folder) = folder {
+                let fresh = self.entry(folder.clone());
+                if let Some(entry) = (lock(&self.entries).iter_mut()).find(|e| e.folder == folder) {
+                    *entry = fresh;
+                }
+                self.saved();
+            }
+        }
+        Ok(ended)
     }
 
     /// For the owner: gives `name` access and keeps their invite code for

@@ -1,20 +1,17 @@
-use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+mod args;
+mod commands;
+mod out;
+mod text;
 
-use clap::{Parser, Subcommand, ValueEnum};
-use register_core::engine::{
-    self, AbsentAnswer, AbsentFiles, BackupInfo, ChangePreview, ConflictChoice, Engine, Error,
-    FileChange, FileProblem, FolderComparison, OwnerSetup, Phase, ProjectId, ProjectStatus,
-    ProjectSummary, Register, RelPath, Secret, Settled, SharePreview, StorageProvider, VersionInfo,
-    Warning, local,
-};
-use register_core::model::ContentHash;
-use serde::Serialize;
+use std::process::ExitCode;
+
+use clap::Parser;
+use register_core::engine::Error;
 use serde_json::json;
 
+use crate::args::Cli;
+use crate::commands::run;
+use crate::text::problem_text;
 
 struct Failure(String);
 

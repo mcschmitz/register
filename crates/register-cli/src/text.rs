@@ -1,8 +1,14 @@
-const OWN_SETUP_CODE_ONLY: &str = "A setup code is your owner access: whoever has one that \
+use register_core::engine::{
+    self, BackupInfo, ChangePreview, FileChange, FileProblem, FolderComparison, ProjectStatus,
+    ProjectSummary, RelPath, SharePreview, VersionInfo, Warning,
+};
+use serde::Serialize;
+
+pub(super) const OWN_SETUP_CODE_ONLY: &str = "A setup code is your owner access: whoever has one that \
     still works can open your register as its owner. Paste only a code you made yourself, in \
     your own account. A code someone else sent you can lead you into their storage.";
 
-fn others_after(mode: engine::OwnerAccessMode) -> &'static str {
+pub(super) fn others_after(mode: engine::OwnerAccessMode) -> &'static str {
     match mode {
         engine::OwnerAccessMode::AddOne => {
             "It gives this computer owner access and leaves your other computers theirs."
@@ -14,7 +20,7 @@ fn others_after(mode: engine::OwnerAccessMode) -> &'static str {
     }
 }
 
-fn devices_text(devices: &engine::OwnerDevices) -> String {
+pub(super) fn devices_text(devices: &engine::OwnerDevices) -> String {
     let mut lines: Vec<String> = (devices.devices.iter())
         .map(|device| {
             let mut line = format!(
@@ -42,7 +48,7 @@ fn devices_text(devices: &engine::OwnerDevices) -> String {
     lines.join("\n")
 }
 
-fn list_text(list: &engine::ProjectList) -> String {
+pub(super) fn list_text(list: &engine::ProjectList) -> String {
     let mut lines: Vec<String> = (list.projects.iter())
         .map(|p| {
             let local = p.local_version.map(|v| format!(", here v{v}"));
@@ -66,7 +72,7 @@ fn list_text(list: &engine::ProjectList) -> String {
     lines.join("\n")
 }
 
-fn status_text(d: &engine::ProjectDetail) -> String {
+pub(super) fn status_text(d: &engine::ProjectDetail) -> String {
     let mut lines = vec![
         format!("{}  {}", d.summary.name, to_text(&d.summary.status)),
         format!("latest: {}", version_text(&d.summary.latest)),
@@ -110,7 +116,7 @@ fn status_text(d: &engine::ProjectDetail) -> String {
     lines.join("\n")
 }
 
-fn new_folder_text(f: &engine::NewFolder) -> String {
+pub(super) fn new_folder_text(f: &engine::NewFolder) -> String {
     let hint = (f.missing_project.as_ref()).map(|project| {
         format!(
             "  (holds the files of {project:?}, whose folder is missing; to \
@@ -155,19 +161,19 @@ fn missing_text(project: &ProjectSummary) -> String {
 }
 
 /// The JSON name of a value, such as "up-to-date".
-fn to_text<T: Serialize>(value: &T) -> String {
+pub(super) fn to_text<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(text)) => text,
         _ => String::new(),
     }
 }
 
-fn problem_texts(problems: &[engine::BucketProblem]) -> Vec<String> {
+pub(super) fn problem_texts(problems: &[engine::BucketProblem]) -> Vec<String> {
     problems.iter().map(ToString::to_string).collect()
 }
 
 /// What the owner should know about new owner access, each on a line of its own.
-fn access_notes(
+pub(super) fn access_notes(
     problems: &[engine::BucketProblem],
     rights: engine::MemberRights,
     kept: &str,
@@ -189,7 +195,7 @@ fn access_notes(
     notes
 }
 
-fn version_text(v: &VersionInfo) -> String {
+pub(super) fn version_text(v: &VersionInfo) -> String {
     let mut text = format!(
         "v{}  {}  {}",
         v.number,
@@ -217,7 +223,7 @@ fn activity_text(activity: &[engine::Activity]) -> String {
     working.iter().map(|w| format!("  {w}")).collect()
 }
 
-fn update_text(update: &engine::ActivityUpdate) -> String {
+pub(super) fn update_text(update: &engine::ActivityUpdate) -> String {
     use engine::ActivityUpdate as U;
     match update {
         U::Watching { watching: true } => "watching the register folder".into(),
@@ -272,7 +278,7 @@ fn change_text(change: &FileChange) -> String {
     format!("{:>8}  {}", to_text(&change.kind), change.path)
 }
 
-fn problem_text(problem: &FileProblem) -> String {
+pub(super) fn problem_text(problem: &FileProblem) -> String {
     let other = problem.other_path.as_ref().map(|o| format!(" and {o}"));
     format!(
         " problem  {}{}: {}",
@@ -282,7 +288,7 @@ fn problem_text(problem: &FileProblem) -> String {
     )
 }
 
-fn warning_text(warning: &Warning) -> String {
+pub(super) fn warning_text(warning: &Warning) -> String {
     match warning {
         Warning::SampleOutsideProject { set, sample, pack } => match pack {
             Some(pack) => format!("{set}: {sample} comes from the Live Pack {pack}"),
@@ -293,7 +299,7 @@ fn warning_text(warning: &Warning) -> String {
     }
 }
 
-fn share_preview_text(p: &SharePreview) -> String {
+pub(super) fn share_preview_text(p: &SharePreview) -> String {
     let mut lines = vec![format!(
         "v{}: up to {} to upload",
         p.next_version,
@@ -305,7 +311,7 @@ fn share_preview_text(p: &SharePreview) -> String {
     lines.join("\n")
 }
 
-fn change_preview_text(p: &ChangePreview) -> String {
+pub(super) fn change_preview_text(p: &ChangePreview) -> String {
     let mut lines = vec![format!(
         "v{}: up to {} to download",
         p.target_version,
@@ -329,7 +335,7 @@ fn change_preview_text(p: &ChangePreview) -> String {
     lines.join("\n")
 }
 
-fn list(paths: &[RelPath]) -> String {
+pub(super) fn list(paths: &[RelPath]) -> String {
     let paths: Vec<&str> = paths.iter().map(RelPath::as_str).collect();
     paths.join(", ")
 }
@@ -338,14 +344,14 @@ fn list(paths: &[RelPath]) -> String {
 /// lacks, which `--missing` gives back.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Compared {
+pub(super) struct Compared {
     #[serde(flatten)]
-    comparison: FolderComparison,
+    pub(super) comparison: FolderComparison,
     #[serde(skip_serializing_if = "Option::is_none")]
-    missing_code: Option<String>,
+    pub(super) missing_code: Option<String>,
 }
 
-fn comparison_text(shown: &Compared) -> String {
+pub(super) fn comparison_text(shown: &Compared) -> String {
     let c = &shown.comparison;
     if c.reconnected {
         return format!(
@@ -407,13 +413,13 @@ fn comparison_text(shown: &Compared) -> String {
     lines.join("\n")
 }
 
-fn backup_text(backup: Option<&BackupInfo>) -> String {
+pub(super) fn backup_text(backup: Option<&BackupInfo>) -> String {
     backup
         .map(|b| format!("; unshared files were moved to {}", b.folder.display()))
         .unwrap_or_default()
 }
 
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1000 {
         return format!("{bytes} bytes");

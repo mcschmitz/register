@@ -1,7 +1,25 @@
+mod compare;
+mod leftovers;
+mod owner;
+mod projects;
+mod setup;
+
+use std::collections::BTreeMap;
+use std::io::{IsTerminal, Read};
+use std::sync::Arc;
+
+use register_core::engine::{
+    self, ConflictChoice, Engine, ProjectId, Register, RelPath, Secret, local,
+};
+
+use crate::args::{Cli, Command};
+use crate::out::{Out, Reported};
+use crate::{Failure, Outcome};
+
 /// Read by `join` and `invite`; a passphrase on the command line would end up in shell history.
 const PASSPHRASE_VARIABLE: &str = "REGISTER_PASSPHRASE";
 
-async fn run(cli: &Cli) -> Outcome {
+pub(super) async fn run(cli: &Cli) -> Outcome {
     let engine = match (&cli.local_storage, &cli.local_keychain) {
         (Some(storage), Some(keys)) => Engine::new(
             Arc::new(local::Keys(keys.clone())),
@@ -14,7 +32,13 @@ async fn run(cli: &Cli) -> Outcome {
     let progress = Reported::new(&progress);
     let progress = &|p| progress.report(p);
     match &cli.command {
-
+        Command::SetupStorage { .. }
+        | Command::Create { .. }
+        | Command::Join { .. }
+        | Command::JoinAgain => setup::run(cli, &engine, &out).await?,
+        Command::ReplaceOwnerAccess { .. } | Command::OpenAsOwner { .. } => {
+            owner::run(cli, &engine, &out).await?;
+        }
         command => {
             let register = engine.open(&cli.register)?;
             on_register(&register, command, &out, progress).await?;
@@ -36,9 +60,30 @@ async fn on_register(
         | Command::JoinAgain
         | Command::ReplaceOwnerAccess { .. }
         | Command::OpenAsOwner { .. } => {}
-
+        Command::Info
+        | Command::List
+        | Command::Watch
+        | Command::Status { .. }
+        | Command::History { .. }
+        | Command::Folders
+        | Command::Add { .. }
+        | Command::Download { .. }
+        | Command::Share { .. }
+        | Command::Update { .. }
+        | Command::Restore { .. }
+        | Command::Free { .. }
+        | Command::Trash { .. }
+        | Command::PutBack { .. } => projects::run(register, command, out, progress).await?,
         Command::Compare(args) => args.run(register, out, progress).await?,
-
+        Command::Backups
+        | Command::RemoveBackup { .. }
+        | Command::Staged
+        | Command::RemoveStaged { .. } => leftovers::run(register, command, out).await?,
+        Command::Invite { .. }
+        | Command::Members
+        | Command::Revoke { .. }
+        | Command::Devices
+        | Command::EndDevice { .. } => owner::on_register(register, command, out).await?,
     }
     Ok(())
 }

@@ -1,3 +1,22 @@
+use register_core::engine::{self, Error, Register};
+use serde_json::json;
+
+use super::{conflict_choices, find};
+use crate::args::Command;
+use crate::out::Out;
+use crate::text::{
+    backup_text, change_preview_text, list_text, new_folder_text, share_preview_text, status_text,
+    update_text, version_text,
+};
+use crate::{Failure, Outcome};
+
+pub(super) async fn run(
+    register: &Register,
+    command: &Command,
+    out: &Out,
+    progress: engine::OnProgress<'_>,
+) -> Outcome {
+    match command {
         Command::Info => out.print(&register.info(), |info| {
             let role = if info.is_owner { "owner" } else { "member" };
             format!(
@@ -152,3 +171,7 @@
             let version = register.put_back(id, message).await?;
             out.print(&version, |v| format!("Put back as v{}", v.number));
         }
+        _ => unreachable!("only the commands on a register's projects come here"),
+    }
+    Ok(())
+}

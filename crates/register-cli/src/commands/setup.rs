@@ -1,3 +1,12 @@
+use register_core::engine::{self, Engine, Error, OwnerSetup, local};
+
+use super::{passphrase, read_input};
+use crate::Outcome;
+use crate::args::{Cli, Command};
+use crate::out::Out;
+
+pub(super) async fn run(cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+    match &cli.command {
         Command::SetupStorage { provider, computer } => {
             let setup = engine::storage_setup((*provider).into(), computer.as_deref())?;
             out.print(&setup, |s| {
@@ -46,3 +55,7 @@
                 format!("Joined {} again as {}", info.name, info.me.name)
             });
         }
+        _ => unreachable!("only the commands that make or join a register come here"),
+    }
+    Ok(())
+}

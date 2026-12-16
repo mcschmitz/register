@@ -1,3 +1,14 @@
+use register_core::engine::Register;
+use serde_json::json;
+
+use super::find;
+use crate::Outcome;
+use crate::args::Command;
+use crate::out::Out;
+use crate::text::size;
+
+pub(super) async fn run(register: &Register, command: &Command, out: &Out) -> Outcome {
+    match command {
         Command::Backups => {
             let backups = register.backups().await?;
             out.print(&backups, |backups| {
@@ -26,3 +37,7 @@
                 .await?;
             out.print(&json!({}), |_| "Removed".into());
         }
+        _ => unreachable!("only the commands on backups and leftover content come here"),
+    }
+    Ok(())
+}

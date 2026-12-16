@@ -1,3 +1,16 @@
+use std::io::{IsTerminal, Write};
+
+use register_core::engine::{self, Engine, Error, OwnerSetup, Register, local};
+use serde_json::json;
+
+use super::{passphrase, read_input};
+use crate::args::{Cli, Command};
+use crate::out::Out;
+use crate::text::{OWN_SETUP_CODE_ONLY, devices_text, others_after};
+use crate::{Failure, Outcome};
+
+pub(super) async fn run(cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+    match &cli.command {
         Command::ReplaceOwnerAccess {
             steps: true,
             keep_others,
@@ -91,7 +104,13 @@
             }
         }
         Command::OpenAsOwner { .. } => unreachable!("clap requires a folder without --steps"),
+        _ => unreachable!("only the commands that give owner access come here"),
+    }
+    Ok(())
+}
 
+pub(super) async fn on_register(register: &Register, command: &Command, out: &Out) -> Outcome {
+    match command {
         Command::Invite { name, file } => {
             let shown = file
                 .to_str()
@@ -155,6 +174,10 @@
                     .into(),
             });
         }
+        _ => unreachable!("only the owner's commands on a register come here"),
+    }
+    Ok(())
+}
 
 /// Fails when the file exists, so an earlier invite is never overwritten. Opened before the
 /// member is made, so a bad path leaves no access behind.

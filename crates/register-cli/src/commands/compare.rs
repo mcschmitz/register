@@ -1,5 +1,14 @@
+use register_core::engine::{self, AbsentAnswer, FolderComparison, Register, RelPath, Settled};
+use register_core::model::ContentHash;
+
+use super::{conflict_choices, find};
+use crate::args::{Absent, Compare};
+use crate::out::Out;
+use crate::text::{Compared, backup_text, comparison_text, list};
+use crate::{Failure, Outcome};
+
 impl Compare {
-    async fn run(
+    pub(super) async fn run(
         &self,
         register: &Register,
         out: &Out,

@@ -1,9 +1,21 @@
-struct Out {
-    json: bool,
+use std::sync::Mutex;
+
+use register_core::engine::{self, Phase, Warning};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::text::{access_notes, problem_texts, size, to_text, warning_text};
+
+pub(super) struct Out {
+    pub(super) json: bool,
 }
 
 impl Out {
-    fn owner_access_replaced(&self, replaced: &engine::OwnerAccessReplaced, done: String) {
+    pub(super) fn owner_access_replaced(
+        &self,
+        replaced: &engine::OwnerAccessReplaced,
+        done: String,
+    ) {
         let result = json!({
             "register": replaced.register.info(),
             "storageProblems": problem_texts(&replaced.storage_problems),
@@ -14,7 +26,7 @@ impl Out {
         });
     }
 
-    fn owned_register(&self, owned: &engine::OwnedRegister) {
+    pub(super) fn owned_register(&self, owned: &engine::OwnedRegister) {
         let result = json!({
             "register": owned.register,
             "registerName": owned.register_name,
@@ -52,7 +64,7 @@ impl Out {
         });
     }
 
-    fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
+    pub(super) fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
         if self.json {
             match serde_json::to_string_pretty(value) {
                 Ok(json) => println!("{json}"),
@@ -66,7 +78,7 @@ impl Out {
         }
     }
 
-    fn warn(&self, warnings: &[Warning]) {
+    pub(super) fn warn(&self, warnings: &[Warning]) {
         if !self.json {
             for warning in warnings {
                 eprintln!("warning: {}", warning_text(warning));
@@ -74,7 +86,7 @@ impl Out {
         }
     }
 
-    fn progress(&self, progress: engine::Progress) {
+    pub(super) fn progress(&self, progress: engine::Progress) {
         if !self.json {
             eprintln!(
                 "{}: {} of {} files, {} of {}",
@@ -89,20 +101,20 @@ impl Out {
 }
 
 /// Passes on progress only when the phase or the number of finished files changes.
-struct Reported<'a> {
+pub(super) struct Reported<'a> {
     inner: engine::OnProgress<'a>,
     last: Mutex<Option<(Phase, u64)>>,
 }
 
 impl<'a> Reported<'a> {
-    fn new(inner: engine::OnProgress<'a>) -> Self {
+    pub(super) fn new(inner: engine::OnProgress<'a>) -> Self {
         Self {
             inner,
             last: Mutex::new(None),
         }
     }
 
-    fn report(&self, progress: engine::Progress) {
+    pub(super) fn report(&self, progress: engine::Progress) {
         let key = Some((progress.phase, progress.done_files));
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         if *last != key {

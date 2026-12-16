@@ -1,30 +1,35 @@
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use register_core::engine::{AbsentFiles, StorageProvider};
+
 #[derive(Parser)]
 #[command(name = "register", version, about = "Versioned shared project folders")]
-struct Cli {
+pub(super) struct Cli {
     /// The register folder to work in.
     #[arg(long, short = 'C', global = true, default_value = ".")]
-    register: PathBuf,
+    pub(super) register: PathBuf,
 
     /// Print results as JSON.
     #[arg(long, global = true)]
-    json: bool,
+    pub(super) json: bool,
 
     /// Use this folder as the storage of local registers, for trying Register out without a
     /// cloud account.
     #[arg(long, global = true, requires = "local_keychain")]
-    local_storage: Option<PathBuf>,
+    pub(super) local_storage: Option<PathBuf>,
 
     /// With --local-storage: where this simulated computer records which local registers it
     /// has joined. Use one per simulated member.
     #[arg(long, global = true, requires = "local_storage")]
-    local_keychain: Option<PathBuf>,
+    pub(super) local_keychain: Option<PathBuf>,
 
     #[command(subcommand)]
-    command: Command,
+    pub(super) command: Command,
 }
 
 #[derive(Subcommand)]
-enum Command {
+pub(super) enum Command {
     /// Show how to set up storage for a new register.
     SetupStorage {
         provider: Provider,
@@ -212,39 +217,39 @@ enum Command {
 }
 
 #[derive(clap::Args)]
-struct Compare {
-    project: String,
+pub(super) struct Compare {
+    pub(super) project: String,
     /// For a project whose folder is missing: another folder directly in the register,
     /// such as the project's folder under a new name, which becomes its folder on this
     /// computer. The name others see does not change.
     #[arg(long, value_name = "FOLDER")]
-    folder: Option<String>,
+    pub(super) folder: Option<String>,
     /// Then make the folder the project's folder: add the shared files it lacks and settle
     /// the files that differ (both kept unless chosen otherwise). Its other files stay as
     /// unshared changes.
     #[arg(long = "use")]
-    use_folder: bool,
+    pub(super) use_folder: bool,
     /// With --use: keep this computer's file for a path that differs.
     #[arg(long, value_name = "PATH", requires = "use_folder")]
-    keep_mine: Vec<String>,
+    pub(super) keep_mine: Vec<String>,
     /// With --use: take the shared file for a path that differs; yours goes to a backup.
     #[arg(long, value_name = "PATH", requires = "use_folder")]
-    take_theirs: Vec<String>,
+    pub(super) take_theirs: Vec<String>,
     /// With --use: the version a comparison showed; by default the latest.
     #[arg(long, value_name = "VERSION", requires = "use_folder")]
-    to: Option<u64>,
+    pub(super) to: Option<u64>,
     /// With --use, for a folder that is back: whether the files it lacks come back from the
     /// version or stay removed. Needed when it lacks any, with --missing.
     #[arg(long, value_enum, requires = "use_folder")]
-    absent: Option<Absent>,
+    pub(super) absent: Option<Absent>,
     /// With --absent: the code `register compare` printed for the files the folder lacks,
     /// so that the answer applies to those files only.
     #[arg(long, value_name = "CODE", requires = "absent")]
-    missing: Option<String>,
+    pub(super) missing: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Absent {
+pub(super) enum Absent {
     BringBack,
     KeepRemoved,
 }
@@ -259,7 +264,7 @@ impl From<Absent> for AbsentFiles {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Provider {
+pub(super) enum Provider {
     Google,
     Amazon,
     Azure,

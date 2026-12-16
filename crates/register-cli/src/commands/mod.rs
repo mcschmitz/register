@@ -32,6 +32,12 @@ pub(super) async fn run(cli: &Cli) -> Outcome {
     let progress = Reported::new(&progress);
     let progress = &|p| progress.report(p);
     match &cli.command {
+        Command::SetupStorage(args) => args.run(&out)?,
+        Command::Create(args) => args.run(cli, &engine, &out).await?,
+        Command::Join(args) => args.run(&engine, &out).await?,
+        Command::JoinAgain => setup::join_again(cli, &engine, &out).await?,
+        Command::ReplaceOwnerAccess(args) => args.run(cli, &engine, &out).await?,
+        Command::OpenAsOwner(args) => args.run(cli, &engine, &out).await?,
         command => {
             let register = engine.open(&cli.register)?;
             on_register(&register, command, &out, progress).await?;
@@ -53,11 +59,34 @@ async fn on_register(
         | Command::JoinAgain
         | Command::ReplaceOwnerAccess { .. }
         | Command::OpenAsOwner { .. } => {}
+        Command::Info => projects::info(register, out),
+        Command::List => projects::list(register, out).await?,
+        Command::Watch => projects::watch(register, out).await,
+        Command::Status { project } => projects::status(register, project, out).await?,
+        Command::History { project } => projects::history(register, project, out).await?,
+        Command::Folders => projects::folders(register, out).await?,
+        Command::Add(args) => args.run(register, out, progress).await?,
         Command::Download { project } => {
+            projects::download(register, project, out, progress).await?;
         }
         Command::Compare(args) => args.run(register, out, progress).await?,
+        Command::Share(args) => args.run(register, out, progress).await?,
+        Command::Update(args) => args.run(register, out, progress).await?,
+        Command::Restore(args) => args.run(register, out, progress).await?,
+        Command::Free(args) => args.run(register, out).await?,
+        Command::Trash(args) => args.run(register, out).await?,
+        Command::PutBack(args) => args.run(register, out).await?,
+        Command::Backups => leftovers::backups(register, out).await?,
+        Command::RemoveBackup { id } => leftovers::remove_backup(register, id, out).await?,
+        Command::Staged => leftovers::staged(register, out).await?,
         Command::RemoveStaged { project } => {
+            leftovers::remove_staged(register, project, out).await?;
         }
+        Command::Invite(args) => args.run(register, out).await?,
+        Command::Members => owner::members(register, out).await?,
+        Command::Revoke { member } => owner::revoke(register, member, out).await?,
+        Command::Devices => owner::devices(register, out).await?,
+        Command::EndDevice { device } => owner::end_device(register, device, out).await?,
     }
     Ok(())
 }

@@ -2,8 +2,12 @@ use register_core::engine::{self, Engine, Error, OwnerSetup, local};
 
 use super::{passphrase, read_input};
 use crate::Outcome;
+use crate::args::{Cli, Create, Join, SetupStorage};
 use crate::out::Out;
 
+impl SetupStorage {
+    pub(super) fn run(&self, out: &Out) -> Outcome {
+        let Self { provider, computer } = self;
         let setup = engine::storage_setup((*provider).into(), computer.as_deref())?;
         out.print(&setup, |s| {
             format!(
@@ -15,6 +19,9 @@ use crate::out::Out;
     }
 }
 
+impl Create {
+    pub(super) async fn run(&self, cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+        let Self { folder, name, me } = self;
         let setup = match cli.local_storage {
             Some(_) => local::setup(),
             None => OwnerSetup::parse(&read_input("setup code")?).map_err(Error::from)?,
@@ -25,6 +32,9 @@ use crate::out::Out;
     }
 }
 
+impl Join {
+    pub(super) async fn run(&self, engine: &Engine, out: &Out) -> Outcome {
+        let Self { folder, check } = self;
         let code = read_input("invite code")?;
         let passphrase = passphrase();
         if *check {
@@ -49,6 +59,7 @@ use crate::out::Out;
     }
 }
 
+pub(super) async fn join_again(cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
     let code = read_input("invite code")?;
     let register = engine
         .join_again(&cli.register, &code, passphrase().as_ref())

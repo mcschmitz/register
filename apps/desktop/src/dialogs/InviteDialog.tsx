@@ -91,7 +91,6 @@ export function InviteDialog({
           disabled={working}
           onChange={setName}
           hint={<>Others in {register.name} see this name next to what they share.</>}
-          linkHint
         />
         <label className="check-option" htmlFor={ids.pass}>
           <input

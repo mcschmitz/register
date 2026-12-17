@@ -5,15 +5,12 @@ export function NameField({
   value,
   onChange,
   hint,
-  linkHint = false,
   ...input
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   hint?: ReactNode;
-  /** Makes the hint the field's description, which screen readers read out with it. */
-  linkHint?: boolean;
 } & Pick<InputHTMLAttributes<HTMLInputElement>, "placeholder" | "autoComplete" | "disabled">) {
   const ids = { field: useId(), hint: useId() };
   return (
@@ -25,13 +22,13 @@ export function NameField({
         id={ids.field}
         value={value}
         {...input}
-        aria-describedby={linkHint ? ids.hint : undefined}
+        aria-describedby={hint === undefined ? undefined : ids.hint}
         onChange={(event) => {
           onChange(event.target.value);
         }}
       />
       {hint !== undefined && (
-        <span id={linkHint ? ids.hint : undefined} className="muted small">
+        <span id={ids.hint} className="muted small">
           {hint}
         </span>
       )}

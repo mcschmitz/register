@@ -163,9 +163,23 @@ add_device() { # add_device BUCKET REGION
   code=$(setup_code "$bucket" "$region" "$key_id" "$secret" "o-$device")
 }
 
-# Takes a user's keys, groups and the user itself away, so that its key stops working. Fails at the
-# first step that fails.
+# Takes a user's keys, groups and the user itself away, so that its key stops working. Tries every
+# step even when one fails, so the clean-up after a stopped run removes all it can.
 remove_user() { # remove_user USER
+  local key group
+  for key in $(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text); do
+    aws iam delete-access-key --user-name "$1" --access-key-id "$key"
+  done
+  for group in $(aws iam list-groups-for-user --user-name "$1" --query 'Groups[].GroupName' --output text); do
+    aws iam remove-user-from-group --user-name "$1" --group-name "$group"
+  done
+  aws iam delete-login-profile --user-name "$1" 2>/dev/null || true
+  aws iam delete-user --user-name "$1"
+}
+
+# Like remove_user, but stops at the first step that fails, so that an owner computer counts as
+# ended only once it is gone.
+end_owner_computer() { # end_owner_computer USER
   local keys groups key group
   keys=$(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text) || return
   for key in $keys; do
@@ -266,7 +280,7 @@ if [[ "${1:-}" == --replace-owner-access ]]; then
   say "Ending owner access on every computer ..."
   removed=0
   for user in $owners; do
-    remove_user "$user" ||
+    end_owner_computer "$user" ||
       fail "Owner access could not be ended on every computer. It was ended on $removed computer(s), and no new setup code was made. Run this again."
     removed=$((removed + 1))
   done

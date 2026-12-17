@@ -75,8 +75,8 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 - The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite.
   The [cloud tests](docs/cloud-tests.md) use dedicated Google Cloud and Amazon buckets.
   A plain `cargo test` skips both suites. Run `cargo test --locked -p register-cli --bin register`
-  for the two-person CLI scenario, both interrupted-run recovery cases and the missing setup
-  check. These tests need no secrets or network storage.
+  to check two-person sharing, recovery after an interruption and how the CLI handles input
+  and output. These tests need no secrets or network storage.
 
 ### Line coverage
 

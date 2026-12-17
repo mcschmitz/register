@@ -5,30 +5,15 @@ use async_trait::async_trait;
 use object_store::path::Path;
 use register_core::engine::{
     Author, BucketProblem, Cloud, Credential, MemberAccess, MemberId, MemberRights, OwnerDevices,
-    OwnerSetup, Provider, Provisioner, RemoteLocation, RemoteStore,
+    OwnerSetup, Provider, Provisioner, RemoteLocation, RemoteStore, Storage, StorageProvider,
 };
 use register_core::provision::ProvisionError;
-use register_core::provision::amazon::{AmazonApi, ApiError, HttpAmazonApi};
-use register_core::store::{Bucket, CreateOutcome, StoreError, keys};
+use register_core::store::{CreateOutcome, StoreError, keys};
+
+use super::amazon;
 
 const PREFIX: &str = "register-ci";
 const MEMBER: &str = "member.json";
-
-pub(super) async fn member_rights(owner: &dyn Provisioner) -> Result<MemberRights, ProvisionError> {
-    for delay in [5, 10, 20] {
-        let result = owner.check_member_management().await;
-        if let Err(ProvisionError::Provider(source)) = &result
-            && let Some(ApiError::Failed { code, .. }) = source.downcast_ref::<ApiError>()
-            && matches!(code.as_str(), "Throttling" | "ThrottlingException")
-        {
-            eprintln!("Amazon throttled the permission check, retrying in {delay}s");
-            tokio::time::sleep(Duration::from_secs(delay)).await;
-        } else {
-            return result;
-        }
-    }
-    owner.check_member_management().await
-}
 
 pub(super) fn store(setup: &OwnerSetup, credential: &Credential, area: &str) -> RemoteStore {
     let location = RemoteLocation {
@@ -40,7 +25,7 @@ pub(super) fn store(setup: &OwnerSetup, credential: &Credential, area: &str) -> 
 
 pub(super) struct TestBucket {
     location: RemoteLocation,
-    amazon: Option<HttpAmazonApi>,
+    amazon: Option<amazon::Recovery>,
     files: RemoteStore,
 }
 
@@ -55,45 +40,20 @@ impl TestBucket {
             prefix: PREFIX.into(),
             ..setup.location.clone()
         };
-        let amazon = match (&location.bucket, &setup.credential) {
-            (
-                Bucket::S3 {
-                    region: Some(region),
-                    ..
-                },
-                Credential::S3AccessKey {
-                    access_key_id,
-                    secret_access_key,
-                },
-            ) => Some(HttpAmazonApi::new(region, access_key_id, secret_access_key).unwrap()),
-            _ => None,
-        };
         Arc::new(Self {
             location: setup.location.clone(),
-            amazon,
+            amazon: amazon::Recovery::new(setup),
             files: Cloud.store(&location, &setup.credential).unwrap(),
         })
     }
 
     pub async fn clear(&self, owner: &dyn Provisioner) {
-        clear(&self.files, &[10, 20, 40], async |id| {
-            let result = owner.revoke(id).await;
-            if let (Some(api), Err(ProvisionError::PermissionDenied)) = (&self.amazon, &result) {
-                // A missing user no longer has the allowed IAM path. An empty key list,
-                // on the other hand, means the user still exists outside the group.
-                let user = format!("m-{}", id.0.to_string().to_ascii_lowercase());
-                if matches!(
-                    api.access_keys(&user).await,
-                    Err(ApiError::Denied | ApiError::NotFound)
-                ) && member_rights(owner).await? == MemberRights::Confirmed
-                    && owner.members().await?.iter().all(|m| m.member != id)
-                {
-                    return Ok(());
-                }
-            }
-            result
+        let result = clear(&self.files, &[10, 20, 40], async |id| match &self.amazon {
+            Some(amazon) => amazon.revoke(owner, id).await,
+            None => owner.revoke(id).await,
         })
         .await;
+        assert!(result.is_ok(), "could not clear the previous run");
     }
 
     pub async fn removal_confirmed(&self) {
@@ -105,7 +65,7 @@ async fn clear(
     files: &RemoteStore,
     delays: &[u64],
     mut revoke: impl AsyncFnMut(MemberId) -> Result<(), ProvisionError>,
-) {
+) -> Result<(), ProvisionError> {
     let marker = Path::from(MEMBER);
     match files.read_json::<MemberId>(&marker).await {
         Ok(member) => {
@@ -115,15 +75,16 @@ async fn clear(
                 let _ = revoke(member).await;
                 tokio::time::sleep(Duration::from_secs(seconds)).await;
             }
-            revoke(member).await.unwrap();
-            files.delete(&marker).await.unwrap();
+            revoke(member).await?;
+            files.delete(&marker).await?;
         }
         Err(StoreError::NotFound(_)) => {}
-        Err(e) => panic!("cannot read the previous run's member: {e}"),
+        Err(e) => return Err(e.into()),
     }
-    for object in files.list_all(&Path::default(), None).await.unwrap() {
-        files.delete(&object.location).await.unwrap();
+    for object in files.list_all(&Path::default(), None).await? {
+        files.delete(&object.location).await?;
     }
+    Ok(())
 }
 
 impl Provider for TestBucket {
@@ -145,6 +106,7 @@ impl Provider for TestBucket {
     ) -> Result<Box<dyn Provisioner>, ProvisionError> {
         assert_eq!(location, &self.location);
         Ok(Box::new(Recorded {
+            provider: Storage::of(location).provider,
             inner: Cloud.provisioner(location, admin)?,
             files: self.files.clone(),
         }))
@@ -152,6 +114,7 @@ impl Provider for TestBucket {
 }
 
 struct Recorded {
+    provider: StorageProvider,
     inner: Box<dyn Provisioner>,
     files: RemoteStore,
 }
@@ -159,7 +122,7 @@ struct Recorded {
 #[async_trait]
 impl Provisioner for Recorded {
     async fn add_member(&self, member: &Author) -> Result<Credential, ProvisionError> {
-        // Amazon cannot list a user interrupted before joining or after leaving the group.
+        // An interrupted invitation can leave an account outside the member list.
         let saved = self
             .files
             .create_json(&Path::from(MEMBER), &member.id)
@@ -185,7 +148,10 @@ impl Provisioner for Recorded {
     }
 
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
-        member_rights(&*self.inner).await
+        match self.provider {
+            StorageProvider::Amazon => amazon::member_rights(&*self.inner).await,
+            _ => self.inner.check_member_management().await,
+        }
     }
 }
 
@@ -204,6 +170,7 @@ async fn interrupted_run_removes_only_its_member_and_files() {
     let root = RemoteStore::new(bucket.clone(), "").unwrap();
     let files = RemoteStore::new(bucket, PREFIX).unwrap();
     let recorded = Recorded {
+        provider: Storage::of(&setup.location).provider,
         inner: owner,
         files: files.clone(),
     };
@@ -223,8 +190,12 @@ async fn interrupted_run_removes_only_its_member_and_files() {
     root.create_json(&key, &1).await.unwrap();
     files.create_json(&key, &2).await.unwrap();
 
-    clear(&files, &[], async |id| recorded.inner.revoke(id).await).await;
-    clear(&files, &[], async |id| recorded.inner.revoke(id).await).await;
+    clear(&files, &[], async |id| recorded.inner.revoke(id).await)
+        .await
+        .unwrap();
+    clear(&files, &[], async |id| recorded.inner.revoke(id).await)
+        .await
+        .unwrap();
 
     assert_eq!(root.read_json::<u32>(&key).await.unwrap(), 1);
     assert!(
@@ -264,8 +235,25 @@ async fn recovery_keeps_the_member_id_until_a_delayed_account_can_be_removed() {
         visible = true;
         Ok(())
     })
-    .await;
+    .await
+    .unwrap();
 
     assert!(removed);
     assert!(!files.exists(&marker).await.unwrap());
+}
+
+#[tokio::test]
+async fn unconfirmed_removal_keeps_the_marker_for_the_next_run() {
+    use object_store::memory::InMemory;
+    use ulid::Ulid;
+
+    let files = RemoteStore::new(Arc::new(InMemory::new()), PREFIX).unwrap();
+    let marker = Path::from(MEMBER);
+    let id = MemberId(Ulid::new());
+    files.create_json(&marker, &id).await.unwrap();
+
+    let result = clear(&files, &[], async |_| Err(ProvisionError::PermissionDenied)).await;
+
+    assert!(matches!(result, Err(ProvisionError::PermissionDenied)));
+    assert_eq!(files.read_json::<MemberId>(&marker).await.unwrap(), id);
 }

@@ -39,9 +39,9 @@ available update, `?others` for other members starting and sharing work a few se
 other files, and `?speed=0` to finish transfers at once.
 
 **A trial on one computer.** Started with `--local-storage` and `--local-keychain`, the app keeps
-registers in a folder instead of at Google and marks its window as a trial. It refuses real setup
-and invite codes in this mode. Each `--local-keychain` folder stands for one computer, so two
-members can run side by side:
+registers in a local folder without contacting a storage provider and marks its window as a
+trial. It refuses real setup and invite codes in this mode. Each `--local-keychain` folder
+stands for one computer, so two members can run side by side:
 
 ```bash
 cd apps/desktop
@@ -61,6 +61,11 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 
 - Engine tests use `object_store`'s in-memory or local-filesystem backends and temporary
   folders. No network, no real cloud accounts.
+- Run the offline setup tests with `cargo test -p register-core --test setup_scripts`. They
+  need Bash and Python 3. On Windows, put Git for Windows and `python.exe` on PATH. The tests
+  use Git Bash and temporary stand-ins for the providers, pnpm and GitHub. Only the Amazon
+  tests that send SIGHUP to simulate a closing terminal need Unix. Each script has a
+  one-minute limit. A timeout stops its process group on Unix or its job object on Windows.
 - One test per behaviour. Do not test third-party libraries, or repeat a cheaper test at a
   slower level.
 - Code that touches paths, file metadata or the keychain must work on Linux, macOS and Windows.

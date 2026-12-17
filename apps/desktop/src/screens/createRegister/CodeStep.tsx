@@ -1,5 +1,5 @@
 import { CircleAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAppInfo, useEngine } from "../../engine/context";
 import type { SetupDetails } from "../../engine/registerTypes";
 import { describeStorage } from "../../format";
@@ -26,6 +26,7 @@ export function CodeStep({
   const { trial } = useAppInfo();
   const [code, setCode] = useState("");
   const { working, error, submit } = useSubmit();
+  const cancelled = useRef(false);
 
   if (checked) {
     return (
@@ -65,8 +66,9 @@ export function CodeStep({
         event.preventDefault();
         if (!code.trim()) return;
         submit(
-          () => engine.checkSetupCode(code),
+          () => engine.checkSetupCode(code, provider),
           (details) => {
+            if (cancelled.current) return;
             setCode("");
             onChecked(details);
           },
@@ -86,7 +88,13 @@ export function CodeStep({
           {errorMessage(error)}
         </Notice>
       )}
-      <Footer onBack={onBack}>
+      <Footer
+        onBack={() => {
+          cancelled.current = true;
+          if (working) void engine.forgetSetupCode();
+          onBack();
+        }}
+      >
         <button type="submit" className="button button-primary" disabled={!code.trim() || working}>
           {working ? "Checking…" : "Check the code"}
         </button>

@@ -126,9 +126,9 @@ shortcut out of a project folder.
   erased record stays, so the number cannot be taken again. To judge "has the
   time run out", apps read the storage's clock, not their own: they write a tiny object, read its
   timestamp and delete it again.
-- Deleting is not the end straight away: the storage keeps deleted files for 7 days (Google
-  calls this soft delete), so within that week the owner can restore an erased project. The
-  [threat model](threat-model.md#undo-a-wrong-erase-or-a-deletion) has the steps.
+- The owner has 7 days to restore an erased project. Have everyone quit Register and follow
+  the instructions for [Google Cloud](threat-model.md#undo-a-wrong-erase-or-a-deletion)
+  or [Amazon Web Services](../setup/amazon/README.md#deleted-and-replaced-files).
 
 ## Owner, members and keys
 
@@ -142,7 +142,9 @@ flowchart TB
 ```
 
 - Setting up storage happens once, outside Register, at the storage provider. It creates the
-  storage and an owner key, and hands the key to the app in a **setup code**.
+  storage and an owner key, and hands the key to the app in a **setup code**. When creating a
+  register, the app only accepts a code from the provider you chose. Switching providers
+  discards the code in the app and leaves the storage and key at the provider intact.
 - Inviting someone makes a key for them that can only work with files. The **invite code**
   carries that key, where the storage is and the register's id, and is encrypted with a
   passphrase the app makes up unless the owner turns that off. Removing someone deletes their key
@@ -151,8 +153,16 @@ flowchart TB
 - The owner gets a new owner key the same way they set the storage up, at the provider. Pasting
   its setup code replaces the key on the owner's computer, or opens the register on a computer
   that does not have it: the storage holds the register's id and name, so the code is all that
-  is needed. Making a new owner key this way ends every earlier one. On Amazon Web Services the
-  owner can instead give one more computer its own owner key and keep the others.
+  is needed. Replacing all owner access ends every earlier key. Amazon also lets the owner
+  add a computer while keeping the others' access. After a loss or leak, follow the steps for
+  [Google Cloud](threat-model.md#replace-the-owner-key) or
+  [Amazon Web Services](threat-model.md#lost-or-leaked-owner-access-on-amazon).
+- When opening a register on another computer, the app gives each check its own number. The
+  window sends that number back with the chosen name and folder. If you start over, an earlier
+  check can no longer change which register opens, even if it finishes last.
+- When opening a register, the app records the folder settings, saves access on the computer,
+  then confirms the folder. If it stops before confirmation, the same setup code can finish
+  opening that folder after a restart. Saved access for another register or person stays intact.
 
 ### On Google Cloud
 
@@ -174,10 +184,21 @@ app shows it, as it does for Google Cloud.
   members and one for the owner's computers, and an owner key for this computer, which goes into
   the setup code. It stops before making anything on an account on Amazon's free plan, which
   Amazon closes after six months.
+- If the terminal closes before setup prints its code, the script tries to remove the storage
+  and owner access it just made. It keeps track of each successful step so it can leave
+  existing storage and computers alone.
 - Each of the owner's computers can have its own owner key. An owner key works with the files,
   adds and removes members, lists the owner's computers and can end any of them, itself
   included; it cannot make owner keys, change the bucket's settings or give anyone wider access.
+  The name shown on the other computers is optional. If it takes more than 100 bytes,
+  Register asks for a shorter name so the full name appears in the list.
+- Listing the owner's computers never deletes keys. If Amazon reports twice that another
+  computer has no keys, Register can clean up its unfinished setup or removal once the
+  computer has been on the account for more than ten minutes.
 - Each member is a user in the members group, whose key can only work with files.
+- When opening a register as owner or replacing owner access, Register asks Amazon whether
+  the new key can invite, list and remove people. That includes saving and reading their names
+  and finding their keys to end access. The check changes nothing.
 - Nothing records which member changed a file; deleted files can still be brought back. Owner
   steps, costs and how to bring files back are in
   [setup/amazon/README.md](../setup/amazon/README.md); the exact permissions are in

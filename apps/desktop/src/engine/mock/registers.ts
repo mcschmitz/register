@@ -1,3 +1,4 @@
+import { providerName } from "../../format";
 import type {
   CreateRegisterInput,
   IdentityChoice,
@@ -8,12 +9,12 @@ import type {
   RegisterEntry,
   RegisterInfo,
   SetupDetails,
+  SetupProvider,
   Storage,
-  StorageProvider,
   StorageSetup,
   TrashRetention,
 } from "../registerTypes";
-import { EngineError } from "../types";
+import { EngineError, requireSetupProvider } from "../types";
 import { MockBase } from "./base";
 import { type MockRegister, daysAgo, file, hoursAgo, version } from "./model";
 import { ALEX, ME, history, project } from "./sampleData";
@@ -25,6 +26,8 @@ export class MockRegisters extends MockBase {
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private ownerSetup: string | null = null;
+  private ownerCheckId = 0;
+  private pendingOwned: Storage | null = null;
   private checkedOwned: OwnedDetails | null = null;
 
   listRegisters(): Promise<RegisterEntry[]> {
@@ -34,17 +37,15 @@ export class MockRegisters extends MockBase {
     ]);
   }
 
-  openStorageSetup(provider: StorageProvider, computer: string | null): Promise<StorageSetup> {
-    return this.settle(setupSteps(provider, "", computer));
+  async openStorageSetup(provider: SetupProvider, computer: string | null): Promise<StorageSetup> {
+    return this.settle(setupSteps(requireSetupProvider(provider), "", computer));
   }
 
   chooseFolder(): Promise<string | null> {
     return this.settle("/Users/mia/Projects/Register");
   }
 
-  async checkSetupCode(setupCode: string): Promise<SetupDetails> {
-    await this.wait(300);
-    this.setup = null;
+  private storageForCode(setupCode: string): SetupDetails["storage"] {
     const code = setupCode.trim().toLowerCase();
     if (this.trial) {
       throw new EngineError(
@@ -69,38 +70,71 @@ export class MockRegisters extends MockBase {
         "The setup code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    this.setup = { storage: setupStorage[provider] };
-    return structuredClone(this.setup);
+    return setupStorage[provider];
+  }
+
+  async checkSetupCode(setupCode: string, selected: SetupProvider): Promise<SetupDetails> {
+    this.setup = null;
+    const storage = this.storageForCode(setupCode);
+    if (storage.provider !== selected) {
+      throw new EngineError(
+        "setup-code-invalid",
+        `Paste the setup code from ${providerName(selected)}.`,
+      );
+    }
+    const details = { storage };
+    this.setup = details;
+    await this.wait(300);
+    return structuredClone(details);
   }
 
   forgetSetupCode(): Promise<void> {
     this.setup = null;
     this.ownerSetup = null;
-    this.checkedOwned = null;
     return this.settle(undefined);
   }
 
-  openOwnedRegisterSetup(
-    provider: StorageProvider,
+  async openOwnedRegisterSetup(
+    provider: SetupProvider,
     mode: OwnerAccessMode,
     computer: string | null,
   ): Promise<StorageSetup> {
-    return this.settle(setupSteps(provider, ownerAccessOption(provider, mode), computer));
+    const supported = requireSetupProvider(provider);
+    return this.settle(setupSteps(supported, ownerAccessOption(supported, mode), computer));
   }
 
-  async checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails> {
+  async beginOwnedCheck(setupCode: string): Promise<number> {
+    const id = ++this.ownerCheckId;
     this.checkedOwned = null;
-    let storage: Storage = {
-      provider: "amazon",
-      name: "local-folder",
-      host: "local-folder.invalid",
-    };
-    if (!this.trial) {
-      storage = (await this.checkSetupCode(setupCode)).storage;
-      this.setup = null;
+    this.pendingOwned = null;
+    this.pendingOwned = this.trial
+      ? { provider: "amazon", name: "local-folder", host: "local-folder.invalid" }
+      : this.storageForCode(setupCode);
+    return this.settle(id);
+  }
+
+  forgetOwnedCheck(checkId: number): Promise<void> {
+    if (checkId === this.ownerCheckId) {
+      this.ownerCheckId++;
+      this.pendingOwned = null;
+      this.checkedOwned = null;
     }
+    return this.settle(undefined);
+  }
+
+  async checkOwnedSetupCode(checkId: number): Promise<OwnedDetails> {
     await this.wait(600);
+    const storage = this.pendingOwned;
+    if (checkId !== this.ownerCheckId || !storage) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+      );
+    }
+    this.pendingOwned = null;
     this.checkedOwned = {
+      checkId,
+      needsPendingFolder: false,
       registerName: OWNED_REGISTER,
       storage,
       identities: [
@@ -113,11 +147,18 @@ export class MockRegisters extends MockBase {
     return structuredClone(this.checkedOwned);
   }
 
-  async openAsOwner(identity: IdentityChoice, folder: string): Promise<OwnerAccessReplaced> {
+  async openAsOwner(
+    checkId: number,
+    identity: IdentityChoice,
+    folder: string,
+  ): Promise<OwnerAccessReplaced> {
     await this.wait(600);
     const owned = this.checkedOwned;
-    if (!owned) {
-      throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
+    if (owned?.checkId !== checkId) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+      );
     }
     const me =
       identity.kind === "known"
@@ -148,22 +189,23 @@ export class MockRegisters extends MockBase {
     return this.openOwnerAccessSetup(folder, "replace-all", null);
   }
 
-  openOwnerAccessSetup(
+  async openOwnerAccessSetup(
     folder: string,
     mode: OwnerAccessMode,
     computer: string | null,
   ): Promise<StorageSetup> {
     const storage =
       this.registers.find((r) => r.info.folder === folder)?.info.storage ?? setupStorage.google;
-    const option = ownerAccessOption(storage.provider, mode);
-    return this.settle(setupSteps(storage.provider, `${option} ${storage.name}`, computer));
+    const provider = requireSetupProvider(storage.provider);
+    const option = ownerAccessOption(provider, mode);
+    return this.settle(setupSteps(provider, `${option} ${storage.name}`, computer));
   }
 
   async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
     this.ownerSetup = null;
-    await this.checkSetupCode(setupCode);
-    this.setup = null;
+    this.storageForCode(setupCode);
     this.ownerSetup = folder;
+    await this.wait(300);
   }
 
   async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {
@@ -412,13 +454,18 @@ function emptyRegister(info: RegisterInfo): MockRegister {
   };
 }
 
-const setupStorage: Record<"google" | "amazon", Storage> = {
+const setupStorage: Record<SetupProvider, SetupDetails["storage"]> = {
   google: { provider: "google", name: "register-k3x9q2mz", host: null },
   amazon: { provider: "amazon", name: "register-k3x9q2mz7ab4", host: null },
 };
 
+const setupUrls: Record<SetupProvider, string> = {
+  google: "https://shell.cloud.google.com/?show=terminal",
+  amazon: "https://console.aws.amazon.com/cloudshell/home",
+};
+
 function setupSteps(
-  provider: StorageProvider,
+  provider: SetupProvider,
   options: string,
   computer: string | null,
 ): StorageSetup {
@@ -431,15 +478,23 @@ function setupSteps(
       : options;
   return {
     provider,
-    url:
-      provider === "amazon"
-        ? "https://console.aws.amazon.com/cloudshell/home"
-        : "https://shell.cloud.google.com/?show=terminal",
+    url: setupUrls[provider],
     command: `bash -c "$(echo IyEvYmluL2Jhc2gK… | base64 -d)" register-setup ${named}`.trimEnd(),
   };
 }
 
-function ownerAccessOption(provider: StorageProvider, mode: OwnerAccessMode): string {
-  if (provider !== "amazon") return "--replace-owner-key";
-  return mode === "add-one" ? "--add-device" : "--replace-owner-access";
+const ownerAccessOptions: Record<SetupProvider, Record<OwnerAccessMode, string | null>> = {
+  google: { "replace-all": "--replace-owner-key", "add-one": null },
+  amazon: { "replace-all": "--replace-owner-access", "add-one": "--add-device" },
+};
+
+function ownerAccessOption(provider: SetupProvider, mode: OwnerAccessMode): string {
+  const option = ownerAccessOptions[provider][mode];
+  if (!option) {
+    throw new EngineError(
+      "unsupported",
+      "This isn’t possible with this kind of online storage yet.",
+    );
+  }
+  return option;
 }

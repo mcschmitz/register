@@ -503,13 +503,15 @@ recovers.
 1. Apps never overwrite remote objects, and delete only what belongs to an erased project (see
    Erase) and their own clock objects. Member credentials can delete, and so can also replace
    objects; the credential no longer stops a leaked or misused member key, nor a member's app
-   from writing settings only the owner's app offers. The bucket's soft delete is the safety
-   net: whatever is deleted can be brought back within its window (7 days on Google Cloud), and
-   the provider's audit log shows which key created or deleted what (on Google Cloud the setup
-   script turns on data-write audit logs for this; they are kept 30 days). An owner undoes a
-   wrong erase within that window by restoring the deleted objects under `projects/<id>/` and
-   `blobs/<id>/`, deleting the erased record and putting the project back from the trash at
-   once, before any member's next erase pass.
+   from writing settings only the owner's app offers. Deleted or replaced objects must be
+   recoverable for at least 7 days, through soft delete on Google Cloud and older versions on
+   Amazon S3. The audit log must show which key created or deleted each object. Google
+   Cloud setup enables data-write audit logs, which Google keeps for 30 days.
+   The [Amazon setup](#amazon-s3) meets the recovery requirement but currently falls short
+   of this audit requirement. It does not record which key wrote or deleted an object.
+   An owner undoes a wrong erase within that window by restoring the deleted objects under
+   `projects/<id>/` and `blobs/<id>/`, deleting the erased record and putting the project back
+   from the trash at once, before any member's next erase pass.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
    is moved there first; it is deleted only when its content, read from that same file after the
@@ -635,8 +637,9 @@ creating keys) does not, since Google's answer may leave such a right out, and n
 question that gets no answer (the API is off, the request fails): the old credential may be gone,
 so refusing would leave the owner without access. The key is then accepted and the app says that
 member management could not be confirmed. On Amazon the app asks IAM's policy simulator, which
-changes nothing, whether the key's own user may make a member with the member boundary, issue and
-delete its keys, delete it, and put it into, take it out of and list the members group. The
+changes nothing, whether the key's own user may create a member with the member boundary,
+set and read its name tag, issue, list and delete its keys, delete the user, and put it into,
+take it out of and list the members group. The
 simulator weighs the setup's conditions, so a refusal there refuses the code; a key that may not
 ask the simulator at all is accepted with member management unconfirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
@@ -666,7 +669,10 @@ the register meanwhile, as by joining it, and is refused like a register this co
 computer: everyone whose versions the storage holds, with how many and when they last shared,
 leaving out the members the provider lists (`Provisioner::members`; a kind of storage that
 cannot list them leaves no one out), names the app would not accept as a person's name, and
-records that erased a project, which any member's app writes. The owner chooses one of them, so that versions shared before stay theirs, or someone
+records that erased a project, which any member's app writes. The scan lists version keys and
+times, reads up to eight records at once and updates each author's count, latest name and
+sharing time as records arrive. It releases each file list after validation.
+The owner chooses one of them, so that versions shared before stay theirs, or someone
 new, who gets a new member id. Authors are self-declared, so this choice cannot be proven; it
 decides names and activity, never access. On opening, the choice is checked against the same
 list read again. The config (role owner, the register's id and name from the storage, the
@@ -722,7 +728,11 @@ put shell text into it. Without a bucket, as on a computer that does not have th
 script looks for the signed-in account's projects named `register-…` that hold
 `register-admin`, shows each with the register's name from its `register.json` (control
 characters removed, since a member can write that file), and asks which one when there are
-several. Since the script chose the storage there, it then shows the register's name and storage,
+several. Storage whose `register.json` is missing from its listing is named as holding no
+register yet and not offered, since a code for it would only be refused; one whose
+`register.json` is there but cannot be read is offered with its name shown as unreadable. A
+storage that cannot be read never ends the script, and no answer to the question changes
+nothing. Since the script chose the storage there, it then shows the register's name and storage,
 says that going on ends the owner's access on every other computer, and deletes nothing until
 the person types `yes`. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
@@ -838,13 +848,23 @@ without a plan record, and warns and goes ahead when the plan cannot be read. It
 region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
 one owner computer with its key, and prints a setup code. A run that stops before its code is
 printed, including when CloudShell's window closes (it ignores SIGPIPE and turns HUP, INT and
-TERM into an exit), removes what it made, so no key is left that nobody holds.
+TERM into an exit), tries to remove what it made. While creating a bucket, policy, group or
+owner user, the script defers that exit until it has recorded a successful creation. Cleanup
+uses only those records, never every identity under the same path. A failed or unanswered
+creation is left alone. In Northern Virginia, where S3 can report success for a bucket the
+account already owns, the script checks the account's bucket names first and skips any match.
+That check and creation are separate requests. It makes the key in
+a plain command rather than inside `$(...)`, since the shell holds a trap until a plain command
+ends but may run it while reading a command substitution, and the clean-up would then miss a
+key made after it looked.
 `--add-device [BUCKET]` makes owner access for one more computer; `--replace-owner-access
 [BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
-`register-…` with an owners group) and ask, and replacing asks to confirm. Every mode takes
-`--name NAME`, the computer's name for the owner's other computers: the app checks it as it
-checks member names and passes it base64url-encoded, the script accepts only that exact
-encoding of such a name and stores it unchanged as the user's `register-name` tag, so nothing of
+`register-…` with an owners group) and ask, and replacing asks to confirm; storage without a
+register is named but not offered, as on Google Cloud. Every mode takes
+`--name NAME`, the computer's name for the owner's other computers. The app and command line
+trim surrounding whitespace and omit a blank name. They reject control characters and names
+longer than 100 UTF-8 bytes before encoding the name as base64url. The script accepts only
+that exact encoding and stores it unchanged as the user's `register-name` tag, so nothing of
 the name reaches the shell. The app builds these commands from the bucket in the register's
 config and refuses a name the setup could not have made.
 
@@ -855,8 +875,12 @@ member does: its keys, its place in the owners group, then its user. A computer 
 deletes only its own keys, the one in use last, since nothing works after that; the engine then
 deletes the access saved on that computer. A user in the owners group without a key is never
 listed: it is a computer whose ending or adding stopped part way, or one the terminal is adding
-right now, so it is removed only once it is more than 10 minutes old. Ending takes effect within
-a minute. None of this can make owner access. There is no audit trail of file writes: what was deleted can be brought back from the
+right now. Listing never deletes keys or cleans up the caller. For another user more than
+10 minutes old, listing checks again before removing it from the group and deleting it. Both
+reads must succeed and show no keys. A missing user does not count as an empty key list.
+The check and group removal are separate requests, so a key made after the last check would
+prevent user deletion but could still lose group access. Ending takes effect within a minute.
+None of this can make owner access. There is no audit trail of file writes: what was deleted can be brought back from the
 older versions, but not who deleted it; changes to users, keys and the bucket's settings are in
 CloudTrail's event history for 90 days.
 
@@ -891,14 +915,29 @@ it, and its backup and leftover-download folders. It selects the folder in its p
 opening it, so nothing is ever started and a project folder named like an application is only
 shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined
-(also when joining again), so the window can drop it. A setup code that replaces the owner's access is kept the same way, with
+(also when joining again), so the window can drop it. When creating a register, the app checks
+the provider in the setup code against the one chosen before keeping the code. Switching
+providers drops the command and checked destination in the window and the code in the app.
+Late replies cannot restore them, even after switching back. A setup code that replaces the
+owner's access is kept the same way, with
 the register folder it was checked for, until it is used or the window lets go of it; a failed
 attempt keeps it, so the owner can try again once Google applies a new key. A setup code for
 opening a register the owner has elsewhere is kept the same way, together with what checking it
 found (the register and who the owner can be), so that opening does not read the register's
-history a second time; opening checks everything else again, and the window only ever sees the
-register's name, its storage and the names offered. Both are dropped once the register opens
-or the window lets go of them. The app also refuses such a code for a register in its list,
+history a second time. Opening checks everything else again. The app assigns a check id before
+the lookup starts. The window uses it to request the preview (name, storage, identities and
+warnings), to open only the register shown even for someone new, or to discard it. Back, using
+another code, starting a new check and a successful open discard that check's code and result. A late
+lookup cannot reinstate it, and discarding or finishing an earlier attempt cannot clear a
+newer one. A failed open keeps the result for retry only while that check is still current.
+Opening with a stale id asks the owner to check again before anything is written.
+Before the owner picks a folder, the desktop can show a preview when the keychain already
+holds exactly the access in the code. That preview can only finish an interrupted opening.
+After a restart the owner checks the same code and picks the original folder. It must still
+have a pending owner config for this location and register id, no confirmed config, and the
+same saved access. The engine checks the folder and saved access again after the storage
+checks, before writing. A different saved credential still blocks the preview.
+The app also refuses such a code for a register in its list,
 naming that folder, also one it cannot open for lack of access, which the engine alone cannot
 see since that folder's keychain entry is gone. An invite code the owner makes never reaches
 the window: the app keeps the
@@ -996,6 +1035,10 @@ The `emulators` integration test runs the same store against fake-gcs-server, Mi
 CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
 for pushes to `development` and `main`. Every pull request and every push to those branches runs
 the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
+The full checks on Linux, macOS and Windows count passing offline setup tests for Amazon,
+Google and releases and fail if any group has none. The scripts run in temporary folders
+against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup tests,
+which send SIGHUP during bucket, user and key creation.
 The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
 It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).

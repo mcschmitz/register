@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use register_core::engine::{
-    self, Ended, Error, Identity, KnownIdentity, Member, MemberId, MemberRights, OwnerAccessMode,
-    OwnerDevices, OwnerSetup, RegisterId, RegisterInfo, Storage, StorageProvider, StorageSetup,
-    TrashRetention, local,
+    self, Ended, Error, Identity, KnownIdentity, Member, MemberId, MemberRights, OwnedRegister,
+    OwnerAccessMode, OwnerDevices, OwnerSetup, RegisterId, RegisterInfo, Storage, StorageProvider,
+    StorageSetup, TrashRetention, local,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,8 @@ pub struct OwnerAccessReplaced {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnedDetails {
+    pub check_id: u64,
+    pub needs_pending_folder: bool,
     pub register_name: String,
     pub storage: Storage,
     /// Who the owner can be on this computer, most recently shared first.
@@ -51,23 +53,62 @@ pub enum IdentityChoice {
     },
 }
 
+#[derive(Default)]
+pub(super) struct OwnerCheck {
+    id: u64,
+    pending: Option<OwnerSetup>,
+    checked: Option<(OwnerSetup, OwnedRegister)>,
+}
+
+impl OwnerCheck {
+    fn reset(&mut self) {
+        self.id += 1;
+        self.pending = None;
+        self.checked = None;
+    }
+
+    fn require(&mut self, id: u64) -> Result<&mut Self, Problem> {
+        if self.id != id {
+            return Err(check_again());
+        }
+        Ok(self)
+    }
+}
+
+fn check_again() -> Problem {
+    Problem::new(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+    )
+}
+
 impl Registers {
     /// Where a setup code leads. The setup is kept for [`Self::create`] until the next check.
-    pub fn check_setup_code(&self, code: &str) -> Result<Storage, Problem> {
-        *lock(&self.setup) = None;
+    pub fn check_setup_code(
+        &self,
+        code: &str,
+        provider: StorageProvider,
+    ) -> Result<Storage, Problem> {
+        let mut checked = lock(&self.setup);
+        *checked = None;
         if self.trial {
             return Err(Problem::trial_only());
         }
         let setup = OwnerSetup::parse(code).map_err(Error::from)?;
         let storage = Storage::of(&setup.location);
-        *lock(&self.setup) = Some(setup);
+        if storage.provider != provider {
+            return Err(Problem::new(
+                "setup-code-invalid",
+                format!("Paste the setup code from {}.", provider.plain_name()),
+            ));
+        }
+        *checked = Some(setup);
         Ok(storage)
     }
 
     pub fn forget_setup_code(&self) {
         *lock(&self.setup) = None;
         *lock(&self.replacement) = None;
-        *lock(&self.owned) = None;
     }
 
     /// How to get a setup code for a register the owner has on another computer, or had on a
@@ -82,18 +123,39 @@ impl Registers {
         Ok(engine::owner_access_steps(provider, mode, computer)?)
     }
 
-    /// Where a setup code for an existing register leads, and who the owner can be in it. The
-    /// code and what was found are kept for [`Self::open_as_owner`] until the next check; a trial
-    /// needs no code. Refused for a register in the list, whatever state it is in.
-    pub async fn check_owned_setup_code(&self, code: &str) -> Result<OwnedDetails, Problem> {
-        *lock(&self.owned) = None;
-        let setup = match self.trial {
+    /// Reserve the check before the lookup so Back can discard even a pending result.
+    pub fn begin_owned_check(&self, code: &str) -> Result<u64, Problem> {
+        let mut check = lock(&self.owned);
+        check.reset();
+        check.pending = Some(match self.trial {
             true => local::setup(),
             false => OwnerSetup::parse(code).map_err(Error::from)?,
-        };
-        let owned = self.engine.owned_register(&setup).await?;
+        });
+        Ok(check.id)
+    }
+
+    pub fn forget_owned_check(&self, check_id: u64) {
+        let mut check = lock(&self.owned);
+        if check.id == check_id {
+            check.reset();
+        }
+    }
+
+    /// Where the code leads and who the owner can be. Refused for any register in the list.
+    pub async fn check_owned_setup_code(&self, check_id: u64) -> Result<OwnedDetails, Problem> {
+        let setup = lock(&self.owned)
+            .require(check_id)?
+            .pending
+            .take()
+            .ok_or_else(check_again)?;
+        let owned = self
+            .engine
+            .owned_register_before_choosing_folder(&setup)
+            .await?;
         self.not_listed(owned.register)?;
         let details = OwnedDetails {
+            check_id,
+            needs_pending_folder: owned.needs_pending_folder,
             register_name: owned.register_name.clone(),
             storage: owned.storage.clone(),
             identities: owned.identities.clone(),
@@ -102,34 +164,53 @@ impl Registers {
                 .collect(),
             members_confirmed: owned.member_rights == MemberRights::Confirmed,
         };
-        *lock(&self.owned) = Some((setup, owned));
+        lock(&self.owned).require(check_id)?.checked = Some((setup, owned));
         Ok(details)
     }
 
-    /// Opens the register the setup code last checked leads to, as its owner, in `folder`, a
+    /// Opens the register shown by `check_id`, as its owner, in `folder`, a
     /// folder the person picked. Uses what the check found about who the owner can be and
     /// checks everything else again. The code is kept when this fails, to try again.
     pub async fn open_as_owner(
         &self,
+        check_id: u64,
         me: IdentityChoice,
         folder: &Path,
     ) -> Result<OwnerAccessReplaced, Problem> {
         let folder = self.new_register_folder(folder)?;
-        let (setup, owned) = lock(&self.owned).clone().ok_or_else(|| {
-            Problem::new(
-                "setup-code-invalid",
-                "Paste the setup code again, then check it.",
-            )
-        })?;
-        self.not_listed(owned.register)?;
+        let (setup, owned) = lock(&self.owned)
+            .require(check_id)?
+            .checked
+            .take()
+            .ok_or_else(check_again)?;
         let me = match me {
             IdentityChoice::Known { member } => Identity::Known(member),
             IdentityChoice::New { name } => Identity::New(name),
         };
-        let opened = (self.engine)
-            .open_as_owner(&setup, Some(&owned), &me, &folder)
-            .await?;
-        *lock(&self.owned) = None;
+        let opened = async {
+            self.not_listed(owned.register)?;
+            self.engine
+                .open_as_owner(&setup, Some(&owned), &me, &folder)
+                .await
+                .map_err(|error| match error {
+                    Error::AlreadyOnThisComputer | Error::AlreadyARegister(_) | Error::OtherRegister
+                        if owned.needs_pending_folder =>
+                    {
+                        Problem::new(
+                            "already-on-this-computer",
+                            "Choose the same folder and use the same setup code as when you first tried to open this register.",
+                        )
+                    }
+                    other => Problem::from(other),
+                })
+        }
+        .await
+        .inspect_err(|_| {
+            if let Ok(check) = lock(&self.owned).require(check_id) {
+                check.checked = Some((setup, owned));
+            }
+        })?;
+        self.forget_owned_check(check_id);
         let members_confirmed = opened.member_rights == MemberRights::Confirmed;
         let storage_problems = (opened.storage_problems.iter())
             .map(ToString::to_string)

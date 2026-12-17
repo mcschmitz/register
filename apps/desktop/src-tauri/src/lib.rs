@@ -127,6 +127,8 @@ pub fn run(mode: Mode) {
             commands::owner::check_owner_setup_code,
             commands::owner::replace_owner_access,
             commands::owner::open_owned_register_setup,
+            commands::owner::begin_owned_check,
+            commands::owner::forget_owned_check,
             commands::owner::check_owned_setup_code,
             commands::owner::open_as_owner,
             commands::register_list::check_invite,

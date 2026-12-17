@@ -15,6 +15,33 @@ use object_store::memory::InMemory;
 use object_store::path::Path as Key;
 use object_store::{ObjectMeta, ObjectStore, PutPayload};
 
+#[test]
+fn setup_commands_carry_the_provider_scripts_unchanged() {
+    for (provider, command, script) in [
+        (
+            "Google",
+            google::setup_command(),
+            include_bytes!("../../../../setup/google/setup.sh").as_slice(),
+        ),
+        (
+            "Amazon",
+            amazon::setup_command(),
+            include_bytes!("../../../../setup/amazon/setup.sh").as_slice(),
+        ),
+    ] {
+        let encoded = command
+            .strip_prefix("bash -c \"$(echo ")
+            .and_then(|rest| rest.strip_suffix(" | base64 -d)\" register-setup"))
+            .unwrap();
+        let decoded = data_encoding::BASE64.decode(encoded.as_bytes()).unwrap();
+        assert!(decoded == script, "{provider} command changed the script");
+        assert!(
+            !script.contains(&b'\r'),
+            "{provider} script needs LF line endings"
+        );
+    }
+}
+
 /// Unlike [`MemoryKeychain`], shows whether it holds anything.
 #[derive(Default)]
 struct CountingKeychain(Mutex<HashMap<RegisterId, KeychainEntry>>);
@@ -1089,6 +1116,19 @@ async fn storage_without_a_register_or_with_a_newer_or_unreadable_one_is_refused
         ProvisionError::NoRegister,
     ];
     assert_eq!(errors, expected.map(|e| e.to_string()));
+}
+
+#[tokio::test]
+async fn a_preview_before_choosing_a_folder_refuses_different_saved_access() {
+    let lost = lost_computer().await;
+    let keychain = MemoryKeychain::default();
+    let register = lost_register(&lost.store).await;
+    let saved = KeychainEntry::of(&setup().credential);
+    keychain.set(register, &saved).unwrap();
+    let result =
+        before_choosing_folder(&replacement(), &lost.provisioner, &lost.store, &keychain).await;
+    assert!(matches!(result, Err(ProvisionError::AlreadyOnThisComputer)));
+    assert!(keychain.get(register).unwrap() == Some(saved));
 }
 
 #[tokio::test]

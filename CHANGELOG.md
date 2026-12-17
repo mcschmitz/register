@@ -8,6 +8,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
+### Fixed
+
+- **Open a register you own** now opens only the register shown before you choose a folder.
+  If you go back and start again, a check that finishes late can no longer switch registers.
+- If Register stopped after saving owner access, you can now finish opening the register after
+  restarting the app. Use the same setup code and choose the original folder.
+- When you open a register you own, the setup command now lets you choose a register even if
+  you also have storage with no register in it. Closing the prompt without choosing one
+  leaves your access unchanged. This works with Google Cloud and Amazon Web Services.
+- Checking a register you own uses less memory when its projects have a long history of large
+  file lists.
+- Switching providers in **Create a register** clears the previous setup and asks you to
+  check a code from the provider you chose.
+- On Amazon Web Services, opening **Your computers as owner** or running `register devices`
+  no longer deletes access keys. Previously, a computer could lose access if Amazon showed
+  its key only on a second check.
+- When replacing all owner access on Amazon, setup now stops and tells you if it cannot
+  find or end every computer's access.
+- When you open a register you own or replace owner access, Register now detects missing
+  Amazon permissions to save or read people's names or find their keys.
+- Closing the Amazon setup window during creation could leave empty storage or an unfinished
+  computer behind. Setup now tries to remove only what it made before the window closed.
+- The command line now asks you to shorten an Amazon computer name over 100 bytes instead
+  of cutting it off. A blank name leaves the computer unnamed, just as in the app.
+- The guides now give separate recovery steps for Google Cloud and Amazon Web Services
+  and compare costs for the same usage. Settings and command-line help explain when
+  other computers keep owner access.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
@@ -26,8 +56,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   `register setup-storage amazon`). Deleted and replaced files stay recoverable for 7 days.
   Amazon storage keeps no record of who changed which file. Each of the owner's computers can
   have its own owner access: **Open a register you own** can add this computer and keep the
-  others, or end their access after a computer was lost. Apps released before this call an
-  Amazon setup or invite code one for a newer version.
+  others, or end their access after a computer was lost. Amazon setup codes use format 2,
+  which earlier releases report as newer. Invite codes still use format 1. Register 0.2.0
+  and 0.2.1 already recognise invitations for Amazon S3.
 - With Amazon Web Services, a register's Settings list your computers as owner, with their
   names and when they were added. You can end another computer's owner access, or stop using
   this computer as owner, after a confirmation that says what follows. Replace owner access asks
@@ -151,7 +182,8 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/mcschmitz/register/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mcschmitz/register/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mcschmitz/register/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mcschmitz/register/compare/v0.1.0...v0.2.0

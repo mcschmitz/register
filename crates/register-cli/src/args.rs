@@ -98,11 +98,16 @@ pub(super) enum Command {
     /// owner access of all of them, is done in the storage provider's terminal.
     EndDevice { device: String },
     /// For the owner: give this computer new owner access, after the old one leaked, stopped
-    /// working or was lost. Reads the new setup code from standard input.
+    /// working or was lost. Reads the new setup code from standard input. Paste only a code
+    /// you made yourself in your own account.
     ReplaceOwnerAccess(ReplaceOwnerAccess),
     /// For the owner: open a register you own on this computer, which does not have it yet,
-    /// with FOLDER as its folder, after the computer that had it was lost. Reads a setup code
-    /// from standard input. Making that code ends your owner access on every other computer.
+    /// with FOLDER as its folder. Reads a setup code from standard input.
+    ///
+    /// By default the setup command ends owner access on all computers. Use that after losing
+    /// a computer or leaking a code. On Amazon, --steps --provider amazon --keep-others adds
+    /// this computer and keeps owner access on the others. Google Cloud always replaces all
+    /// owner access.
     ///
     /// A setup code is your owner access: whoever has one that still works can open your
     /// register as its owner. Paste only a code you made yourself, in your own account. A code
@@ -247,9 +252,9 @@ pub(super) struct ReplaceOwnerAccess {
     /// Only show how to get the new setup code.
     #[arg(long)]
     pub(super) steps: bool,
-    /// With --steps: keep the owner access of your other computers, where the storage
-    /// allows it, as after this computer was ended. Without it the command ends owner access
-    /// on every computer, as after a lost computer or a leaked code.
+    /// With --steps on Amazon, add this computer and keep owner access on the others.
+    /// By default the setup command ends owner access on all computers. Use that after
+    /// losing a computer or leaking a code. Google Cloud only replaces all owner access.
     #[arg(long, requires = "steps")]
     pub(super) keep_others: bool,
     /// With --steps: the name your other computers show for this one, where the storage
@@ -268,8 +273,7 @@ pub(super) struct OpenAsOwner {
     /// With --steps: where the register is stored.
     #[arg(long, value_enum, default_value = "google", requires = "steps")]
     pub(super) provider: Provider,
-    /// With --steps: keep the owner access of your other computers, where the storage
-    /// allows it. Without it the command ends owner access on every other computer.
+    /// With --steps --provider amazon, add this computer and keep owner access on the others.
     #[arg(long, requires = "steps")]
     pub(super) keep_others: bool,
     /// With --steps: the name your other computers show for this one, where the storage

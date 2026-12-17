@@ -106,10 +106,6 @@ export interface StorageWords {
   after: string;
 }
 
-export function storageText({ before, name, after }: StorageWords): string {
-  return `${before}${name ?? ""}${after}`;
-}
-
 /** Where a register's files are kept, to finish “Its files are kept …”. */
 export function describeStorage(storage: Storage, trial: boolean): StorageWords {
   if (trial) return { before: "in the trial folder on this computer", name: null, after: "" };

@@ -20,6 +20,10 @@ months, or sooner once its credits are used up, and later deletes everything in 
 stops on such an account and says so. Upgrading costs nothing by itself. An account older than
 Amazon's two plans has no plan record and is fine.
 
+For Northern Virginia, setup first checks that the account doesn't already own storage with
+the chosen name. It stops if it cannot list the account's storage. If setup is interrupted,
+it tries to remove only what Amazon confirmed this run created.
+
 ## Owner access for more computers, and replacing it
 
 Every computer the owner works on has its own owner access: an IAM user in the register's owners
@@ -29,7 +33,8 @@ group with one key. The script makes them:
   it. The owner's other computers keep theirs.
 - `--replace-owner-access [BUCKET]` ends owner access on every computer (deletes their keys and
   users) and makes one new, after a computer was lost or a code may have leaked. Without a
-  bucket, it lists the account's registers and asks which one, then asks to confirm.
+  bucket, it lists the account's registers and asks which one, then asks to confirm. Storage
+  that holds no register yet is named as such and not offered.
 
 Each mode also takes `--name NAME`, the name the owner's other computers show for the one it
 makes. The app fills it in, encoded so that nothing of the name reaches the shell; the script
@@ -42,7 +47,7 @@ Ending one computer needs no terminal: `register devices` lists the computers wi
 access, with their names and when they were added, and `register end-device ID` ends one,
 another computer or this one, within a minute.
 
-`crates/register-core/tests/amazon_setup_script.rs` runs every mode against a stand-in for
+`crates/register-core/tests/setup_scripts/amazon.rs` runs every mode against a stand-in for
 `aws`; what Amazon does with the commands is in the checklist below.
 
 ## What it costs
@@ -75,8 +80,10 @@ The bucket keeps every version: a file that is deleted or replaced stays as an o
 or read older versions, or change that rule; only the account itself can.
 
 To bring files back, sign in to CloudShell and remove the delete markers under the files' path.
-For an erased project, first have everyone quit Register, then, with `BUCKET` and the project's
-`ID`:
+For an erased project, first have everyone quit Register, including you. In the S3 console
+open your register's bucket (`BUCKET`). Under `projects/ID/v/` an erased project has one
+remaining record. Check its project name and `"erased":true`, and note the project's `ID`
+and the record's full path. Substitute the bucket name and project ID below.
 
 ```bash
 for prefix in "projects/ID/" "blobs/ID/"; do
@@ -88,8 +95,14 @@ for prefix in "projects/ID/" "blobs/ID/"; do
 done
 ```
 
-Then follow the [recovery steps](../../docs/threat-model.md#undo-a-wrong-erase-or-a-deletion)
-from deleting the erased record on. A file that was replaced comes back by copying its older
+Check that both the version records and file contents are back. If anything is missing or
+failed, leave the erased record in place. Once both are complete, delete only the erased
+record with `aws s3api delete-object --bucket BUCKET --key projects/ID/v/000000NN.json`,
+using the exact path you noted. Restart Register on your computer and choose **Put back** in
+the trash immediately, before the next automatic erase. Once the project is back in the list,
+everyone else can restart Register.
+
+A file that was replaced comes back by copying its older
 version over it (`aws s3api copy-object` with `--copy-source BUCKET/KEY?versionId=VERSION`); the
 console's "Show versions" switch shows them too.
 

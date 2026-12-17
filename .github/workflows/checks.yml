@@ -38,7 +38,22 @@ jobs:
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: pnpm install --frozen-lockfile
-      - run: pnpm moon run :format :lint :test --force
+      - name: Run checks and require the offline setup tests
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm moon run :format :lint :test --force 2>&1 | awk '
+            { print; fflush(); gsub(/\033\[[0-9;]*m/, "") }
+            /test amazon::.* \.\.\. ok/   { amazon++ }
+            /test google::.* \.\.\. ok/   { google++ }
+            /test releases::.* \.\.\. ok/ { releases++ }
+            END {
+              printf "Setup tests passed on %s: Amazon %d, Google %d, releases %d\n", ENVIRON["RUNNER_OS"], amazon, google, releases
+              if (!amazon || !google || !releases) {
+                print "::error::Missing passing setup_scripts tests for one or more groups"
+                exit 1
+              }
+            }'
       - id: passed
         shell: bash
         run: echo "$RUNNER_OS=success" >> "$GITHUB_OUTPUT"

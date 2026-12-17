@@ -17,6 +17,8 @@
     "allow-check-owner-setup-code",
     "allow-replace-owner-access",
     "allow-open-owned-register-setup",
+    "allow-begin-owned-check",
+    "allow-forget-owned-check",
     "allow-check-owned-setup-code",
     "allow-open-as-owner",
     "allow-check-invite",

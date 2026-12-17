@@ -1,10 +1,7 @@
-import type { StorageProvider } from "../engine/registerTypes";
+import type { SetupProvider } from "../engine/registerTypes";
 import { providerName } from "../format";
 
-/** The providers whose storage Register sets up. */
-export type SetupProvider = Extract<StorageProvider, "google" | "amazon">;
-
-export const setupProviders: SetupProvider[] = ["google", "amazon"];
+export { type SetupProvider, setupProviders } from "../engine/registerTypes";
 
 /** How the steps at a provider are worded. */
 interface SetupWords {
@@ -29,7 +26,3 @@ export const setupWords: Record<SetupProvider, SetupWords> = {
     codeStart: "register-setup2-",
   },
 };
-
-export function wordsFor(provider: StorageProvider): SetupWords {
-  return provider === "amazon" ? setupWords.amazon : setupWords.google;
-}

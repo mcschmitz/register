@@ -64,19 +64,24 @@ fn the_owner_sees_who_they_can_be_then_opens_their_register_as_them() {
 }
 
 #[test]
-fn the_help_warns_that_a_setup_code_is_owner_access_before_one_is_asked_for() {
+fn the_help_warns_about_setup_codes_and_distinguishes_the_two_owner_access_modes() {
     let help = Command::new(env!("CARGO_BIN_EXE_register"))
         .args(["open-as-owner", "--help"])
         .output()
         .unwrap();
 
-    let help = text(&help);
+    let help = text(&help).split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("A setup code is your owner access"), "{help}");
     assert!(
         help.contains("Paste only a code you made yourself"),
         "{help}"
     );
     assert!(
-        help.contains("ends your owner access on every other computer"),
+        help.contains("By default the setup command ends owner access on all computers"),
+        "{help}"
+    );
+    assert!(
+        help.contains("--provider amazon --keep-others adds this computer and keeps owner access on the others"),
         "{help}"
     );
 }

@@ -11,7 +11,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use data_encoding::{BASE64, BASE64URL_NOPAD};
+use data_encoding::BASE64URL_NOPAD;
 use ulid::Ulid;
 
 pub use api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, User};
@@ -34,10 +34,7 @@ const SETUP_SCRIPT: &str = include_str!("../../../../../setup/amazon/setup.sh");
 /// One line for the owner to paste into [`CLOUD_SHELL_URL`]. It carries the setup script itself,
 /// so nothing is downloaded and the script always matches this version of the app.
 pub fn setup_command() -> String {
-    format!(
-        "bash -c \"$(echo {} | base64 -d)\" register-setup",
-        BASE64.encode(SETUP_SCRIPT.as_bytes())
-    )
+    super::setup_command(SETUP_SCRIPT)
 }
 
 /// The command for [`CLOUD_SHELL_URL`] that prints a setup code with fresh owner access to the
@@ -59,7 +56,8 @@ pub fn owner_access_command(mode: OwnerAccessMode, bucket: Option<&str>) -> Opti
 /// The option that names the computer the setup command gives owner access, encoded so that
 /// nothing of the name reaches the shell. `None` for a name Register would not accept.
 pub fn name_option(name: &str) -> Option<String> {
-    is_valid_name(name).then(|| format!("--name {}", name_tag(name)))
+    (name.len() <= NAME_MAX_BYTES && is_valid_name(name))
+        .then(|| format!("--name {}", BASE64URL_NOPAD.encode(name.as_bytes())))
 }
 
 /// The bucket names the setup makes: `register-` and lowercase letters and digits.
@@ -159,6 +157,41 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
         let path = self.owners_path();
         let users = self.api.group_users(&self.owners_group()).await?;
         Ok(users.into_iter().filter(|user| user.path == path).collect())
+    }
+
+    async fn list_or_clean_up_owner(
+        &self,
+        user: &User,
+        this_computer: bool,
+        now: Timestamp,
+    ) -> Result<bool, ApiError> {
+        match self.api.access_keys(&user.name).await {
+            Err(ApiError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+            Ok(keys) if !keys.is_empty() => return Ok(true),
+            Ok(_) => {}
+        }
+        let age = user.created.and_then(|created| now.since(created));
+        if this_computer || age.is_none_or(|age| age <= LEFTOVER_AGE) {
+            return Ok(false);
+        }
+
+        // Recheck before touching the group. Listing must never revoke a key.
+        let Ok(keys) = self.api.access_keys(&user.name).await else {
+            return Ok(false);
+        };
+        if !keys.is_empty() {
+            return Ok(true);
+        }
+        if self
+            .api
+            .remove_user_from_group(&self.owners_group(), &user.name)
+            .await
+            .is_ok()
+        {
+            let _ = self.api.delete_user(&user.name).await;
+        }
+        Ok(false)
     }
 
     fn member_policy(&self, account: &str) -> String {
@@ -276,8 +309,7 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
     }
 
     /// Asks IAM's policy simulator, which changes nothing, whether the key's own identity may
-    /// make a member with the member boundary, issue and delete its key, and put it into and take
-    /// it out of the members group. The simulator weighs the setup's conditions, so its answer is
+    /// invite, list and remove members. The simulator weighs the setup's conditions, so its answer is
     /// final; a key that may not ask it leaves the rights unconfirmed.
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
         let caller = self.api.caller().await?;
@@ -295,7 +327,10 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
         let boundary = self.member_policy(&caller.account);
         let questions = [
             ("iam:CreateUser", &member, Some(boundary.as_str())),
+            ("iam:TagUser", &member, None),
+            ("iam:ListUserTags", &member, None),
             ("iam:CreateAccessKey", &member, None),
+            ("iam:ListAccessKeys", &member, None),
             ("iam:DeleteAccessKey", &member, None),
             ("iam:DeleteUser", &member, None),
             ("iam:AddUserToGroup", &group, None),
@@ -361,26 +396,21 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
             .await?)
     }
 
-    /// Identities without a key are left over from a computer whose ending or adding stopped
-    /// part-way; they reach nothing, are never listed, and once old enough are removed.
     async fn owner_devices(&self) -> Result<OwnerDevices, ProvisionError> {
         let this = self.this_device(&self.api.caller().await?);
         let now = Timestamp::now();
         let mut devices = Vec::new();
         for user in self.owner_users().await? {
-            if absent_as_empty(self.api.access_keys(&user.name).await)?.is_empty() {
-                let old = (user.created).is_some_and(|created| {
-                    now.since(created).is_some_and(|age| age > LEFTOVER_AGE)
-                });
-                if old {
-                    // Best effort: it reaches nothing whether or not it goes now.
-                    let _ = self.remove_user(&user.name, &self.owners_group()).await;
-                }
+            let this_computer = this.as_deref() == Some(user.name.as_str());
+            if !self
+                .list_or_clean_up_owner(&user, this_computer, now)
+                .await?
+            {
                 continue;
             }
             let tags = absent_as_empty(self.api.user_tags(&user.name).await)?;
             devices.push(OwnerDevice {
-                this_computer: this.as_deref() == Some(user.name.as_str()),
+                this_computer,
                 name: name_of(&tags),
                 added: user.created,
                 id: user.name,

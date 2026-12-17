@@ -4206,6 +4206,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "process-wrap"
+version = "10.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89291549ac1d51b93677833a3de18d4ad0bc97b25cbea8a7b3dc5377c3990dab"
+dependencies = [
+ "indexmap 2.14.2",
+ "nix",
+ "windows",
+]
+
+[[package]]
 name = "proptest"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4491,7 +4502,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "register-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "register-core",
@@ -4504,7 +4515,7 @@ dependencies = [
 
 [[package]]
 name = "register-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "age",
  "async-trait",
@@ -4519,6 +4530,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "notify",
  "object_store",
+ "process-wrap",
  "proptest",
  "quick-xml 0.42.0",
  "rayon",
@@ -4536,7 +4548,7 @@ dependencies = [
 
 [[package]]
 name = "register-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "gethostname",

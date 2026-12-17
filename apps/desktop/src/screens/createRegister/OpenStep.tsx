@@ -1,5 +1,5 @@
 import { CircleAlert, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useEngine } from "../../engine/context";
 import type { StorageSetup } from "../../engine/registerTypes";
 import { Notice, errorMessage } from "../../ui/ui";
@@ -22,8 +22,30 @@ export function OpenStep({
 }) {
   const engine = useEngine();
   const [error, setError] = useState<unknown>(null);
+  const request = useRef(0);
   const [computer, setComputer] = useComputerName();
   const { name } = setupWords[provider];
+  useEffect(
+    () => () => {
+      request.current++;
+    },
+    [],
+  );
+
+  function open() {
+    setError(null);
+    const named = provider === "amazon" ? nameOrNull(computer) : null;
+    const current = ++request.current;
+    engine.openStorageSetup(provider, named).then(
+      (opened) => {
+        if (request.current === current) onOpened(opened);
+      },
+      (error: unknown) => {
+        if (request.current === current) setError(error);
+      },
+    );
+  }
+
   return (
     <>
       {provider === "google" ? (
@@ -64,6 +86,7 @@ export function OpenStep({
         <ComputerNameField
           value={computer}
           onChange={(changed) => {
+            request.current++;
             setComputer(changed);
             onOpened(null);
           }}
@@ -74,11 +97,7 @@ export function OpenStep({
           type="button"
           className={setup ? "button" : "button button-primary"}
           disabled={provider === "amazon" && !fitsStorage(computer)}
-          onClick={() => {
-            setError(null);
-            const named = provider === "amazon" ? nameOrNull(computer) : null;
-            engine.openStorageSetup(provider, named).then(onOpened, setError);
-          }}
+          onClick={open}
         >
           <ExternalLink aria-hidden size={18} />
           {setup ? "Open it again" : `Open ${name}`}

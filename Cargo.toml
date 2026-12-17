@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.97"
 license = "GPL-3.0-only"
@@ -25,6 +25,7 @@ keyring = "4"
 miniz_oxide = "0.9"
 notify = "9"
 object_store = { version = "0.14", features = ["aws", "azure", "gcp"] }
+process-wrap = { version = "10.0.2", default-features = false, features = ["std", "job-object", "process-group"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 quick-xml = { version = "0.42", features = ["serialize"] }
 rayon = "1"

@@ -156,6 +156,10 @@ impl From<Error> for Problem {
                 "invalid-name",
                 "Names can’t be empty or very long. Choose another name.".to_owned(),
             ),
+            E::InvalidComputerName => (
+                "invalid-name",
+                "Shorten this computer’s name or remove any control characters.".to_owned(),
+            ),
             E::NotOwner => (
                 "not-owner",
                 "Only the owner of the register can do this.".to_owned(),

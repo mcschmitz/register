@@ -27,18 +27,33 @@ export function OpenOwnRegister() {
   const { trial } = useAppInfo();
   const [details, setDetails] = useState<OwnedDetails | null>(null);
   const [done, setDone] = useState<OwnerAccessReplaced | null>(null);
-  const opened = useRef(false);
+  const active = useRef<{ id?: number } | null>(null);
 
-  // The engine holds the checked code until the register opens; leaving lets go of it.
   useEffect(
     () => () => {
-      if (!opened.current) void engine.forgetSetupCode();
+      const id = active.current?.id;
+      active.current = null;
+      if (id !== undefined) void engine.forgetOwnedCheck(id);
     },
     [engine],
   );
 
+  const check = async (code: string) => {
+    const attempt: { id?: number } = {};
+    active.current = attempt;
+    const id = await engine.beginOwnedCheck(code);
+    if (active.current !== attempt) {
+      void engine.forgetOwnedCheck(id);
+      return;
+    }
+    attempt.id = id;
+    const checked = await engine.checkOwnedSetupCode(id);
+    if (active.current === attempt) setDetails(checked);
+  };
+
   const onOpened = (result: OwnerAccessReplaced) => {
-    opened.current = true;
+    if (active.current?.id !== details?.checkId) return;
+    active.current = null;
     if (result.storageProblems.length > 0 || !result.membersConfirmed) {
       setDone(result);
       return;
@@ -64,12 +79,13 @@ export function OpenOwnRegister() {
             details={details}
             onOpened={onOpened}
             onAnotherCode={() => {
-              void engine.forgetSetupCode();
+              active.current = null;
+              void engine.forgetOwnedCheck(details.checkId);
               setDetails(null);
             }}
           />
         ) : (
-          <GetTheCode trial={trial} onChecked={setDetails} />
+          <GetTheCode trial={trial} checkCode={check} />
         )}
       </main>
     </>
@@ -143,10 +159,10 @@ export function Choices<T extends string>({
 
 function GetTheCode({
   trial,
-  onChecked,
+  checkCode,
 }: {
   trial: boolean;
-  onChecked: (details: OwnedDetails) => void;
+  checkCode: (code: string) => Promise<void>;
 }) {
   const engine = useEngine();
   const [provider, setProvider] = useState<SetupProvider>("google");
@@ -157,10 +173,9 @@ function GetTheCode({
 
   const check = () => {
     submit(
-      () => engine.checkOwnedSetupCode(code),
-      (checked) => {
+      () => checkCode(code),
+      () => {
         setCode("");
-        onChecked(checked);
       },
     );
   };
@@ -337,7 +352,7 @@ function ChooseAndOpen({
 
   const open = () => {
     if (!identity || !folder) return;
-    submit(() => engine.openAsOwner(identity, folder), onOpened);
+    submit(() => engine.openAsOwner(details.checkId, identity, folder), onOpened);
   };
 
   return (
@@ -361,7 +376,11 @@ function ChooseAndOpen({
         newName={newName}
         onNewName={setNewName}
       />
-      <FolderStep folder={folder} onChange={setFolder} />
+      <FolderStep
+        folder={folder}
+        onChange={setFolder}
+        needsPendingFolder={details.needsPendingFolder}
+      />
       {error !== null && (
         <Notice tone="problem" icon={CircleAlert}>
           {errorMessage(error)}
@@ -386,16 +405,19 @@ function ChooseAndOpen({
 function FolderStep({
   folder,
   onChange,
+  needsPendingFolder,
 }: {
   folder: string | null;
   onChange: (folder: string) => void;
+  needsPendingFolder: boolean;
 }) {
   return (
     <div className="step plain">
       <h2>Choose a folder on this computer</h2>
       <p className="muted">
-        Choose an empty folder or make a new one. Projects are downloaded into it when you want
-        them.
+        {needsPendingFolder
+          ? "This computer already has access. To finish opening the register, choose the same folder you chose last time."
+          : "Choose an empty folder or make a new one. Projects are downloaded into it when you want them."}
       </p>
       <FolderPicker folder={folder} onChange={onChange} />
     </div>

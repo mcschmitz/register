@@ -16,16 +16,81 @@ permissions:
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
+    env:
+      COVERAGE: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
+    outputs:
+      core: ${{ steps.badges.outputs.core }}
+      ui: ${{ steps.badges.outputs.ui }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --locked -p register-core --lib
+      - if: env.COVERAGE != 'true'
+        run: cargo test --locked -p register-core --lib
+      - name: Install cargo-llvm-cov
+        if: env.COVERAGE == 'true'
+        run: |
+          rustup component add llvm-tools-preview
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz -o cov.tgz
+          echo "d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482  cov.tgz" | sha256sum -c -
+          tar -xzf cov.tgz cargo-llvm-cov
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Test the core with coverage
+        if: env.COVERAGE == 'true'
+        env:
+          CARGO_LLVM_COV_TARGET_DIR: target
+        run: >-
+          cargo llvm-cov --locked -p register-core --lib --test owner_access --test two_members
+          --ignore-filename-regex '/fake\.rs$' --json --summary-only --output-path target/core-coverage.json
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @register/desktop test
+      - run: pnpm --filter @register/desktop test ${{ env.COVERAGE == 'true' && '--coverage' || '' }}
+      - name: Read line coverage
+        if: env.COVERAGE == 'true'
+        id: badges
+        shell: bash
+        run: node .github/coverage.mjs | tee -a "$GITHUB_OUTPUT"
+
+  publish-coverage:
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the two badge files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORE: ${{ needs.unit-tests.outputs.core }}
+          UI: ${{ needs.unit-tests.outputs.ui }}
+        run: |
+          set -euo pipefail
+          format=sha1
+          if [[ ${#GITHUB_SHA} == 64 ]]; then format=sha256; fi
+          git init -b coverage --object-format="$format"
+          git config credential.helper '!gh auth git-credential'
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code origin refs/heads/coverage > /dev/null; then
+            git fetch --depth=1 origin refs/heads/coverage
+            git reset --quiet --mixed FETCH_HEAD
+          fi
+          head=$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping coverage for a superseded revision."
+            exit 0
+          fi
+          printf '%s\n' "${CORE:?}" > core.json
+          printf '%s\n' "${UI:?}" > ui.json
+          git add core.json ui.json
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Update line coverage for $GITHUB_SHA"
+            git push origin HEAD:refs/heads/coverage
+          fi

@@ -20,5 +20,19 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["src/test/setup.ts"],
     testTimeout: 15_000,
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: [
+        "src/**/*.test.{ts,tsx}",
+        "src/**/*.d.ts",
+        "src/test/**",
+        "src/engine/mock/**",
+        "src/main.tsx",
+        "src/engine/tauri.ts",
+      ],
+      reporter: ["text-summary", "json-summary"],
+      reportsDirectory: "../../target/ui-coverage",
+    },
   },
 });

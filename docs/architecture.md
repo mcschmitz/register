@@ -1035,6 +1035,10 @@ The `emulators` integration test runs the same store against fake-gcs-server, Mi
 CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
 for pushes to `development` and `main`. Every pull request and every push to those branches runs
 the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
+On pushes to the default branch, the unit test workflow measures core and UI line coverage
+separately, including the offline owner access and two-member tests. Only the job that publishes
+the two [coverage summaries](../CONTRIBUTING.md#line-coverage) to the `coverage` branch has
+write access in that workflow.
 The full checks on Linux, macOS and Windows count passing offline setup tests for Amazon,
 Google and releases and fail if any group has none. The scripts run in temporary folders
 against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup tests,

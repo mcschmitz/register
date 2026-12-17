@@ -376,7 +376,11 @@ function ChooseAndOpen({
         newName={newName}
         onNewName={setNewName}
       />
-      <FolderStep folder={folder} onChange={setFolder} />
+      <FolderStep
+        folder={folder}
+        onChange={setFolder}
+        needsPendingFolder={details.needsPendingFolder}
+      />
       {error !== null && (
         <Notice tone="problem" icon={CircleAlert}>
           {errorMessage(error)}
@@ -401,16 +405,19 @@ function ChooseAndOpen({
 function FolderStep({
   folder,
   onChange,
+  needsPendingFolder,
 }: {
   folder: string | null;
   onChange: (folder: string) => void;
+  needsPendingFolder: boolean;
 }) {
   return (
     <div className="step plain">
       <h2>Choose a folder on this computer</h2>
       <p className="muted">
-        Choose an empty folder or make a new one. Projects are downloaded into it when you want
-        them.
+        {needsPendingFolder
+          ? "This computer already has access. To finish opening the register, choose the same folder you chose last time."
+          : "Choose an empty folder or make a new one. Projects are downloaded into it when you want them."}
       </p>
       <FolderPicker folder={folder} onChange={onChange} />
     </div>

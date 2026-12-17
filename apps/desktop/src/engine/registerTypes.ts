@@ -78,6 +78,7 @@ interface KnownIdentity {
  * what it found for `openAsOwner`. */
 export interface OwnedDetails {
   checkId: number;
+  needsPendingFolder: boolean;
   registerName: string;
   storage: Storage;
   /** Most recently shared first. */

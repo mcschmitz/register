@@ -421,6 +421,10 @@ Follow the advice for your provider above. On Amazon the command in step 3 ends 
 
 <img src="images/own.png" width="560" alt="A setup code checked: it opens Riverside Sessions as its owner, and asks who you are and which folder to use">
 
+If the app stopped while opening the register and it is missing from your list, choose
+**Open a register you own** again. Check the same setup code and choose the folder you chose
+last time. If this computer already saved the access, only the unfinished folder can be used.
+
 The register opens with every project not yet downloaded. Changes that were never shared from
 the lost computer are gone with it. If this computer already has the register, Register says in
 which folder; use it from there.

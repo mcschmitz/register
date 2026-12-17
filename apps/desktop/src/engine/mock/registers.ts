@@ -134,6 +134,7 @@ export class MockRegisters extends MockBase {
     this.pendingOwned = null;
     this.checkedOwned = {
       checkId,
+      needsPendingFolder: false,
       registerName: OWNED_REGISTER,
       storage,
       identities: [

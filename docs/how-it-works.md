@@ -160,6 +160,9 @@ flowchart TB
 - When opening a register on another computer, the app gives each check its own number. The
   window sends that number back with the chosen name and folder. If you start over, an earlier
   check can no longer change which register opens, even if it finishes last.
+- When opening a register, the app records the folder settings, saves access on the computer,
+  then confirms the folder. If it stops before confirmation, the same setup code can finish
+  opening that folder after a restart. Saved access for another register or person stays intact.
 
 ### On Google Cloud
 

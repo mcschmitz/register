@@ -924,6 +924,12 @@ another code, starting a new check and a successful open discard that check's co
 lookup cannot reinstate it, and discarding or finishing an earlier attempt cannot clear a
 newer one. A failed open keeps the result for retry only while that check is still current.
 Opening with a stale id asks the owner to check again before anything is written.
+Before the owner picks a folder, the desktop can show a preview when the keychain already
+holds exactly the access in the code. That preview can only finish an interrupted opening.
+After a restart the owner checks the same code and picks the original folder. It must still
+have a pending owner config for this location and register id, no confirmed config, and the
+same saved access. The engine checks the folder and saved access again after the storage
+checks, before writing. A different saved credential still blocks the preview.
 The app also refuses such a code for a register in its list,
 naming that folder, also one it cannot open for lack of access, which the engine alone cannot
 see since that folder's keychain entry is gone. An invite code the owner makes never reaches

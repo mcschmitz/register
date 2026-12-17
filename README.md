@@ -92,6 +92,7 @@ If you lose a computer or a setup code leaks, follow the
 [owner recovery steps for your provider](docs/user-guide.md#when-access-stops-working).
 On another computer, choose **Open a register you own**. Use only a code you made
 yourself in your own account. Check the name and storage shown before choosing a folder.
+If opening was interrupted, use the same setup code and choose the same folder to finish.
 
 With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
 computers have owner access. Choose **End…** next to one you no longer use.

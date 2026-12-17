@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use register_core::access::{AccessError, Keychain, KeychainEntry, RegisterConfig};
 use register_core::engine::{
     ActivityUpdate, Author, BucketProblem, Credential, Ended, Engine, MemberAccess, MemberId,
-    MemberRights, Provider, Provisioner, RemoteLocation, RemoteStore, Secret, StorageProvider,
-    TrashRetention, local,
+    MemberRights, Provider, Provisioner, RegisterId, RemoteLocation, RemoteStore, Secret,
+    StorageProvider, TrashRetention, local,
 };
 use register_core::provision::ProvisionError;
 use register_core::store::StoreError;
@@ -453,6 +454,95 @@ async fn opens_a_register_its_owner_has_elsewhere_as_the_person_they_chose() {
     assert!(opened.register.is_owner);
     assert!(matches!(&app.list()[..], [RegisterEntry::Open { .. }]));
     assert_eq!(again.kind, "setup-code-invalid");
+}
+
+#[tokio::test]
+async fn restarting_after_owner_access_was_saved_finishes_only_in_the_pending_folder() {
+    let home = TempDir::new().unwrap();
+    let storage = home.path().join("Band");
+    let old = computer(&storage, &home.path().join("old"));
+    let previous = picked(&old, home.path().join("previous"));
+    let band = old
+        .create("Band", "Mia", &previous, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    std::fs::create_dir(previous.join("Song")).unwrap();
+    std::fs::write(previous.join("Song/a.wav"), "a").unwrap();
+    old.get(band.id)
+        .unwrap()
+        .add("Song", "first", &|_| {})
+        .await
+        .unwrap();
+    let folder = home.path().join("Here");
+    let engine = Engine::new(
+        Arc::new(InterruptConfirmation {
+            keys: local::Keys(home.path().join("keys")),
+            folder: folder.clone(),
+        }),
+        Arc::new(local::Folder(storage.clone())),
+    );
+    let first = Registers::start(engine, true, &home.path().join("app")).unwrap();
+    let check = first.begin_owned_check("").unwrap();
+    let details = first.check_owned_setup_code(check).await.unwrap();
+    assert!(!details.needs_pending_folder);
+    let mia = IdentityChoice::Known { member: band.me.id };
+    picked(&first, folder.clone());
+    first
+        .open_as_owner(check, mia.clone(), &folder)
+        .await
+        .unwrap_err();
+    drop(first);
+    std::fs::remove_dir(RegisterConfig::path(&folder)).unwrap();
+    let pending = RegisterConfig::load_pending(&folder).unwrap().unwrap();
+
+    let restarted = computer(&storage, home.path());
+    assert!(restarted.list().is_empty());
+    let check = restarted.begin_owned_check("").unwrap();
+    let shown = restarted.check_owned_setup_code(check).await.unwrap();
+    assert!(shown.needs_pending_folder);
+    assert_eq!(shown.identities[0].member, band.me);
+    let other = picked(&restarted, home.path().join("Other"));
+    let refused = restarted
+        .open_as_owner(check, mia.clone(), &other)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, "already-on-this-computer");
+    assert!(!RegisterConfig::exists_in(&other).unwrap());
+    picked(&restarted, folder.clone());
+    let opened = restarted
+        .open_as_owner(shown.check_id, mia, &folder)
+        .await
+        .unwrap();
+    assert_eq!(opened.register.id, band.id);
+    assert_eq!(RegisterConfig::load(&folder).unwrap(), pending);
+    drop(restarted);
+
+    let again = computer(&storage, home.path());
+    assert!(
+        matches!(again.list().as_slice(), [RegisterEntry::Open { register }] if register.id == band.id && register.folder == folder)
+    );
+    again.members(band.id).await.unwrap();
+}
+
+struct InterruptConfirmation {
+    keys: local::Keys,
+    folder: PathBuf,
+}
+
+impl Keychain for InterruptConfirmation {
+    fn get(&self, id: RegisterId) -> Result<Option<KeychainEntry>, AccessError> {
+        self.keys.get(id)
+    }
+
+    fn set(&self, id: RegisterId, entry: &KeychainEntry) -> Result<(), AccessError> {
+        self.keys.set(id, entry)?;
+        std::fs::create_dir(RegisterConfig::path(&self.folder))?;
+        Ok(())
+    }
+
+    fn delete(&self, id: RegisterId) -> Result<(), AccessError> {
+        self.keys.delete(id)
+    }
 }
 
 #[tokio::test]

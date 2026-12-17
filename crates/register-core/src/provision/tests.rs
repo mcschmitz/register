@@ -1119,6 +1119,19 @@ async fn storage_without_a_register_or_with_a_newer_or_unreadable_one_is_refused
 }
 
 #[tokio::test]
+async fn a_preview_before_choosing_a_folder_refuses_different_saved_access() {
+    let lost = lost_computer().await;
+    let keychain = MemoryKeychain::default();
+    let register = lost_register(&lost.store).await;
+    let saved = KeychainEntry::of(&setup().credential);
+    keychain.set(register, &saved).unwrap();
+    let result =
+        before_choosing_folder(&replacement(), &lost.provisioner, &lost.store, &keychain).await;
+    assert!(matches!(result, Err(ProvisionError::AlreadyOnThisComputer)));
+    assert!(keychain.get(register).unwrap() == Some(saved));
+}
+
+#[tokio::test]
 async fn opening_again_finishes_an_attempt_that_stopped_after_saving_the_key() {
     let lost = lost_computer().await;
     let root = tempfile::tempdir().unwrap();

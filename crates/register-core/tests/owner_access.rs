@@ -206,7 +206,7 @@ fn amazon_setup(device: &str) -> OwnerSetup {
 }
 
 #[tokio::test]
-async fn an_ended_amazon_computer_is_offered_its_owner_access_back_without_ending_the_others() {
+async fn amazon_offers_both_owner_commands_and_accepts_replacement_access() {
     let (storage, files) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let engine = Engine::new(
         Arc::new(MemoryKeychain::default()),

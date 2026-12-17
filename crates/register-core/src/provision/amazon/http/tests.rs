@@ -200,17 +200,23 @@ fn the_simulator_allows_only_what_it_answered_as_allowed() {
 }
 
 #[test]
-fn a_request_form_encodes_paths_and_tags() {
-    assert_eq!(
-        form(
-            "CreateUser",
-            IAM_VERSION,
-            &[
-                ("Path", "/register-x/members/"),
-                ("Tags.member.1.Value", "w6TDtg")
-            ]
-        ),
-        "Action=CreateUser&Version=2010-05-08&Path=%2Fregister-x%2Fmembers%2F\
-         &Tags.member.1.Value=w6TDtg"
-    );
+fn creating_a_user_sends_the_members_path_boundary_and_numbered_tags() {
+    let user = NewUser {
+        name: "m-alex",
+        path: "/register-x/members/",
+        boundary: "arn:aws:iam::111122223333:policy/register-x/register-x-member-files",
+        tags: &[("register-name", "QWxleA"), ("team", "Mix + Edit")],
+    };
+    let body = create_user_form(&user);
+    let request = Url::parse(&format!("https://example.invalid/?{body}")).unwrap();
+    let fields: std::collections::HashMap<_, _> = request.query_pairs().collect();
+    assert_eq!(fields["Action"], "CreateUser");
+    assert_eq!(fields["Version"], IAM_VERSION);
+    assert_eq!(fields["UserName"], user.name);
+    assert_eq!(fields["Path"], user.path);
+    assert_eq!(fields["PermissionsBoundary"], user.boundary);
+    assert_eq!(fields["Tags.member.1.Key"], "register-name");
+    assert_eq!(fields["Tags.member.1.Value"], "QWxleA");
+    assert_eq!(fields["Tags.member.2.Key"], "team");
+    assert_eq!(fields["Tags.member.2.Value"], "Mix + Edit");
 }

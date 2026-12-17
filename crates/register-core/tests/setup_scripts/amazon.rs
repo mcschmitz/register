@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Output;
 
 use data_encoding::BASE64URL_NOPAD;
-use register_core::engine::{Credential, RemoteLocation};
+use register_core::engine::{Credential, RemoteLocation, Storage};
 
 use crate::stand_in;
 
@@ -465,70 +465,68 @@ fn adding_a_computer_keeps_the_others() {
     assert_eq!(users(state), expected);
 }
 
-#[test]
-fn without_a_bucket_the_owner_chooses_among_the_registers_of_the_account_and_confirms() {
+const DUO: &str = "register-duo4a1b2c3";
+const EMPTY: &str = "register-new4c3d4e5";
+
+fn mixed_storage() -> tempfile::TempDir {
     let state = fake_aws();
-    let state = state.path();
-    existing(state);
-    let duo = "register-duo4a1b2c3";
+    existing(state.path());
     fs::write(
-        state.join("buckets"),
-        format!("{duo}\nunrelated\n{BUCKET}\n"),
+        state.path().join("buckets"),
+        format!("{DUO}\nunrelated\n{EMPTY}\n{BUCKET}\n"),
     )
     .unwrap();
-    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
-
-    let declined = run(state, &["--replace-owner-access"], "2\nno\n");
-    let kept = users(state);
-    let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
-
-    assert!(!declined.status.success());
-    let said = String::from_utf8_lossy(&declined.stdout);
-    assert!(said.contains("\"Band\""), "{said}");
-    assert!(said.contains("every other computer"), "{said}");
-    assert_eq!(kept, ["m-member", "o-first", "o-second"]);
-    let (_, device) = printed(&chosen, state);
-    assert_eq!(users(state), ["m-member".to_owned(), device]);
-    let menu = String::from_utf8_lossy(&chosen.stderr);
-    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
-    assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
-    assert!(!menu.contains("unrelated"), "{menu}");
-    assert!(!menu.contains('\u{1b}'), "{menu}");
+    for bucket in [DUO, EMPTY] {
+        fs::write(
+            state.path().join("groups").join(format!("{bucket}-owners")),
+            "",
+        )
+        .unwrap();
+    }
+    state
 }
 
 #[test]
-fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_chooses() {
-    let state = fake_aws();
+fn declining_replacement_after_choosing_a_register_keeps_the_old_access() {
+    let state = mixed_storage();
     let state = state.path();
-    existing(state);
-    let (duo, new) = ("register-duo4a1b2c3", "register-new4c3d4e5");
-    fs::write(state.join("buckets"), format!("{duo}\n{new}\n{BUCKET}\n")).unwrap();
-    for bucket in [duo, new] {
-        fs::write(state.join("groups").join(format!("{bucket}-owners")), "").unwrap();
-    }
+
+    let declined = run(state, &["--replace-owner-access"], "2\nno\n");
+
+    assert!(!declined.status.success());
+    let said = String::from_utf8_lossy(&declined.stdout);
+    assert!(said.contains("\"Band\""));
+    assert!(said.contains("every other computer"));
+    assert!(!said.contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+}
+
+#[test]
+fn the_menu_offers_only_registers_and_replaces_access_for_the_confirmed_choice() {
+    let state = mixed_storage();
+    let state = state.path();
 
     let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
 
-    let (_, device) = printed(&chosen, state);
+    let (location, device) = printed(&chosen, state);
+    assert_eq!(Storage::of(&location).name, BUCKET);
     assert_eq!(users(state), ["m-member".to_owned(), device]);
     let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(!menu.contains("unrelated"), "{menu}");
+    assert!(!menu.contains('\u{1b}'), "{menu}");
     assert!(
-        menu.contains(&format!("{new} holds no register yet")),
+        menu.contains(&format!("{EMPTY} holds no register yet")),
         "{menu}"
     );
-    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
+    assert!(menu.contains(&format!("1) Duo[2J ({DUO})")), "{menu}");
     assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
     assert!(!menu.contains("\n3) "), "{menu}");
 }
 
 #[test]
 fn no_answer_to_which_register_changes_nothing() {
-    let state = fake_aws();
+    let state = mixed_storage();
     let state = state.path();
-    existing(state);
-    let duo = "register-duo4a1b2c3";
-    fs::write(state.join("buckets"), format!("{duo}\n{BUCKET}\n")).unwrap();
-    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
 
     let output = run(state, &["--replace-owner-access"], "");
 

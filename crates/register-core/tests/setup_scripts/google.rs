@@ -110,49 +110,45 @@ fn replacing_the_owner_key_leaves_one_new_key_on_a_working_account_and_can_be_re
     }
 }
 
-#[test]
-fn without_a_bucket_the_owner_chooses_among_the_registers_of_their_account_and_confirms() {
+fn mixed_storage() -> tempfile::TempDir {
     let state = fake_gcloud();
-    let state = state.path();
     fs::write(
-        state.join("projects"),
-        "register-duo-a1b2\nregister-unrelated\nregister-band-k3x9\n",
+        state.path().join("projects"),
+        "register-duo-a1b2\nregister-unrelated\nregister-new-c3d4\nregister-band-k3x9\n",
     )
     .unwrap();
-    fs::write(state.join("keys/older"), "").unwrap();
-
-    let declined = run_with(state, &["--replace-owner-key"], "2\nno\n");
-    let kept = keys(state);
-    let chosen = run_with(state, &["--replace-owner-key"], "2\nyes\n");
-
-    assert!(!declined.status.success());
-    let said = String::from_utf8_lossy(&declined.stdout);
-    assert!(said.contains("\"Band\""), "{said}");
-    assert!(said.contains("every other computer"), "{said}");
-    assert!(!said.contains("register-setup1-"), "{said}");
-    assert_eq!(kept, ["older"]);
-    assert_eq!(printed(&chosen), (BUCKET.to_owned(), "key0".to_owned()));
-    let menu = String::from_utf8_lossy(&chosen.stderr);
-    assert!(menu.contains("1) Duo[2J (register-duo-a1b2)"), "{menu}");
-    assert!(menu.contains("2) Band (register-band-k3x9)"), "{menu}");
-    assert!(!menu.contains("register-unrelated"), "{menu}");
-    assert!(!menu.contains('\u{1b}'), "{menu}");
+    fs::write(state.path().join("keys/older"), "").unwrap();
+    state
 }
 
 #[test]
-fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_chooses() {
-    let state = fake_gcloud();
+fn declining_replacement_after_choosing_a_register_keeps_the_old_access() {
+    let state = mixed_storage();
     let state = state.path();
-    fs::write(
-        state.join("projects"),
-        "register-duo-a1b2\nregister-new-c3d4\nregister-band-k3x9\n",
-    )
-    .unwrap();
+
+    let declined = run_with(state, &["--replace-owner-key"], "2\nno\n");
+
+    assert!(!declined.status.success());
+    let said = String::from_utf8_lossy(&declined.stdout);
+    assert!(said.contains("\"Band\""));
+    assert!(said.contains("every other computer"));
+    assert!(!said.contains("register-setup1-"));
+    assert_eq!(keys(state), ["older"]);
+}
+
+#[test]
+fn the_menu_offers_only_registers_and_replaces_access_for_the_confirmed_choice() {
+    let state = mixed_storage();
+    let state = state.path();
 
     let chosen = run_with(state, &["--replace-owner-key"], "2\nyes\n");
 
-    assert_eq!(printed(&chosen), (BUCKET.to_owned(), "key0".to_owned()));
+    let (bucket, key) = printed(&chosen);
+    assert_eq!(bucket, BUCKET);
+    assert!(key != "older" && keys(state) == [key]);
     let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(!menu.contains("register-unrelated"), "{menu}");
+    assert!(!menu.contains('\u{1b}'), "{menu}");
     assert!(
         menu.contains("register-new-c3d4 holds no register yet"),
         "{menu}"
@@ -164,14 +160,8 @@ fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_choos
 
 #[test]
 fn no_answer_to_which_register_changes_nothing() {
-    let state = fake_gcloud();
+    let state = mixed_storage();
     let state = state.path();
-    fs::write(
-        state.join("projects"),
-        "register-duo-a1b2\nregister-band-k3x9\n",
-    )
-    .unwrap();
-    fs::write(state.join("keys/older"), "").unwrap();
 
     let output = run_with(state, &["--replace-owner-key"], "");
 

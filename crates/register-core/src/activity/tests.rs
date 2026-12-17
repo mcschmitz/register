@@ -181,40 +181,18 @@ fn events_count_from_the_window_edge_and_work_starts_when_the_event_says() {
             state: ActivityState::Working { for_seconds },
         }),
     };
+    let older = listed("Kim", window + Duration::from_millis(1), 0);
     let at_the_edge = listed("Alex", window, 0);
     let inside = listed("Bo", window - Duration::from_millis(1), 90);
+    let started = inside.stored_at.saturating_sub(Duration::from_secs(90));
 
-    let activity = events::derive(&[at_the_edge, inside], now, window);
+    let activity = events::derive(&[older, at_the_edge, inside], now, window);
 
     let [bo] = &activity.projects[&project][..] else {
         panic!("only Bo should be working: {activity:?}");
     };
-    assert_eq!(bo.since.to_string(), "2026-12-09T18:53:30.251Z");
-}
-
-#[tokio::test]
-async fn activity_older_than_the_window_is_ignored() {
-    let store = RemoteStore::in_memory();
-    let (_dir, alex) = member("Alex", &store);
-    let project = ProjectId(Ulid::new());
-    let window = Settings::default().window;
-    events::write(
-        &store,
-        project,
-        alex.author(),
-        alex.device(),
-        ActivityState::Working { for_seconds: 0 },
-    )
-    .await
-    .unwrap();
-
-    let later = Timestamp::now()
-        .checked_add(window + Duration::from_secs(1))
-        .unwrap();
-    assert_eq!(
-        read(&store, later, window).await.unwrap(),
-        Activity::default()
-    );
+    assert_eq!(bo.member.name, "Bo");
+    assert_eq!(bo.since, started);
 }
 
 #[tokio::test]

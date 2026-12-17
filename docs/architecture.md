@@ -835,9 +835,10 @@ and the key must be a long-term one (`AKIA…`).
 Inviting creates the user with its boundary and name, adds it to the members group (retrying
 while IAM does not see a user created moments ago yet) and issues its key; when that fails, the
 user is removed again. Listing reads the members group, so it never sees other users in the
-account. Removing deletes the member's keys first, so access ends at the first step, then takes
-the user out of the group and deletes it; doing it again finishes a removal that stopped part
-way. The app reaches IAM, STS and the bucket's settings with requests signed by `object_store`'s
+account. Removal deletes the member's keys first, then takes the user out of the group and
+deletes it. A retry can finish an interrupted removal. S3 can continue serving reads on an
+open connection for more than a minute while the change propagates. The app reaches IAM,
+STS and the bucket's settings with requests signed by `object_store`'s
 own signer, and keeps only the error code of Amazon's answers, whose messages name the account.
 
 The owner pastes one command into AWS CloudShell (`console.aws.amazon.com/cloudshell`), signed in
@@ -1043,9 +1044,15 @@ The full checks on Linux, macOS and Windows count passing offline setup tests fo
 Google and releases and fail if any group has none. The scripts run in temporary folders
 against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup tests,
 which send SIGHUP during bucket, user and key creation.
-The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
-It checks the contract and member provisioning, including a member deleting
-(see `setup/google/README.md`).
+The [Cloud storage workflow](cloud-tests.md) runs the shared storage contract and member
+provisioning on dedicated Google Cloud and Amazon buckets. It runs on pushes to `main` and
+by hand. When test storage is configured, a release checks the result for the tagged commit
+on `main` without starting another run. Only the prebuilt CLI test gets the
+provider's setup code. It runs two people through the command parser and commands, each with
+a separate temporary folder and in-memory keychain. The provider handles the real requests.
+Tests use one member per run and keep their files under `register-ci/`, including the member ID
+recorded before provisioning. Runs for a provider take turns and clean up before and after each
+run. A plain `cargo test` runs the CLI scenario against local storage and skips the live tests.
 
 ## Not in the first release
 

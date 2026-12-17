@@ -44,17 +44,20 @@ To release:
    `cargo check` update `Cargo.lock`); in `CHANGELOG.md` rename `Unreleased` to the version with
    today's date, start a new empty `Unreleased` above it and update the links at the bottom.
    Promote it to `main`.
-2. Tag the release commit on `main` `v<version>` and push the tag:
+2. Wait for [Cloud storage](cloud-tests.md) to pass on the release commit after the merge to
+   `main`. Check both providers for skips. A missing test secret skips that provider with a
+   notice. Once the full checks also pass, tag that commit `v<version>` and push the tag with
    `git tag v0.2.0 && git push origin v0.2.0`.
-3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS
-   disk image and the Windows installer, and publishes a release with them, with this version's
-   section of `CHANGELOG.md` as its notes. With updates enabled, it attaches the signed update
-   files and `latest.json` to the release. An optional Google Cloud bucket also gets a download page.
+3. **Desktop app** checks that the tag matches the version and points to a commit on `main`.
+   When either provider is configured, it requires the latest **Cloud storage** run on `main`
+   for that commit to have passed each configured provider’s test. If you tagged early,
+   rerun **Desktop app** after the tests pass. The workflow builds the macOS disk image and
+   the Windows installer and publishes them with this version's section of `CHANGELOG.md`
+   as release notes. With updates enabled, it attaches the signed update files and
+   `latest.json` to the release. An optional Google Cloud bucket also gets a download page.
 
-Push the tag only for a commit on `main` whose full checks passed. Copies configured for
-updates see a release on their next check after the update files are published. The workflow checks
-that the tag points to a commit on `main`. The owner checks that the tests passed. To take a
-bad release back from a Google Cloud bucket, see "Taking a release back".
+Copies configured for updates see a release on their next check after the update files are
+published. To take a bad release back from a Google Cloud bucket, see "Taking a release back".
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
 the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With

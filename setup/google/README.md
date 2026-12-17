@@ -86,33 +86,8 @@ before the script did it, see "Recovery" in `docs/threat-model.md`.
 
 ## Testing against a real bucket
 
-The `Google Cloud` workflow (`.github/workflows/google-cloud.yml`, started by hand) runs
-`crates/register-core/tests/google_cloud.rs`. It needs three repository secrets:
-
-| Secret | Value |
-| --- | --- |
-| `REGISTER_TEST_GCS_BUCKET` | the bucket name `setup.sh` created, e.g. `register-k3x9q2mz` |
-| `REGISTER_TEST_GCS_OWNER_KEY` | the admin key file (JSON) of that bucket |
-| `REGISTER_TEST_GCS_MEMBER_KEY` | a member key file (JSON) for the same bucket |
-
-To make them, run the script in your own Cloud Shell and keep the key instead of the code:
-
-```bash
-bash setup.sh us-central1                     # note the project and bucket it prints
-project=register-...; bucket=register-...
-gcloud iam service-accounts keys create owner.json \
-  --iam-account="register-admin@$project.iam.gserviceaccount.com"
-gcloud iam service-accounts create m-ci-member --project="$project" --display-name="CI member"
-gcloud storage buckets add-iam-policy-binding "gs://$bucket" \
-  --role="projects/$project/roles/registerMemberFiles" \
-  --member="serviceAccount:m-ci-member@$project.iam.gserviceaccount.com"
-gcloud iam service-accounts keys create member.json \
-  --iam-account="m-ci-member@$project.iam.gserviceaccount.com"
-```
-
-Paste each file's content into its secret, then delete both files. The test writes under a fresh
-random prefix each run and leaves its objects behind, apart from the ones it checks a member can
-delete; it also creates and deletes one member service account.
+The [cloud tests](../../docs/cloud-tests.md) use the setup code for a dedicated test bucket
+in `REGISTER_TEST_GOOGLE_SETUP`. Each run creates and removes its own member account.
 
 ## Manual checklist
 
@@ -129,8 +104,8 @@ Run once with a fresh personal Google account, then with an account that has no 
 - [ ] Publishing on top of a version that already exists reports a conflict, not an access error.
 - [ ] A project in the trash disappears from every member's list once its time there has run out,
       with only a member's app running, and nothing is left under its `blobs/<project id>/`.
-- [ ] Revoking the member stops their access within about ten minutes and removes them from the
-      member list.
+- [ ] Revoking the member removes the service account and its key. Check that access stops
+      within an hour.
 - [ ] In the console, the admin service account holds no role outside the project.
 - [ ] With the owner key, creating a key for `register-admin` itself, uploading one and deleting
       the account are refused in every way of naming the account (address or number, under

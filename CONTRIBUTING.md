@@ -72,10 +72,9 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
   Before a release, try the name rules on real disks: names that differ only by case or accent
   encoding on case-insensitive APFS and HFS+, and a register folder reached through its Windows
   short name (`REGIST~1`), must be reported or refused.
-- The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite, and the
-  manually started `Google Cloud` workflow against a real bucket (see
-  [setup/google/README.md](setup/google/README.md#testing-against-a-real-bucket)). A plain
-  `cargo test` skips both.
+- The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite.
+  The [cloud tests](docs/cloud-tests.md) use dedicated Google Cloud and Amazon buckets.
+  A plain `cargo test` skips both suites and runs the two-person CLI scenario locally.
 
 ### Line coverage
 

@@ -31,7 +31,7 @@ pub(super) async fn list(register: &Register, out: &Out) -> Outcome {
 
 pub(super) async fn watch(register: &Register, out: &Out) {
     let (monitor, _control) = register.monitor(engine::Settings::default());
-    let json = out.json;
+    let json = matches!(out, Out::Json);
     monitor
         .run(move |update| match json {
             true => println!("{}", json!(update)),

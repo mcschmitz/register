@@ -6,8 +6,11 @@ use serde_json::json;
 
 use crate::text::{access_notes, problem_texts, size, to_text, warning_text};
 
-pub(super) struct Out {
-    pub(super) json: bool,
+pub(super) enum Out {
+    Text,
+    Json,
+    #[cfg(test)]
+    Capture(Mutex<serde_json::Value>),
 }
 
 impl Out {
@@ -65,7 +68,12 @@ impl Out {
     }
 
     pub(super) fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
-        if self.json {
+        #[cfg(test)]
+        if let Self::Capture(result) = self {
+            *result.lock().unwrap() = serde_json::to_value(value).unwrap();
+            return;
+        }
+        if matches!(self, Self::Json) {
             match serde_json::to_string_pretty(value) {
                 Ok(json) => println!("{json}"),
                 Err(e) => eprintln!("register: the result could not be written as JSON: {e}"),
@@ -79,7 +87,7 @@ impl Out {
     }
 
     pub(super) fn warn(&self, warnings: &[Warning]) {
-        if !self.json {
+        if matches!(self, Self::Text) {
             for warning in warnings {
                 eprintln!("warning: {}", warning_text(warning));
             }
@@ -87,7 +95,7 @@ impl Out {
     }
 
     pub(super) fn progress(&self, progress: engine::Progress) {
-        if !self.json {
+        if matches!(self, Self::Text) {
             eprintln!(
                 "{}: {} of {} files, {} of {}",
                 to_text(&progress.phase),

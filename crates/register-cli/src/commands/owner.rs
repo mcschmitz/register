@@ -3,7 +3,7 @@ use std::io::{IsTerminal, Write};
 use register_core::engine::{self, Engine, Error, OwnerSetup, Register, local};
 use serde_json::json;
 
-use super::{passphrase, read_input};
+use super::read_input;
 use crate::args::{Cli, Invite, OpenAsOwner, ReplaceOwnerAccess};
 use crate::out::Out;
 use crate::text::{OWN_SETUP_CODE_ONLY, devices_text, others_after};
@@ -122,13 +122,18 @@ impl OpenAsOwner {
 }
 
 impl Invite {
-    pub(super) async fn run(&self, register: &Register, out: &Out) -> Outcome {
+    pub(super) async fn run(
+        &self,
+        register: &Register,
+        out: &Out,
+        passphrase: Option<&engine::Secret>,
+    ) -> Outcome {
         let Self { name, file } = self;
         let shown = file
             .to_str()
             .ok_or_else(|| Failure("the file name must be plain text (UTF-8)".into()))?;
         let mut target = create_private(file)?;
-        let (member, code) = match register.invite_member(name, passphrase().as_ref()).await {
+        let (member, code) = match register.invite_member(name, passphrase).await {
             Ok(made) => made,
             Err(error) => {
                 drop(target);

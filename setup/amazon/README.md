@@ -114,6 +114,12 @@ the name of the member whose key did it. Changes to users, keys, groups and the 
 settings are in CloudTrail's event history for 90 days at no charge (CloudTrail, Event history,
 in the console).
 
+## Testing against a real bucket
+
+The [cloud tests](../../docs/cloud-tests.md) use the setup code for a dedicated test bucket
+in `REGISTER_TEST_AMAZON_SETUP`. Each run creates and removes its own member and checks the
+owner computer list.
+
 ## Manual checklist
 
 Run once with an account on the paid plan, then with one on the free plan:
@@ -129,8 +135,9 @@ Run once with an account on the paid plan, then with one on the free plan:
 - [ ] Publishing on top of a version that already exists reports a conflict, not an access error.
 - [ ] A project in the trash disappears from every member's list once its time there has run out,
       with only a member's app running, and nothing current is left under its `blobs/<project id>/`.
-- [ ] Revoking the member stops their access within a minute and removes them from the member
-      list and the account's IAM users.
+- [ ] Within a minute of revoking the member, a new command with their key is refused.
+      Check that they are gone from the member list and the account's IAM users. An open
+      connection can still read files for longer.
 - [ ] `--add-device` gives a second computer owner access while the first keeps it.
 - [ ] `register devices` on either computer lists both, with the name given in `--name`, and
       marks the computer it runs on.

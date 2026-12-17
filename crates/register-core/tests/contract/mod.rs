@@ -1,10 +1,7 @@
 //! The remote store's contract, shared by the emulator and real-bucket tests.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use object_store::ObjectStore;
-use object_store::path::Path;
 use register_core::model::{ContentHash, ProjectId};
 use register_core::store::{CreateOutcome, RemoteStore, StoreError, Transferred, Uploaded, keys};
 use ulid::Ulid;
@@ -12,14 +9,7 @@ use ulid::Ulid;
 const ABOVE_MULTIPART_THRESHOLD: usize = 40 * 1024 * 1024;
 pub const SONG: ProjectId = ProjectId(Ulid::nil());
 
-pub fn fresh_register(bucket: &Arc<dyn ObjectStore>) -> (RemoteStore, Path) {
-    let prefix = Ulid::new().to_string();
-    let store = RemoteStore::new(bucket.clone(), &prefix).unwrap();
-    (store, Path::from(prefix))
-}
-
-pub async fn create_if_absent_keeps_the_first_write(bucket: Arc<dyn ObjectStore>) {
-    let (store, _) = fresh_register(&bucket);
+pub async fn create_if_absent_keeps_the_first_write(store: &RemoteStore) {
     let key = keys::register();
 
     assert_eq!(
@@ -61,8 +51,7 @@ pub async fn assert_listing(store: &RemoteStore, first: ProjectId, second: Proje
     assert_eq!(listed, expected);
 }
 
-pub async fn listing_returns_one_level(bucket: Arc<dyn ObjectStore>) {
-    let (store, _) = fresh_register(&bucket);
+pub async fn listing_returns_one_level(store: &RemoteStore) {
     let (first, second) = (ProjectId(Ulid::new()), ProjectId(Ulid::new()));
     for number in [3, 1, 2] {
         store
@@ -75,11 +64,10 @@ pub async fn listing_returns_one_level(bucket: Arc<dyn ObjectStore>) {
         .await
         .unwrap();
 
-    assert_listing(&store, first, second).await;
+    assert_listing(store, first, second).await;
 }
 
-pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn ObjectStore>) {
-    let (store, _) = fresh_register(&bucket);
+pub async fn blob_above_the_multipart_threshold_round_trips(store: &RemoteStore) {
     let work = tempfile::tempdir().unwrap();
     let content: Vec<u8> = (0..ABOVE_MULTIPART_THRESHOLD)
         .map(|i| (i % 251) as u8)
@@ -117,12 +105,7 @@ pub async fn blob_above_the_multipart_threshold_round_trips(bucket: Arc<dyn Obje
 }
 
 /// A register the owner has written to and the member can read and add to.
-pub async fn register_shared_with_member(
-    owner: Arc<dyn ObjectStore>,
-    member: &Arc<dyn ObjectStore>,
-) -> (RemoteStore, RemoteStore, Path) {
-    let (owner_store, prefix) = fresh_register(&owner);
-    let member_store = RemoteStore::new(member.clone(), prefix.as_ref()).unwrap();
+pub async fn register_shared_with_member(owner_store: &RemoteStore, member_store: &RemoteStore) {
     let key = keys::register();
 
     owner_store.create_json(&key, &"owner").await.unwrap();
@@ -135,12 +118,11 @@ pub async fn register_shared_with_member(
         member_store.create_json(&added, &1).await.unwrap(),
         CreateOutcome::Created
     );
-    (owner_store, member_store, prefix.join(key.as_ref()))
 }
 
 /// Members' apps erase what nobody needs any more, including what others wrote.
-pub async fn member_can_delete(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
-    let (owner_store, member_store, _) = register_shared_with_member(owner, &member).await;
+pub async fn member_can_delete(owner_store: &RemoteStore, member_store: &RemoteStore) {
+    register_shared_with_member(owner_store, member_store).await;
 
     member_store.delete(&keys::register()).await.unwrap();
     member_store.delete(&keys::register()).await.unwrap();

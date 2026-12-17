@@ -30,6 +30,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 - On Amazon Web Services, opening **Your computers as owner** or running `register devices`
   could end a computer's access if Amazon showed its key only on a second check. Listing
   computers no longer deletes keys.
+- When you open a register you own or replace owner access, Register now catches missing
+  permission to save or read people's names or find their keys on Amazon Web Services.
 
 ## [0.3.0] - 2026-12-17
 

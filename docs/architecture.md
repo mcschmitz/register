@@ -637,8 +637,9 @@ creating keys) does not, since Google's answer may leave such a right out, and n
 question that gets no answer (the API is off, the request fails): the old credential may be gone,
 so refusing would leave the owner without access. The key is then accepted and the app says that
 member management could not be confirmed. On Amazon the app asks IAM's policy simulator, which
-changes nothing, whether the key's own user may make a member with the member boundary, issue and
-delete its keys, delete it, and put it into, take it out of and list the members group. The
+changes nothing, whether the key's own user may create a member with the member boundary,
+set and read its name tag, issue, list and delete its keys, delete the user, and put it into,
+take it out of and list the members group. The
 simulator weighs the setup's conditions, so a refusal there refuses the code; a key that may not
 ask the simulator at all is accepted with member management unconfirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry

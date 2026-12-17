@@ -183,26 +183,52 @@ async fn member_management_is_confirmed_by_the_simulator_with_the_member_boundar
     assert_eq!(rights, MemberRights::Confirmed);
     let asked = provisioner.api.state().asked.clone();
     let boundary = format!("arn:aws:iam::{ACCOUNT}:policy/{BUCKET}/{BUCKET}-member-files");
-    assert!(asked.contains(&(
-        "iam:CreateUser".into(),
-        format!("arn:aws:iam::{ACCOUNT}:user/{BUCKET}/members/m-check"),
-        Some(boundary),
-    )));
-    assert!(asked.contains(&(
-        "iam:AddUserToGroup".into(),
-        format!("arn:aws:iam::{ACCOUNT}:group/{BUCKET}/{MEMBERS}"),
-        None,
-    )));
+    let member = format!("arn:aws:iam::{ACCOUNT}:user/{BUCKET}/members/m-check");
+    let group = format!("arn:aws:iam::{ACCOUNT}:group/{BUCKET}/{MEMBERS}");
+    assert!(asked.contains(&("iam:CreateUser".into(), member.clone(), Some(boundary))));
+    for action in [
+        "iam:TagUser",
+        "iam:ListUserTags",
+        "iam:CreateAccessKey",
+        "iam:ListAccessKeys",
+        "iam:DeleteAccessKey",
+        "iam:DeleteUser",
+    ] {
+        assert!(
+            asked.contains(&(action.into(), member.clone(), None)),
+            "{action}"
+        );
+    }
+    for action in [
+        "iam:AddUserToGroup",
+        "iam:RemoveUserFromGroup",
+        "iam:GetGroup",
+    ] {
+        assert!(
+            asked.contains(&(action.into(), group.clone(), None)),
+            "{action}"
+        );
+    }
 }
 
 #[tokio::test]
 async fn a_right_the_simulator_denies_refuses_member_management() {
-    let amazon = FakeAmazon::default();
-    amazon.state().withheld = vec!["iam:CreateAccessKey"];
+    for action in [
+        "iam:CreateAccessKey",
+        "iam:TagUser",
+        "iam:ListUserTags",
+        "iam:ListAccessKeys",
+    ] {
+        let amazon = FakeAmazon::default();
+        amazon.state().withheld = vec![action];
 
-    let refused = provisioner(amazon).check_member_management().await;
+        let refused = provisioner(amazon).check_member_management().await;
 
-    assert!(matches!(refused, Err(ProvisionError::PermissionDenied)));
+        assert!(
+            matches!(refused, Err(ProvisionError::PermissionDenied)),
+            "{action}"
+        );
+    }
 }
 
 #[tokio::test]

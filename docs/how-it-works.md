@@ -191,6 +191,9 @@ app shows it, as it does for Google Cloud.
   computer has no keys, Register can clean up its unfinished setup or removal once the
   computer has been on the account for more than ten minutes.
 - Each member is a user in the members group, whose key can only work with files.
+- When opening a register as owner or replacing owner access, Register asks Amazon whether
+  the new key can invite, list and remove people. That includes saving and reading their names
+  and finding their keys to end access. The check changes nothing.
 - Nothing records which member changed a file; deleted files can still be brought back. Owner
   steps, costs and how to bring files back are in
   [setup/amazon/README.md](../setup/amazon/README.md); the exact permissions are in

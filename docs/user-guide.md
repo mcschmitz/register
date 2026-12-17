@@ -387,6 +387,10 @@ you still trust all the others. Run the command Register shows in your provider'
 Only paste a setup code you made yourself in your own account. Your projects and members
 stay as they are.
 
+When you replace owner access or open a register you own, Register checks that you can invite
+people, see their names and remove their access. If Amazon explicitly denies permission for
+any of these steps, Register refuses the new code.
+
 If Register says the provider couldn't confirm that you can add and remove people, your
 new access is still saved. To check it, invite someone temporary, keep the invite code to
 yourself, then remove them. If this keeps failing, check the permissions on the account.

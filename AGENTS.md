@@ -45,11 +45,11 @@ moon toolchain plugins.
 - Keep prompts, transcripts, session links and private discussions out of tracked files,
   commit messages, pull requests, issues and comments. Check generated text and screenshots
   before sharing. AI attribution is welcome without a session link.
-- Every pull request runs the core and UI unit tests on Ubuntu when opened, reopened or
-  updated with new commits. Pull requests targeting `main` also run full Linux, macOS and
-  Windows checks and the storage emulator suite on Linux. Pushes to `development` and `main`
-  run the unit tests, and the full checks too while the repository is public (they are skipped
-  while it is private, since macOS and Windows minutes cost money then).
+- Every pull request runs the core and UI unit tests and offline CLI tests on Ubuntu when
+  opened, reopened or updated with new commits. Pull requests targeting `main` also run full
+  Linux, macOS and Windows checks and the storage emulator suite on Linux. Pushes to
+  `development` and `main` repeat the fast tests and, while the repository is public, the full
+  checks. The latter are skipped on private repository pushes to save macOS and Windows minutes.
   Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
   that already contains this manual trigger. Each platform's checks stop after 45 minutes.
   Code touching paths, file metadata or the keychain must work on all three, and so must the

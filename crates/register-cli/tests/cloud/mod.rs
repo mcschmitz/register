@@ -259,25 +259,24 @@ async fn two_people_on_the_command_line() {
     scenario(home.path(), Arc::new(provider), None).await;
 }
 
-async fn real(provider: StorageProvider) {
-    let code = std::env::var("REGISTER_TEST_SETUP").unwrap_or_default();
-    if code.is_empty() {
-        eprintln!(
-            "Skipping {} because the test setup code is unavailable",
-            provider.plain_name()
-        );
-        return;
-    }
+async fn real(provider: StorageProvider) -> Result<(), &'static str> {
     // A provider error can quote request details. Report only the stage and source location.
     std::panic::set_hook(Box::new(|panic| {
         if let Some(location) = panic.location() {
             eprintln!("Check failed at {location}");
         }
     }));
-    let code = Secret::new(code);
     eprintln!("Checking the test setup code for {}", provider.plain_name());
-    let setup = OwnerSetup::parse(code.expose()).unwrap();
-    assert_eq!(Storage::of(&setup.location).provider, provider);
+    let code = std::env::var("REGISTER_TEST_SETUP")
+        .ok()
+        .filter(|code| !code.trim().is_empty())
+        .map(Secret::new)
+        .ok_or("REGISTER_TEST_SETUP is missing, empty or not valid UTF-8")?;
+    let setup = OwnerSetup::parse(code.expose())
+        .map_err(|_| "REGISTER_TEST_SETUP is not a valid setup code")?;
+    if Storage::of(&setup.location).provider != provider {
+        return Err("REGISTER_TEST_SETUP is for a different provider");
+    }
     let bucket = bucket::TestBucket::new(&setup).await;
     let owner = Cloud
         .provisioner(&setup.location, &setup.credential)
@@ -305,16 +304,33 @@ async fn real(provider: StorageProvider) {
     eprintln!("Clearing the test files and any unfinished invitation");
     bucket.clear(&*owner).await;
     assert!(result.is_ok());
+    Ok(())
 }
 
 #[tokio::test]
 #[ignore = "needs dedicated Google Cloud test storage"]
-async fn google_cloud() {
-    real(StorageProvider::Google).await;
+async fn google_cloud() -> Result<(), &'static str> {
+    real(StorageProvider::Google).await
 }
 
 #[tokio::test]
 #[ignore = "needs dedicated Amazon S3 test storage"]
-async fn amazon() {
-    real(StorageProvider::Amazon).await;
+async fn amazon() -> Result<(), &'static str> {
+    real(StorageProvider::Amazon).await
+}
+
+#[test]
+fn live_tests_fail_without_setup() {
+    for test in ["cloud::google_cloud", "cloud::amazon"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", test, "--nocapture"])
+            .env_remove("REGISTER_TEST_SETUP")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{test} passed without setup");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("REGISTER_TEST_SETUP"),
+            "{test} did not report the missing setup code"
+        );
+    }
 }

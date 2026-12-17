@@ -74,7 +74,9 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
   short name (`REGIST~1`), must be reported or refused.
 - The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite.
   The [cloud tests](docs/cloud-tests.md) use dedicated Google Cloud and Amazon buckets.
-  A plain `cargo test` skips both suites and runs the two-person CLI scenario locally.
+  A plain `cargo test` skips both suites. Run `cargo test --locked -p register-cli --bin register`
+  for the two-person CLI scenario, both interrupted-run recovery cases and the missing setup
+  check. These tests need no secrets or network storage.
 
 ### Line coverage
 
@@ -165,10 +167,10 @@ Inspect the behaviour each test protects before combining cases with similar cod
   affects (see [Screenshots](#screenshots)).
 - A change people will notice adds a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), in
   plain words, under the heading that fits (Added, Changed, Deprecated, Removed, Fixed, Security).
-- Every pull request runs the engine and window unit tests on Ubuntu. Pull requests into `main`
-  also run the full checks on Linux, macOS and Windows and the storage emulators. Every push to
-  `development` and `main` runs the unit tests again, and the full checks too while the
-  repository is public; the CI badge in the README shows the full checks on
+- Every pull request runs the engine and window unit tests and the offline CLI tests on Ubuntu.
+  Pull requests into `main` also run the full checks on Linux, macOS and Windows and the storage
+  emulators. Every push to `development` and `main` repeats the fast tests and, while the
+  repository is public, the full checks. The CI badge in the README shows the full checks on
   `development`.
 - Releases and their signing and update setup are described in [docs/releasing.md](docs/releasing.md).
 

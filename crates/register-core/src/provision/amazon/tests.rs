@@ -383,7 +383,7 @@ async fn listing_keeps_a_computer_whose_key_appears_on_the_second_read() {
     let state = provisioner.api.state();
     assert_eq!(state.removal_attempts, 0);
     assert!(state.groups[OWNERS].contains("o-laptop"));
-    assert!(listed.devices.is_empty());
+    assert_eq!(listed.devices[0].id, "o-laptop");
 }
 
 #[tokio::test]

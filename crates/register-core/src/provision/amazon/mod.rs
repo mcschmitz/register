@@ -161,15 +161,38 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
         Ok(users.into_iter().filter(|user| user.path == path).collect())
     }
 
-    async fn clean_up_keyless_owner(&self, user: &str) -> Result<(), ApiError> {
-        // Recheck before touching the group. Listing must never revoke a key.
-        if self.api.access_keys(user).await?.is_empty() {
-            self.api
-                .remove_user_from_group(&self.owners_group(), user)
-                .await?;
-            self.api.delete_user(user).await?;
+    async fn list_or_clean_up_owner(
+        &self,
+        user: &User,
+        this_computer: bool,
+        now: Timestamp,
+    ) -> Result<bool, ApiError> {
+        match self.api.access_keys(&user.name).await {
+            Err(ApiError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+            Ok(keys) if !keys.is_empty() => return Ok(true),
+            Ok(_) => {}
         }
-        Ok(())
+        let age = user.created.and_then(|created| now.since(created));
+        if this_computer || age.is_none_or(|age| age <= LEFTOVER_AGE) {
+            return Ok(false);
+        }
+
+        // Recheck before touching the group. Listing must never revoke a key.
+        if let Ok(keys) = self.api.access_keys(&user.name).await {
+            if !keys.is_empty() {
+                return Ok(true);
+            }
+            if self
+                .api
+                .remove_user_from_group(&self.owners_group(), &user.name)
+                .await
+                .is_ok()
+            {
+                let _ = self.api.delete_user(&user.name).await;
+            }
+        }
+        Ok(false)
     }
 
     fn member_policy(&self, account: &str) -> String {
@@ -378,15 +401,10 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
         let mut devices = Vec::new();
         for user in self.owner_users().await? {
             let this_computer = this.as_deref() == Some(user.name.as_str());
-            let keys = match self.api.access_keys(&user.name).await {
-                Err(ApiError::NotFound) => continue,
-                result => result?,
-            };
-            if keys.is_empty() {
-                let age = user.created.and_then(|created| now.since(created));
-                if !this_computer && age.is_some_and(|age| age > LEFTOVER_AGE) {
-                    let _ = self.clean_up_keyless_owner(&user.name).await;
-                }
+            if !self
+                .list_or_clean_up_owner(&user, this_computer, now)
+                .await?
+            {
                 continue;
             }
             let tags = absent_as_empty(self.api.user_tags(&user.name).await)?;

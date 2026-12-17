@@ -883,7 +883,7 @@ system gives this computer (its host name, without `.local`) as the name the set
 gives the storage; the owner can change or clear it.
 
 The window reaches the engine only through the Tauri commands in
-`apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
+`apps/desktop/src-tauri/src/commands/`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new
 register's folder must have been picked in the native folder dialog, and the file manager is only
 asked to show folders the app hands out: an open register's folder, a project folder directly in

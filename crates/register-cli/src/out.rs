@@ -10,10 +10,18 @@ pub(super) enum Out {
     Text,
     Json,
     #[cfg(test)]
-    Capture(Mutex<serde_json::Value>),
+    Capture(std::sync::OnceLock<serde_json::Value>),
 }
 
 impl Out {
+    #[cfg(test)]
+    pub(super) fn into_result(self) -> serde_json::Value {
+        let Self::Capture(result) = self else {
+            unreachable!()
+        };
+        result.into_inner().expect("command emitted no result")
+    }
+
     pub(super) fn owner_access_replaced(
         &self,
         replaced: &engine::OwnerAccessReplaced,
@@ -70,7 +78,12 @@ impl Out {
     pub(super) fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
         #[cfg(test)]
         if let Self::Capture(result) = self {
-            *result.lock().unwrap() = serde_json::to_value(value).unwrap();
+            let value = serde_json::to_value(value)
+                .unwrap_or_else(|_| panic!("command result could not be captured as JSON"));
+            assert!(
+                result.set(value).is_ok(),
+                "command emitted multiple results"
+            );
             return;
         }
         if matches!(self, Self::Json) {
@@ -129,5 +142,31 @@ impl<'a> Reported<'a> {
             *last = key;
             (self.inner)(progress);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Out;
+
+    #[test]
+    fn null_is_a_result() {
+        let out = Out::Capture(Default::default());
+        out.print(&(), |_| unreachable!());
+        assert!(out.into_result().is_null());
+    }
+
+    #[test]
+    #[should_panic(expected = "command emitted no result")]
+    fn missing_result_is_detected() {
+        Out::Capture(Default::default()).into_result();
+    }
+
+    #[test]
+    #[should_panic(expected = "command emitted multiple results")]
+    fn duplicate_result_is_detected() {
+        let out = Out::Capture(Default::default());
+        out.print(&(), |_| unreachable!());
+        out.print(&(), |_| unreachable!());
     }
 }

@@ -5,13 +5,13 @@ mod google;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
 use register_core::engine::{
-    Cloud, Credential, Engine, Error, Keychain, MemberRights, MemoryKeychain, OwnerSetup, Provider,
-    Secret, Storage, StorageProvider, local, register_in,
+    Cloud, Credential, Engine, Error, InviteError, Keychain, MemberRights, MemoryKeychain,
+    OwnerSetup, Provider, Secret, SetupCodeError, Storage, StorageProvider, local, register_in,
 };
 use register_core::provision::ProvisionError;
 use register_core::store::{StoreError, keys};
@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::args::Cli;
 use crate::out::Out;
-use crate::{Failure, commands};
+use crate::{Failure, Input, commands};
 
 struct Computer {
     folder: PathBuf,
@@ -53,18 +53,29 @@ impl Computer {
         self.folder.to_str().unwrap()
     }
 
-    async fn run(&self, args: &[&str], input: &str) -> Result<Value, Failure> {
+    async fn run(&self, args: &[&str], stdin: &str) -> Result<Value, Failure> {
+        self.run_with_passphrase(args, stdin, None).await
+    }
+
+    async fn run_with_passphrase(
+        &self,
+        args: &[&str],
+        stdin: &str,
+        passphrase: Option<&Secret>,
+    ) -> Result<Value, Failure> {
         let mut command = vec!["register", "--json", "-C", self.path()];
         if self.local {
             command.extend(["--local-storage", "storage", "--local-keychain", "keys"]);
         }
         let cli = Cli::try_parse_from(command.into_iter().chain(args.iter().copied())).unwrap();
-        let out = Out::Capture(Mutex::default());
-        commands::run_with(&cli, &self.engine, &out, |_| Ok(input.to_owned()), || None).await?;
-        let Out::Capture(value) = out else {
-            unreachable!()
+        let input = Input {
+            stdin: &mut stdin.as_bytes(),
+            terminal: false,
+            passphrase,
         };
-        Ok(value.into_inner().unwrap())
+        let out = Out::Capture(Default::default());
+        commands::run(&cli, &self.engine, &out, input).await?;
+        Ok(out.into_result())
     }
 
     async fn ok(&self, args: &[&str]) -> Value {
@@ -76,6 +87,56 @@ impl Computer {
             panic!()
         })
     }
+}
+
+#[tokio::test]
+async fn owner_commands_read_the_supplied_setup_code() {
+    let home = tempfile::tempdir().unwrap();
+    let provider = Arc::new(local::Folder(home.path().join("storage")));
+    let owner = Computer::new(home.path().join("owner"), provider, false);
+    for args in [
+        &["replace-owner-access"][..],
+        &["open-as-owner", owner.path(), "--check"],
+    ] {
+        let result = owner.run(args, "register-setup999-").await;
+        assert!(matches!(
+            result,
+            Err(Failure(message)) if message == SetupCodeError::NewerVersion.to_string()
+        ));
+    }
+}
+
+#[tokio::test]
+async fn join_again_takes_a_passphrase_per_invocation() {
+    let home = tempfile::tempdir().unwrap();
+    let provider = Arc::new(local::Folder(home.path().join("storage")));
+    let owner = Computer::new(home.path().join("owner"), provider.clone(), true);
+    let member = Computer::new(home.path().join("member"), provider, true);
+    let register = owner
+        .engine
+        .create_register(&local::setup(), "Band", "Mia", &owner.folder)
+        .await
+        .unwrap();
+    let (_, first) = register.invite_member("Alex", None).await.unwrap();
+    member
+        .engine
+        .join_register(first.expose(), None, &member.folder)
+        .await
+        .unwrap();
+
+    let passphrase = Secret::new(ulid::Ulid::new().to_string());
+    let (_, next) = register
+        .invite_member("Sam", Some(&passphrase))
+        .await
+        .unwrap();
+    let result = member
+        .run_with_passphrase(&["join-again"], next.expose(), Some(&passphrase))
+        .await;
+    assert!(result.is_ok_and(|info| info["me"]["name"] == "Sam"));
+    assert!(matches!(
+        member.run(&["join-again"], next.expose()).await,
+        Err(Failure(message)) if message == InviteError::PassphraseRequired.to_string()
+    ));
 }
 
 async fn eventually(what: &str, seconds: u64, mut check: impl AsyncFnMut() -> bool) {

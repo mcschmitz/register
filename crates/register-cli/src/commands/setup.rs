@@ -1,9 +1,8 @@
 use register_core::engine::{self, Engine, Error, OwnerSetup, local};
 
-use super::read_input;
 use crate::args::{Cli, Create, Join, SetupStorage};
 use crate::out::Out;
-use crate::{Failure, Outcome};
+use crate::{Input, Outcome};
 
 impl SetupStorage {
     pub(super) fn run(&self, out: &Out) -> Outcome {
@@ -25,12 +24,14 @@ impl Create {
         cli: &Cli,
         engine: &Engine,
         out: &Out,
-        input: impl FnOnce(&str) -> Result<String, Failure>,
+        mut input: Input<'_>,
     ) -> Outcome {
         let Self { folder, name, me } = self;
         let setup = match cli.local_storage {
             Some(_) => local::setup(),
-            None => OwnerSetup::parse(&input("setup code")?).map_err(Error::from)?,
+            None => {
+                OwnerSetup::parse(input.read_code("setup code")?.expose()).map_err(Error::from)?
+            }
         };
         let register = engine.create_register(&setup, name, me, folder).await?;
         out.print(&register.info(), |info| format!("Created {}", info.name));
@@ -39,17 +40,11 @@ impl Create {
 }
 
 impl Join {
-    pub(super) async fn run(
-        &self,
-        engine: &Engine,
-        out: &Out,
-        input: impl FnOnce(&str) -> Result<String, Failure>,
-        passphrase: Option<&engine::Secret>,
-    ) -> Outcome {
+    pub(super) async fn run(&self, engine: &Engine, out: &Out, mut input: Input<'_>) -> Outcome {
         let Self { folder, check } = self;
-        let code = input("invite code")?;
+        let code = input.read_code("invite code")?;
         if *check {
-            let details = engine.invite_details(&code, passphrase)?;
+            let details = engine.invite_details(code.expose(), input.passphrase)?;
             out.print(&details, |d| {
                 format!(
                     "Joins {} as {}; its files are kept {}",
@@ -59,7 +54,9 @@ impl Join {
                 )
             });
         } else {
-            let register = engine.join_register(&code, passphrase, folder).await?;
+            let register = engine
+                .join_register(code.expose(), input.passphrase, folder)
+                .await?;
             out.print(&register.info(), |info| {
                 format!("Joined {} as {}", info.name, info.me.name)
             });
@@ -72,10 +69,12 @@ pub(super) async fn join_again(
     cli: &Cli,
     engine: &Engine,
     out: &Out,
-    passphrase: Option<&engine::Secret>,
+    mut input: Input<'_>,
 ) -> Outcome {
-    let code = read_input("invite code")?;
-    let register = engine.join_again(&cli.register, &code, passphrase).await?;
+    let code = input.read_code("invite code")?;
+    let register = engine
+        .join_again(&cli.register, code.expose(), input.passphrase)
+        .await?;
     out.print(&register.info(), |info| {
         format!("Joined {} again as {}", info.name, info.me.name)
     });

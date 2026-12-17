@@ -1,16 +1,21 @@
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 use register_core::engine::{self, Engine, Error, OwnerSetup, Register, local};
 use serde_json::json;
 
-use super::read_input;
 use crate::args::{Cli, Invite, OpenAsOwner, ReplaceOwnerAccess};
 use crate::out::Out;
 use crate::text::{OWN_SETUP_CODE_ONLY, devices_text, others_after};
-use crate::{Failure, Outcome};
+use crate::{Failure, Input, Outcome};
 
 impl ReplaceOwnerAccess {
-    pub(super) async fn run(&self, cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+    pub(super) async fn run(
+        &self,
+        cli: &Cli,
+        engine: &Engine,
+        out: &Out,
+        mut input: Input<'_>,
+    ) -> Outcome {
         match self {
             Self {
                 steps: true,
@@ -32,9 +37,8 @@ impl ReplaceOwnerAccess {
             Self { steps: false, .. } => {
                 let setup = match cli.local_storage {
                     Some(_) => local::setup(),
-                    None => {
-                        OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?
-                    }
+                    None => OwnerSetup::parse(input.read_code("new setup code")?.expose())
+                        .map_err(Error::from)?,
                 };
                 let replaced = engine.replace_owner_access(&cli.register, &setup).await?;
                 let done = format!(
@@ -49,7 +53,13 @@ impl ReplaceOwnerAccess {
 }
 
 impl OpenAsOwner {
-    pub(super) async fn run(&self, cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+    pub(super) async fn run(
+        &self,
+        cli: &Cli,
+        engine: &Engine,
+        out: &Out,
+        mut input: Input<'_>,
+    ) -> Outcome {
         match self {
             Self {
                 steps: true,
@@ -96,10 +106,11 @@ impl OpenAsOwner {
                 let setup = match cli.local_storage {
                     Some(_) => local::setup(),
                     None => {
-                        if std::io::stdin().is_terminal() {
+                        if input.terminal {
                             eprintln!("{OWN_SETUP_CODE_ONLY}");
                         }
-                        OwnerSetup::parse(&read_input("setup code")?).map_err(Error::from)?
+                        OwnerSetup::parse(input.read_code("setup code")?.expose())
+                            .map_err(Error::from)?
                     }
                 };
                 match me {
@@ -122,18 +133,13 @@ impl OpenAsOwner {
 }
 
 impl Invite {
-    pub(super) async fn run(
-        &self,
-        register: &Register,
-        out: &Out,
-        passphrase: Option<&engine::Secret>,
-    ) -> Outcome {
+    pub(super) async fn run(&self, register: &Register, out: &Out, input: Input<'_>) -> Outcome {
         let Self { name, file } = self;
         let shown = file
             .to_str()
             .ok_or_else(|| Failure("the file name must be plain text (UTF-8)".into()))?;
         let mut target = create_private(file)?;
-        let (member, code) = match register.invite_member(name, passphrase).await {
+        let (member, code) = match register.invite_member(name, input.passphrase).await {
             Ok(made) => made,
             Err(error) => {
                 drop(target);

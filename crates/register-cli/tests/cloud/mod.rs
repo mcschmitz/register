@@ -1,3 +1,4 @@
+mod amazon;
 mod bucket;
 #[path = "../../../register-core/tests/contract/mod.rs"]
 mod contract;
@@ -10,8 +11,8 @@ use std::time::Duration;
 
 use clap::Parser;
 use register_core::engine::{
-    Cloud, Credential, Engine, Error, InviteError, Keychain, MemberRights, MemoryKeychain,
-    OwnerSetup, Provider, Secret, SetupCodeError, Storage, StorageProvider, local, register_in,
+    Cloud, Credential, Engine, Error, InviteError, Keychain, MemoryKeychain, OwnerSetup, Provider,
+    Secret, SetupCodeError, Storage, StorageProvider, local, register_in,
 };
 use register_core::provision::ProvisionError;
 use register_core::store::{StoreError, keys};
@@ -345,9 +346,10 @@ async fn real(provider: StorageProvider) -> Result<(), &'static str> {
     eprintln!("Clearing any interrupted run");
     bucket.clear(&*owner).await;
     eprintln!("Checking the owner's member management permissions");
-    let rights = bucket::member_rights(&*owner).await.unwrap();
     if provider == StorageProvider::Amazon {
-        assert_eq!(rights, MemberRights::Confirmed);
+        amazon::check_owner(&*owner).await;
+    } else {
+        owner.check_member_management().await.unwrap();
     }
     let test = bucket.clone();
     let result = tokio::task::LocalSet::new()

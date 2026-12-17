@@ -90,7 +90,7 @@ and unfinished multipart uploads.
 ## Offline checks
 
 Run `cargo test --locked -p register-cli --bin register` for the same checks as the Ubuntu
-pull request job. It runs the command sequence locally, tests both interrupted-run recovery
-cases and verifies that both live tests fail without setup. The live tests are ignored by
+pull request job. It runs the command sequence locally, checks how interrupted runs recover
+and verifies that both live tests fail without setup. The live tests are ignored by
 default. The regression test selects them in separate processes with `REGISTER_TEST_SETUP`
 removed, so it cannot use a code from your environment.

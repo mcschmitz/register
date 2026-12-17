@@ -4,10 +4,10 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{ContentHash, RelPath};
+use crate::timestamp::Timestamp;
 
 /// Hashes from earlier scans, so files whose size and modification time have not changed are
 /// not read again.
@@ -18,7 +18,7 @@ pub struct ScanCache(BTreeMap<RelPath, CachedHash>);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct CachedHash {
     size: u64,
-    modified: DateTime<Utc>,
+    modified: Timestamp,
     hash: ContentHash,
 }
 
@@ -48,7 +48,7 @@ impl Stamp {
 impl ScanCache {
     pub(super) fn get(&self, path: &RelPath, stamp: Stamp) -> Option<ContentHash> {
         let cached = self.0.get(path)?;
-        let modified = DateTime::<Utc>::from(stamp.modified?);
+        let modified = Timestamp::from_system_time(stamp.modified?)?;
         (cached.size == stamp.size && cached.modified == modified).then_some(cached.hash)
     }
 
@@ -66,12 +66,12 @@ impl ScanCache {
         let settled = known_at
             .duration_since(modified)
             .is_ok_and(|age| age >= SETTLE_TIME);
-        if settled {
+        if let (true, Some(modified)) = (settled, Timestamp::from_system_time(modified)) {
             self.0.insert(
                 path,
                 CachedHash {
                     size: stamp.size,
-                    modified: modified.into(),
+                    modified,
                     hash,
                 },
             );
@@ -169,5 +169,26 @@ mod tests {
             hash_file(File::open(&path).unwrap(), stamp),
             Err(HashError::Changed)
         ));
+    }
+
+    #[test]
+    fn cache_written_by_earlier_releases_is_read_and_written_back_unchanged() {
+        let hash = ContentHash::of(b"abc");
+        let text = format!(
+            r#"{{"Song.als":{{"size":3,"modified":"2026-12-09T19:05:00.123456700Z","hash":"{hash}"}}}}"#
+        );
+
+        let cache: ScanCache = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(serde_json::to_string(&cache).unwrap(), text);
+        let modified = SystemTime::UNIX_EPOCH + Duration::new(1_796_843_100, 123_456_700);
+        let stamp = Stamp {
+            size: 3,
+            modified: Some(modified),
+        };
+        assert_eq!(
+            cache.get(&RelPath::new("Song.als").unwrap(), stamp),
+            Some(hash)
+        );
     }
 }

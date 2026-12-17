@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 
 use register_core::engine::{Credential, OwnerSetup, Storage};
 
+mod scripts;
+
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/google/setup.sh");
 const BUCKET: &str = "register-band-k3x9";
 
@@ -20,8 +22,11 @@ echo "$*" >>"$state/calls"
 admin="register-admin@register-band-k3x9.iam.gserviceaccount.com"
 case "$1 $2 $3" in
   "config get-value account") echo owner@example.com ;;
+  "projects list --filter=projectId:register-*") cat "$state/projects" ;;
+  "storage cat gs://register-band-k3x9/register.json") echo '{"format":1,"id":"x","name":"Band"}' ;;
+  "storage cat gs://register-duo-a1b2/register.json") printf '{"format":1,"id":"y","name":"Duo\\u001b[2J"}' ;;
   "iam service-accounts describe")
-    [[ "$4" == "$admin" ]] || exit 1
+    [[ "$4" == "$admin" || "$4" == "register-admin@register-duo-a1b2.iam.gserviceaccount.com" ]] || exit 1
     [[ -e "$state/disabled" ]] && echo True || true ;;
   "iam service-accounts enable") rm -f "$state/disabled" ;;
   "iam service-accounts keys")
@@ -40,14 +45,31 @@ esac
 "#;
 
 fn run(state: &Path) -> Output {
+    run_with(state, &["--replace-owner-key", BUCKET], "")
+}
+
+fn run_with(state: &Path, args: &[&str], typed: &str) -> Output {
     let bin = state.join("bin");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    Command::new("bash")
-        .args([SCRIPT, "--replace-owner-key", BUCKET])
-        .env("PATH", path)
-        .env("FAKE_GCLOUD_STATE", state)
-        .output()
-        .unwrap()
+    let child = scripts::start(
+        Command::new("bash")
+            .arg(SCRIPT)
+            .args(args)
+            .env("PATH", path)
+            .env("FAKE_GCLOUD_STATE", state),
+    );
+    scripts::finish(child, typed)
+}
+
+/// A stand-in for `gcloud` in a fresh folder.
+fn fake_gcloud() -> tempfile::TempDir {
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir_all(state.path().join("bin")).unwrap();
+    fs::create_dir_all(state.path().join("keys")).unwrap();
+    let gcloud = state.path().join("bin/gcloud");
+    fs::write(&gcloud, FAKE_GCLOUD).unwrap();
+    fs::set_permissions(&gcloud, fs::Permissions::from_mode(0o755)).unwrap();
+    state
 }
 
 fn keys(state: &Path) -> Vec<String> {
@@ -78,13 +100,8 @@ fn printed(output: &Output) -> (String, String) {
 
 #[test]
 fn replacing_the_owner_key_leaves_one_new_key_on_a_working_account_and_can_be_repeated() {
-    let state = tempfile::tempdir().unwrap();
+    let state = fake_gcloud();
     let state = state.path();
-    fs::create_dir_all(state.join("bin")).unwrap();
-    fs::create_dir_all(state.join("keys")).unwrap();
-    let gcloud = state.join("bin/gcloud");
-    fs::write(&gcloud, FAKE_GCLOUD).unwrap();
-    fs::set_permissions(&gcloud, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(state.join("keys/leaked"), "").unwrap();
     fs::write(state.join("keys/older"), "").unwrap();
     fs::write(state.join("disabled"), "").unwrap();
@@ -110,4 +127,33 @@ fn replacing_the_owner_key_leaves_one_new_key_on_a_working_account_and_can_be_re
             "{call}"
         );
     }
+}
+
+#[test]
+fn without_a_bucket_the_owner_chooses_among_the_registers_of_their_account_and_confirms() {
+    let state = fake_gcloud();
+    let state = state.path();
+    fs::write(
+        state.join("projects"),
+        "register-duo-a1b2\nregister-unrelated\nregister-band-k3x9\n",
+    )
+    .unwrap();
+    fs::write(state.join("keys/older"), "").unwrap();
+
+    let declined = run_with(state, &["--replace-owner-key"], "2\nno\n");
+    let kept = keys(state);
+    let chosen = run_with(state, &["--replace-owner-key"], "2\nyes\n");
+
+    assert!(!declined.status.success());
+    let said = String::from_utf8_lossy(&declined.stdout);
+    assert!(said.contains("\"Band\""), "{said}");
+    assert!(said.contains("every other computer"), "{said}");
+    assert!(!said.contains("register-setup1-"), "{said}");
+    assert_eq!(kept, ["older"]);
+    assert_eq!(printed(&chosen), (BUCKET.to_owned(), "key0".to_owned()));
+    let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(menu.contains("1) Duo[2J (register-duo-a1b2)"), "{menu}");
+    assert!(menu.contains("2) Band (register-band-k3x9)"), "{menu}");
+    assert!(!menu.contains("register-unrelated"), "{menu}");
+    assert!(!menu.contains('\u{1b}'), "{menu}");
 }

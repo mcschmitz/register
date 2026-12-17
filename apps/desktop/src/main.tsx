@@ -12,7 +12,7 @@ async function chooseEngine(): Promise<Engine> {
     const { TauriEngine } = await import("./engine/tauri");
     return new TauriEngine();
   }
-  const { MockEngine } = await import("./engine/mock");
+  const { MockEngine } = await import("./engine/mock/MockEngine");
   const params = new URLSearchParams(window.location.search);
   return new MockEngine({
     scenario: params.get("scenario") === "empty" ? "empty" : "demo",
@@ -22,6 +22,7 @@ async function chooseEngine(): Promise<Engine> {
     simulateOthers: params.has("others"),
     missingFolder: params.has("missing"),
     returnedFolder: params.has("returned"),
+    amazon: params.has("amazon"),
   });
 }
 

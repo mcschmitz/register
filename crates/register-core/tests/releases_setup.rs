@@ -4,10 +4,11 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
+
+mod scripts;
 
 const SETUP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/releases/setup.sh");
 const UPDATE_KEY: &str = concat!(
@@ -106,25 +107,16 @@ fn run(script: &str, args: &[&str], state: &Path, home: &Path, input: &str) -> O
         state.join("bin").display(),
         std::env::var("PATH").unwrap()
     );
-    let mut child = Command::new("bash")
-        .arg(script)
-        .args(args)
-        .current_dir(home)
-        .env("PATH", path)
-        .env("HOME", home)
-        .env("FAKE_STATE", state)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+    let child = scripts::start(
+        Command::new("bash")
+            .arg(script)
+            .args(args)
+            .current_dir(home)
+            .env("PATH", path)
+            .env("HOME", home)
+            .env("FAKE_STATE", state),
+    );
+    scripts::finish(child, input)
 }
 
 fn said(output: &Output) -> String {

@@ -1,44 +1,49 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { InviteMade, OwnerDevices, Ended, InvitePart, Member } from "./memberTypes";
+import type {
+  AbsentAnswer,
+  AddingProject,
+  Applied,
+  BackupInfo,
+  ChangePreview,
+  ConflictChoice,
+  ErasePreview,
+  FileProblem,
+  FolderComparison,
+  LeftOver,
+  NewFolder,
+  OnProgress,
+  Progress,
+  ProjectDetail,
+  ProjectList,
+  ProjectSummary,
+  Restored,
+  SharePreview,
+  StorageUsage,
+  VersionInfo,
+} from "./projectTypes";
+import type {
+  CreateRegisterInput,
+  IdentityChoice,
+  InviteDetails,
+  OwnerAccessMode,
+  OwnedDetails,
+  OwnerAccessReplaced,
+  RegisterEntry,
+  RegisterId,
+  RegisterInfo,
+  SetupDetails,
+  StorageProvider,
+  StorageSetup,
+  TrashRetention,
+} from "./registerTypes";
 import {
-  type AbsentAnswer,
-  type AddingProject,
   EngineError,
-  type Applied,
   type AppInfo,
-  type BackupInfo,
-  type ChangePreview,
-  type ConflictChoice,
-  type CreateRegisterInput,
   type Engine,
   type EngineEvent,
-  type ErasePreview,
-  type FileProblem,
-  type FolderComparison,
-  type InviteDetails,
-  type InviteMade,
-  type InvitePart,
-  type Member,
-  type LeftOver,
-  type NewFolder,
   type NotificationSettings,
-  type OnProgress,
-  type OwnerAccessReplaced,
-  type Progress,
-  type ProjectDetail,
-  type ProjectList,
-  type ProjectSummary,
-  type RegisterEntry,
-  type RegisterId,
-  type RegisterInfo,
-  type Restored,
-  type SetupDetails,
-  type SharePreview,
-  type StorageProvider,
-  type StorageSetup,
-  type StorageUsage,
-  type TrashRetention,
   type UpdateCheck,
-  type VersionInfo,
 } from "./types";
 
 /** The engine in the desktop app: each method is one command in `src-tauri/src/commands.rs`. */
@@ -61,8 +66,8 @@ export class TauriEngine implements Engine {
     return call<RegisterEntry[]>("list_registers");
   }
 
-  openStorageSetup(provider: StorageProvider) {
-    return call<StorageSetup>("open_storage_setup", { provider });
+  openStorageSetup(provider: StorageProvider, computer: string | null) {
+    return call<StorageSetup>("open_storage_setup", { provider, computer });
   }
 
   chooseFolder() {
@@ -81,8 +86,12 @@ export class TauriEngine implements Engine {
     return call<RegisterInfo>("create_register", { input });
   }
 
-  openOwnerAccessSetup(folder: string) {
-    return call<StorageSetup>("open_owner_access_setup", { folder });
+  ownerAccessSteps(folder: string) {
+    return call<StorageSetup>("owner_access_steps", { folder });
+  }
+
+  openOwnerAccessSetup(folder: string, mode: OwnerAccessMode, computer: string | null) {
+    return call<StorageSetup>("open_owner_access_setup", { folder, mode, computer });
   }
 
   checkOwnerSetupCode(folder: string, setupCode: string) {
@@ -91,6 +100,22 @@ export class TauriEngine implements Engine {
 
   replaceOwnerAccess(folder: string) {
     return call<OwnerAccessReplaced>("replace_owner_access", { folder });
+  }
+
+  openOwnedRegisterSetup(
+    provider: StorageProvider,
+    mode: OwnerAccessMode,
+    computer: string | null,
+  ) {
+    return call<StorageSetup>("open_owned_register_setup", { provider, mode, computer });
+  }
+
+  checkOwnedSetupCode(setupCode: string) {
+    return call<OwnedDetails>("check_owned_setup_code", { setupCode });
+  }
+
+  openAsOwner(identity: IdentityChoice, folder: string) {
+    return call<OwnerAccessReplaced>("open_as_owner", { identity, folder });
   }
 
   checkInvite(inviteCode: string, passphrase: string | null) {
@@ -285,6 +310,14 @@ export class TauriEngine implements Engine {
 
   listMembers(register: RegisterId) {
     return call<Member[]>("list_members", { register });
+  }
+
+  ownerDevices(register: RegisterId) {
+    return call<OwnerDevices>("owner_devices", { register });
+  }
+
+  endOwnerDevice(register: RegisterId, device: string) {
+    return call<Ended>("end_owner_device", { register, device });
   }
 
   invite(register: RegisterId, name: string, withPassphrase: boolean) {

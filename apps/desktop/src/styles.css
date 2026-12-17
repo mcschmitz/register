@@ -232,6 +232,13 @@ a {
   white-space: nowrap;
 }
 
+.topbar-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -343,6 +350,19 @@ a {
 .register-name {
   font-size: 17px;
   font-weight: 650;
+}
+
+.storage-name {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0;
+}
+
+.storage-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .attention {
@@ -1635,6 +1655,14 @@ form.steps > .field + .field {
   margin: 20px 0 8px;
   font-size: 15px;
   font-weight: 650;
+}
+
+.wizard-card fieldset {
+  margin-bottom: 20px;
+}
+
+.wizard-card legend {
+  padding: 0;
 }
 
 .wizard-card > p + p,

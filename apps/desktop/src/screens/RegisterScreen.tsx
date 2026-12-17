@@ -2,15 +2,17 @@ import { CloudOff, FolderPlus, Settings as SettingsIcon, UserPlus, Users } from 
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, type Route } from "../app/route";
-import { useLive, useUnreachable, type Live } from "../engine/context";
-import type { ProjectList as Projects, RegisterInfo } from "../engine/types";
+import { useAppInfo, useLive, useUnreachable, type Live } from "../engine/context";
+import type { ProjectList as Projects } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
+import { summarizeStorage } from "../format";
 import { RegisterDialog } from "./RegisterDialog";
 import { useRegisterActions, type Actions } from "./useRegisterActions";
-import { Skeleton, errorMessage } from "../ui/ui";
+import { Skeleton, StorageText, errorMessage } from "../ui/ui";
 import { AddingDetail } from "./AddingDetail";
 import { Backups } from "./Backups";
 import { NotOwner, People } from "./People";
-import { ProjectDetail } from "./ProjectDetail";
+import { ProjectDetail } from "./projectDetail/ProjectDetail";
 import { ProjectList } from "./ProjectList";
 import { MemberAccessRefused, isMemberAccessRefused } from "./JoinAgain";
 import { OwnerAccessRefused, isOwnerAccessRefused } from "./ReplaceOwnerAccess";
@@ -78,6 +80,7 @@ function RegisterHeader({
   showAllRegisters,
   actions,
 }: ScreenProps & { actions: Actions }) {
+  const { trial } = useAppInfo();
   const back =
     route.screen === "register"
       ? showAllRegisters
@@ -106,7 +109,16 @@ function RegisterHeader({
     <TopBar
       className={"projectId" in route && route.projectId ? "has-detail" : undefined}
       back={back}
-      title={<h1 className="topbar-title">{titles[route.screen]}</h1>}
+      title={
+        <>
+          <h1 className="topbar-title">{titles[route.screen]}</h1>
+          {route.screen === "register" && (
+            <span className="topbar-note muted small hide-narrow">
+              <StorageText words={summarizeStorage(register.storage, trial)} />
+            </span>
+          )}
+        </>
+      }
       actions={
         route.screen === "register" ? (
           <>

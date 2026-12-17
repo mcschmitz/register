@@ -1,19 +1,20 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::PoisonError;
+use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 use object_store::path::Path;
 
 use super::{Maintenance, MaintenanceError, Result, StorageTime, erased_on};
 use crate::model::{FORMAT_VERSION, ProjectId, Version};
 use crate::store::{CreateOutcome, StoreError, keys};
+use crate::timestamp::Timestamp;
 use crate::versions::VersionsError;
 
 const PARALLEL_DELETES: usize = 8;
 
 /// A probe object older than this was left by an app that stopped before deleting it.
-const CLOCK_LEFTOVER: TimeDelta = TimeDelta::hours(1);
+const CLOCK_LEFTOVER: Duration = Duration::from_secs(60 * 60);
 
 /// What erasing a project removes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,7 +57,7 @@ pub struct Usage {
 #[derive(Clone, Copy, Debug)]
 struct Listed {
     latest: u64,
-    latest_at: DateTime<Utc>,
+    latest_at: Timestamp,
     versions: usize,
 }
 
@@ -197,7 +198,7 @@ impl Maintenance {
             number: marker.number + 1,
             name: marker.name.clone(),
             author: self.register.author().clone(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             message: String::new(),
             restored_from: None,
             deleted: true,
@@ -258,22 +259,25 @@ impl Maintenance {
             };
             let listed = projects.entry(project).or_insert(Listed {
                 latest: number,
-                latest_at: object.last_modified,
+                latest_at: Timestamp::stored(&object),
                 versions: 0,
             });
             listed.versions += 1;
             if number >= listed.latest {
                 listed.latest = number;
-                listed.latest_at = object.last_modified;
+                listed.latest_at = Timestamp::stored(&object);
             }
         }
         Ok(projects)
     }
 
-    async fn delete_clock_leftovers(&self, now: DateTime<Utc>) -> Result<()> {
+    async fn delete_clock_leftovers(&self, now: Timestamp) -> Result<()> {
         let store = self.register.store();
         for object in store.list_all(&keys::clocks(), None).await? {
-            if now - object.last_modified > CLOCK_LEFTOVER {
+            if now
+                .since(Timestamp::stored(&object))
+                .is_some_and(|age| age > CLOCK_LEFTOVER)
+            {
                 store.delete(&object.location).await?;
             }
         }
@@ -289,12 +293,12 @@ impl Maintenance {
         }
     }
 
-    fn known_erased(&self, project: ProjectId) -> Option<(u64, DateTime<Utc>)> {
+    fn known_erased(&self, project: ProjectId) -> Option<(u64, Timestamp)> {
         let erased = self.erased.lock().unwrap_or_else(PoisonError::into_inner);
         erased.get(&project).copied()
     }
 
-    fn remember_erased(&self, project: ProjectId, number: u64, stored_at: DateTime<Utc>) {
+    fn remember_erased(&self, project: ProjectId, number: u64, stored_at: Timestamp) {
         let mut erased = self.erased.lock().unwrap_or_else(PoisonError::into_inner);
         erased.insert(project, (number, stored_at));
     }

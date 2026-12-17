@@ -1,9 +1,10 @@
 # Threat model
 
 For the owner of a register: who could do harm, what Register stops, what it only makes
-smaller, and what it leaves to you. Commands are for Google Cloud, the only provider the app sets
-up; run them in Cloud Shell signed in with your own Google account, which owns the register's
-project. `BUCKET` and `PROJECT` are the names the setup script printed (`register-…`).
+smaller, and what it leaves to you. Commands are for Google Cloud; run them in Cloud Shell signed
+in with your own Google account, which owns the register's project. `BUCKET` and `PROJECT` are
+the names the setup script printed (`register-…`). Storage at Amazon Web Services differs where
+[On Amazon Web Services](#on-amazon-web-services) says; everything else holds for it too.
 
 ## What there is to take
 
@@ -12,7 +13,11 @@ project. `BUCKET` and `PROJECT` are the names the setup script printed (`registe
   list, create and delete every file in the bucket, so it can also replace one (delete, then
   create). It cannot change who has access, the bucket's settings, or files Google keeps after
   deletion.
-- **The owner key.** It sits in the owner's keychain and inside the setup code. It does
+- **The owner key.** It sits in the owner's keychain and inside the setup code. **A setup code
+  is owner access:** whoever has one that still works can open your register as its owner on any
+  computer, with nothing else from you. Since Register can open a register on another computer
+  from a setup code alone, a leaked code is worth more than before. Keep it like a password and
+  close Cloud Shell once you pasted it. It does
   everything a member key does, creates and deletes accounts and their keys, and gives or takes
   the member role on the bucket, to any Google account. It cannot make keys for itself or delete
   itself, give anyone any other role, take another role away, change the bucket's settings or
@@ -153,8 +158,10 @@ Malware running as the user.
 - **Limits:** every change to accounts, keys, bucket access and bucket settings is in the audit
   log for 400 days, so you can see what they changed.
 - **Not covered:**
-  - Replacing needs the register's folder, with its `.register` folder, on one of your
-    computers. If the only copy was on the lost computer, restore it from a backup first.
+  - What only the lost computer held: changes nobody shared yet and its backups. Register
+    can open the register on another computer from a new setup code (see
+    [Replace the owner key](#replace-the-owner-key), step 4), but those are gone with the
+    computer.
   - Keys the holder made for member accounts, accounts they created and member roles they gave
     stay until you remove them (step 3 of the recovery).
   - Access the key already got from Google can outlive the key itself for a while; turning the
@@ -192,10 +199,19 @@ Anyone can make a code without a passphrase that points at their own storage.
 - **Afterwards:** remove the register from the list and delete its folder. Your other registers
   are not affected.
 
-**A crafted setup code** makes the owner's app create a register in their bucket with their key.
-The app checks the bucket's settings, but a bucket someone else set up can pass those checks.
-Everything you and your members put there is theirs. Only use a setup code your own Cloud Shell
-printed.
+**A crafted setup code** makes the owner's app create a register in their bucket with their key,
+or open the register their bucket holds as if it were yours: its `register.json` can copy your
+register's id and name. The app checks the bucket's settings, but a bucket someone else set up
+can pass those checks. Everything you and your members put there is theirs.
+
+- **Prevents:** a code cannot take the place of a register this computer already has. Opening
+  one whose storage holds the id of such a register is refused, and that register's folder,
+  settings and saved access stay as they were. Before opening, the app shows the register's name
+  and where it is stored.
+- **Not covered:** on a computer that does not have your register, such a code opens theirs
+  under your register's name. **Only paste a setup code that you made yourself, in your own
+  account, with your own Cloud Shell.** A setup code someone sent you is never needed: Register
+  never asks for one that you did not make.
 
 ### A hostile project
 
@@ -245,6 +261,45 @@ A project another member, or anyone with a member key, published.
     upload.
   - A network that installs its own root certificate on your computer, as some companies do,
     can read everything too.
+
+## On Amazon Web Services
+
+Storage set up with `setup/amazon/setup.sh` keeps the same files and the same member rights. What
+differs:
+
+- **Keys.** Each member is an IAM user whose key can read, list, create and delete every file in
+  the bucket. Each of the owner's computers has its own owner key: it does everything a member
+  key does, invites and removes members, and can end the owner access of the owner's other
+  computers, and its own. No key can make owner access, make a key for an owner computer, add
+  anyone to the owners group, change any policy, turn versioning off, change the lifecycle rule,
+  delete or read older versions, or delete the bucket: the bucket's own policy refuses all of
+  that to every key of the register, whatever else someone later gives it.
+- **Deleted and replaced files** stay as older versions for 7 days, as soft delete does on
+  Google Cloud; only the account itself can remove them early. Bring them back with the
+  commands in [setup/amazon/README.md](../setup/amazon/README.md#deleted-and-replaced-files).
+- **No record of who changed files.** The setup turns no audit trail on. After a wrong deletion
+  or a misused member key, the files can be brought back, but you cannot see which member's key
+  did it. Changes to users, keys, groups and the bucket's settings stay in CloudTrail's event
+  history for 90 days.
+- **Temporary credentials.** Any key can get temporary credentials from Amazon, and nothing can
+  stop that; the bucket refuses them to every key of the register, so they reach nothing.
+- **Your computers as owner.** Each has its own owner key. The register's Settings list them
+  under Your computers as owner (on the command line `register devices`), and ending one there
+  (`register end-device`) takes effect within a minute, from another of your computers or from
+  the computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
+  as below, since its key may already have been copied. Listing them also tidies away owner
+  identities left without a key once they are ten minutes old.
+- **A lost or leaked owner key** can end your other computers' owner access, which locks you out
+  of managing members until you act. It can never make owner access, so it never outlives a
+  replacement: run the command `register replace-owner-access --steps` shows in CloudShell (from
+  a computer without the register, `register open-as-owner --steps --provider amazon`). It ends
+  owner access on every computer and makes one new. Then add your other computers again with
+  `--add-device`, and remove members you do not know.
+- **Removing someone** deletes their keys, then their user. It takes effect within a minute,
+  temporary credentials included.
+- **The free plan.** Amazon closes an account on its free plan after six months, or sooner once
+  its credits are used up, and later deletes everything in it. The setup refuses such an
+  account; keep the account on the paid plan.
 
 ## Decisions on items left open earlier
 
@@ -378,6 +433,18 @@ Do this if the owner's computer is lost or the key may have leaked. In Cloud She
    only the last code works. With the command line, in the register folder:
    `register replace-owner-access --steps` shows the command, and
    `register replace-owner-access` reads the code from standard input.
+
+   **If the computer that had the register is lost**, do this step on another computer instead:
+   choose "Open a register you own" in the list of registers. Register shows a command that
+   finds your Register storage in your Google account, asks which register when you have
+   several, and changes nothing until you type `yes`. It ends your owner access on every other
+   computer. Paste the code it prints, choose your own name from the register's history and a
+   new folder. With the command line: `register open-as-owner --steps` shows the command, then
+   `register open-as-owner FOLDER --check` reads the code from standard input and shows the register and the names in its history;
+   `register open-as-owner FOLDER --as ID` (or `--me NAME` for someone new) reads the code again
+   and opens the register in FOLDER, a new folder. Choose your own name, so that the versions
+   you shared stay yours. The register opens with every project not yet downloaded. It refuses
+   a register this computer already has.
 
 ### Turn on the record of who changed files
 

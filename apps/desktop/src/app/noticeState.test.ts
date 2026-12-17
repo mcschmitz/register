@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { Activity, ActivityUpdate, EngineEvent, Notice, SharedVersion } from "../engine/types";
-import { nextNotices, withoutProject, type ShownNotice } from "./noticeState";
+import type { Activity } from "../engine/projectTypes";
+import type { ActivityUpdate, EngineEvent, Notice, SharedVersion } from "../engine/types";
+import { bothChangingText, nextNotices, withoutProject, type ShownNotice } from "./noticeState";
 
 const register = "reg-band";
-const sam: Activity = { member: { id: "mem-sam", name: "Sam" }, since: "2026-12-09T18:00:00Z" };
+const sam: Activity = {
+  member: { id: "mem-sam", name: "Sam" },
+  since: "2026-12-09T18:00:00Z",
+  elsewhere: false,
+};
 
 function notice(notice: Notice): EngineEvent {
   return { type: "notice", register, notice };
@@ -81,5 +86,12 @@ describe("notices", () => {
   it("forgets what a clicked system notification was about", () => {
     const clicked: EngineEvent = { type: "show", target: { register, project: "song" } };
     expect(after(warning("song"), warning("beat"), clicked).map((n) => n.id)).toEqual([1]);
+  });
+
+  it("calls the person’s own other computer by that name", () => {
+    const mine: Activity = { ...sam, member: { id: "mem-mia", name: "Mia" }, elsewhere: true };
+    const text = bothChangingText("Song", [mine, sam]);
+    expect(text.title).toBe("Your other computer and Sam are also changing Song");
+    expect(text.body).not.toContain("Mia");
   });
 });

@@ -37,7 +37,8 @@ register.json                         written once by the owner: {format, id, na
 blobs/<project id>/<first 2 hex>/<hash>
                                       a project's file content, named by its BLAKE3 hash
 projects/<project id>/v/<number>.json one Version record; number is zero-padded to 8 digits
-activity/<ulid>.json                  "member has (no longer) unpublished changes" events
+activity/<ulid>.json                  "member has (no longer) unpublished changes" events, naming the
+                                      member's device
 settings/<number>.json                the register's settings; the latest readable one applies
 clock/<ulid>.json                     written and deleted again to read the storage's time
 ```
@@ -46,7 +47,9 @@ clock/<ulid>.json                     written and deleted again to read the stor
 - Publishing version `n+1` is a create-if-absent of that key. If it already exists, somebody else
   published first: that is the only conflict signal, and it needs no locks or server. A create
   reported as existing still succeeded when the stored record is identical to the one sent (a
-  retried request whose first attempt went through).
+  retried request whose first attempt went through). A create reported as existing while nothing
+  is stored under the key is tried once more: Amazon S3 answers so (409) when a delete of the
+  same key ran at the same moment.
 - Every record is written with the size limit that reading applies (32 MiB), so no app writes
   what apps refuse to read. A version record grows with its file list (about 150 bytes a file,
   so around 200,000 files); a folder beyond that cannot be shared as one version, and the
@@ -66,6 +69,11 @@ clock/<ulid>.json                     written and deleted again to read the stor
   (Finder tags, resource forks) and creation and modification dates are not recorded.
   The scan uses a file's modification time to reuse hashes and to tell when it
   changed, but a version does not carry it.
+- Every time in a record, in local state and in what the window receives has one text form,
+  from `crates/register-core/src/timestamp.rs`: RFC 3339 in UTC with a `Z`, whole seconds and,
+  only when there is a fraction, 3, 6 or 9 digits. Records already stored use it, so it does not
+  change. Reading accepts any RFC 3339 offset. The storage library's own times are converted
+  there once, where an object's timestamp is read.
 - Wire types are in `crates/register-core/src/model.rs`.
 
 ## Local layout
@@ -75,6 +83,7 @@ clock/<ulid>.json                     written and deleted again to read the stor
   .register/
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     pending.json            a config not confirmed yet: a register being created or a member joining again
+    device                  this folder's device id, which activity events name
     projects/<id>.json      checked-out version, version being published, scan cache, whether
                             the folder was found missing
     adding/<id>.json        a folder being shared for the first time and the note for its version 1
@@ -441,11 +450,22 @@ folder swapped for a link in the microseconds between them is still followed
 - **Activity**: the app watches the register folder; when a project gains local changes it creates
   an activity event so others see "Alex is working on this since 19:00", and a closing event when
   the changes are published or reverted. While they stay unpublished it repeats the event every
-  4 hours. Each member's latest event in a project decides, and events the storage received more
-  than 12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
+  4 hours. Each register folder has a device id of its own, made up the first time the folder
+  opens and kept in `.register/device`, apart from the config, so a person on several computers
+  (an owner opening their register on another one) is told apart: events name it, and the latest
+  event of each member's device in a project decides. An event without a device, written by an
+  app from before devices were told apart, counts only while it is newer than every event of
+  that member in that project that names one, so an app that was updated no longer stands behind
+  its own older event; apps from before ignore the field and decide by member, so to them one of
+  a person's computers can hide the other's activity until they are updated. A device takes as
+  its own only events naming it or naming none; events of the same member from another device
+  are shown as that person's other computer ("Your other computer is also changing …"). Where
+  the file cannot be written, the id is made up again on each start, and the computer's earlier
+  events count as another computer's until they expire. Events the storage received more than
+  12 hours ago are ignored, so a crashed app stops marking a project as busy. An event states
   how long its author has been working instead of since when, and "since" is computed from the
-  storage's timestamp, so members' clocks need not be right. Events name only the project and the
-  member. A project whose folder is missing, or came back differing, counts as having no
+  storage's timestamp, so members' clocks need not be right. Events name only the project, the
+  member and the device. A project whose folder is missing, or came back differing, counts as having no
   unpublished changes; the folder going missing, coming back and being compared are reported to
   the app, so its window shows them. Checking
   a project after a change reads file metadata only; files whose metadata
@@ -519,12 +539,12 @@ credential per member:
 | Provider | Member credential | Allows |
 | --- | --- | --- |
 | Google Cloud Storage | service account key | role `registerMemberFiles` on the bucket: read, list, create, delete |
-| Amazon S3 (planned) | IAM user access key | read, list, `PutObject` (bucket policy requiring `If-None-Match`), `DeleteObject` |
+| Amazon S3 | IAM user access key | the members group's policy on the bucket, also the user's permissions boundary: read, list, create, delete |
 | Azure Blob Storage (planned) | SAS token | permissions read, list, create, delete (not write) |
 
-Only Google Cloud is set up by the app today. The engine reads and writes S3 and Azure
-locations in invite codes, and the emulator suite tests them, but nothing creates their buckets
-or member credentials yet.
+The app sets up Google Cloud and Amazon S3, and the engine invites, lists and removes their
+members (see Amazon S3 below). The engine reads and writes S3 and Azure locations in invite codes, and the emulator
+suite tests them; nothing creates Azure containers or member credentials yet.
 
 Members need delete because any member's app erases expired trash. With it a key can also
 replace an object by deleting and creating it, which apps never do (invariant 1). Only the
@@ -540,7 +560,9 @@ prints it (see below).
 
 The code is `register1-` followed by base32 of the register's id and name, its location, the
 member's id and name and the credential, with a checksum against copy mistakes; letter case and
-line breaks are ignored. A passphrase encrypts the content with `age` (scrypt). A code without a
+line breaks are ignored. A code that names a kind of storage this version does not know says it
+was made by a newer version of Register rather than that it is damaged; the same holds for setup
+codes. A passphrase encrypts the content with `age` (scrypt). A code without a
 passphrase is not authenticated: anyone can craft one that points at their own bucket, so the app
 shows the register's name and where it is stored before joining. A Google key in a code is
 accepted only with the fields Google issues and Google's token endpoint, so it cannot redirect
@@ -548,7 +570,9 @@ requests or switch authentication off. Custom S3 and Azure endpoints stay allowe
 S3-compatible services; the join screen shows their host. The S3 region and the Azure account,
 which otherwise become part of the host name, must be plain names, so the host shown is the host
 used. Joining checks that the bucket's `register.json` has the invited register id and refuses a
-register this computer has already joined, then stores the credential in the keychain and writes
+register this computer has already joined (a `register.json` whose name the app would not accept
+as a name, such as one with control characters, is not read as a register at all, by joining or
+by any other path, since the name reaches the config, the window and the terminal), then stores the credential in the keychain and writes
 `.register/config.json`.
 
 A member whose saved access is gone or refused (the owner removed it, or the keychain lost it)
@@ -575,7 +599,9 @@ that creates the bucket and admin credential, and the owner pastes one resulting
 
 The setup code is `register-setup1-` followed by base32 of zlib-compressed JSON naming the bucket
 and the admin credential; zlib's checksum catches copy mistakes, and case and line breaks are
-ignored. It is a secret like an invite code and gets the same validation. Creating the register
+ignored. Codes for Amazon start with `register-setup2-` (format 1 refuses them), so releases that
+read only format 1 say such a code comes from a newer version instead of calling it damaged;
+Google's codes stay at format 1. It is a secret like an invite code and gets the same validation. Creating the register
 first checks the bucket's settings with the admin credential, then saves the admin credential in
 the keychain (the owner's app uses it for everything), writes the config to
 `.register/pending.json`, creates `register.json` (create-if-absent) and only then renames
@@ -608,7 +634,11 @@ of the rights the setup grants under a condition (changing the access policy, de
 creating keys) does not, since Google's answer may leave such a right out, and neither does a
 question that gets no answer (the API is off, the request fails): the old credential may be gone,
 so refusing would leave the owner without access. The key is then accepted and the app says that
-member management could not be confirmed. Only then is
+member management could not be confirmed. On Amazon the app asks IAM's policy simulator, which
+changes nothing, whether the key's own user may make a member with the member boundary, issue and
+delete its keys, delete it, and put it into, take it out of and list the members group. The
+simulator weighs the setup's conditions, so a refusal there refuses the code; a key that may not
+ask the simulator at all is accepted with member management unconfirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
 stays. Settings the bucket lacks are reported rather than refused, since the old credential may
 have changed them. Nothing on the way uses the old credential: opening a register folder never
@@ -616,6 +646,64 @@ contacts the storage, and an owner's folder without a usable keychain entry fail
 its own error (`OwnerAccessMissing`), so the app can offer the replacement there. The app shows
 it in the owner's Settings, from a register in the list that lost the owner's access, and where
 the storage refuses an owner's access.
+
+The owner can also open a register they own on a computer that does not have it, as after the
+one that had it was lost, from a setup code alone (`Engine::open_as_owner`): the code names the
+storage, and the storage holds the register's id and name. Nothing from the other computer is
+needed, and nothing is written to the storage. The code is checked as for replacing owner access
+(`register.json` must be there, readable with the code's credential and not of a newer format;
+the credential must read the bucket's settings and be able to manage members, with the same
+answers refused or accepted with the warning), and refused when this computer's keychain already
+holds access to a register with that id. That last check stops a crafted code whose storage
+copies the id and name of a register this computer has from taking that register's place: the
+existing folder, its config and its keychain entry stay as they were. The folder must hold no
+register, except a pending owner config for the same storage and register, which an attempt that
+stopped part-way left and which doing it again finishes. Finishing it, and finishing a pending
+creation, saves the credential only when the keychain holds nothing for that register or exactly
+this credential, which the stopped attempt saved; anything else belongs to a folder that took
+the register meanwhile, as by joining it, and is refused like a register this computer has. Before anything is written,
+`Engine::owned_register` shows the register's name and storage and who the owner can be on this
+computer: everyone whose versions the storage holds, with how many and when they last shared,
+leaving out the members the provider lists (`Provisioner::members`; a kind of storage that
+cannot list them leaves no one out), names the app would not accept as a person's name, and
+records that erased a project, which any member's app writes. The owner chooses one of them, so that versions shared before stay theirs, or someone
+new, who gets a new member id. Authors are self-declared, so this choice cannot be proven; it
+decides names and activity, never access. On opening, the choice is checked against the same
+list read again. The config (role owner, the register's id and name from the storage, the
+code's location, the chosen identity) is written as pending, the credential saved in the
+keychain, and the pending config confirmed, as when creating a register; while it is pending the
+folder does not open (`Unfinished`), and creating or opening the register again in that folder
+with the same storage finishes it.
+
+Each kind of storage says how the owner gets fresh owner access (`engine::owner_access_modes`,
+`engine::owner_access_steps`): by replacing every earlier owner credential
+(`OwnerAccessMode::ReplaceAll`), or by adding one for one more computer
+(`OwnerAccessMode::AddOne`). Google Cloud offers replacing only, so opening a register on
+another computer ends the owner's access on every other one; the command says so before it
+runs. Amazon S3 offers both: each computer gets owner access of its own, and replacing ends it on
+every computer. Azure offers neither yet. Nothing in opening as owner assumes one computer
+per owner, a credential in the keychain or a location that reads the same on every computer: a
+register is recognised by its id.
+
+The owner's computers with owner access come from the provider (`Provisioner::owner_devices`):
+each has an id that means something only to its kind of storage, a name and the date it was
+added where the storage keeps them, and a mark for this computer. The list is only ever made
+from what the provider says; a name is a hint shown next to it, and a kind of storage whose
+names a member could write ignores one that belongs to no computer. With the list comes how soon
+ending takes effect, so nothing promises more than the storage does. `Provisioner::end_owner_device`
+ends one, another computer or this one; ending this one also deletes the access saved here, so
+the register then asks for owner access again (`Ended::ThisComputer`). Neither can make owner
+access: adding a computer and replacing all stay in the provider's terminal. Naming this
+computer after it was added (`Provisioner::name_this_device`) is for kinds that do not take the
+name when adding. A kind that cannot do this answers `OwnerDevicesUnsupported`, as Google Cloud
+and Azure do for now; one that can once its storage is updated answers `NeedsStorageUpdate`.
+Nothing assumes a number of computers. A computer that was ended gets owner access back the
+way any computer does; for a register already on it, `Engine::owner_access_setup` takes the
+mode too, so where the storage offers `AddOne` the way back leaves the other computers theirs.
+The command line has `register devices` and `register end-device ID`; `replace-owner-access
+--steps` and `open-as-owner --steps` take `--keep-others` for `AddOne` (replacing all stays the
+default and the printed text says which it is), and the three commands that show a terminal
+command take `--computer NAME`, which goes to storage that keeps names when adding.
 
 ### Google Cloud
 
@@ -630,7 +718,13 @@ register's admin service account, enables the account if it was disabled, create
 prints a setup code with it; it changes neither the bucket nor the member accounts, and running
 it again only replaces the key it made. The app builds that command from the bucket in the
 register's config and refuses a name the setup could not have made, so the config file cannot
-put shell text into it. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
+put shell text into it. Without a bucket, as on a computer that does not have the register, the
+script looks for the signed-in account's projects named `register-…` that hold
+`register-admin`, shows each with the register's name from its `register.json` (control
+characters removed, since a member can write that file), and asks which one when there are
+several. Since the script chose the storage there, it then shows the register's name and storage,
+says that going on ends the owner's access on every other computer, and deletes nothing until
+the person types `yes`. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
 $0.02 per GB and month, downloads about $0.12 per GB; `us-central1` is within Google's free
 allowance for small registers. The app walks the owner through this one step at a time, with
@@ -696,6 +790,81 @@ would make that about $0.02 per GB and give the owner a month to notice. New ser
 minutes to apply; the app retries policy writes and key creation while a new account is not
 visible yet.
 
+### Amazon S3
+
+Everything a register has at Amazon is named after its bucket, `register-<suffix>`, so several
+registers fit in one account. Under the IAM path `/<bucket>/`:
+
+- each member is a user `m-<member id>` in `/<bucket>/members/`, in the group `<bucket>-members`,
+  with the member's name in its tag `register-name` (base64url, at most 100 bytes of the name,
+  since tag values allow few characters);
+- the managed policy `<bucket>-member-files` is that group's policy and every member's
+  permissions boundary: `s3:GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload` and
+  `ListMultipartUploadParts` on the bucket's objects, `s3:ListBucket` on the bucket;
+- each of the owner's devices is a user in `/<bucket>/owners/` with one access key, in the group
+  `<bucket>-owners`, whose policy `<bucket>-owner` allows the member rights, reading the bucket's
+  settings, `iam:CreateUser` and `iam:PutUserPermissionsBoundary` in the members path only with
+  the member policy as boundary (condition `iam:PermissionsBoundary`), tagging, listing, issuing
+  and deleting keys of and deleting the users there, adding to, removing from and listing the
+  members group, ending other owner devices (listing and deleting their keys, taking them out of
+  the owners group, deleting them), and asking the policy simulator about its own user. No owner
+  key can create an owner identity, make a key for one or add anyone to the owners group.
+- The bucket's policy refuses, to every user under `/<bucket>/`, any request with temporary
+  credentials (`aws:TokenIssueTime` present), and every bucket action except working with files
+  and reading the settings, so no register key can turn versioning off, change the lifecycle
+  rule or the policy, delete or read older versions or delete the bucket. It also refuses
+  requests without TLS.
+
+The bucket blocks public access, enforces bucket ownership (no access rules file by file), keeps
+versions, and has a lifecycle rule that removes an older version 7 days after it stopped being
+current, removes delete markers left without versions and aborts multipart uploads left
+unfinished for 7 days. A setup code for Amazon names the bucket, its region and one owner device's
+key, and may name that device; it carries no endpoint, the region must be a plain name and the bucket a name without dots,
+and the key must be a long-term one (`AKIA…`).
+
+Inviting creates the user with its boundary and name, adds it to the members group (retrying
+while IAM does not see a user created moments ago yet) and issues its key; when that fails, the
+user is removed again. Listing reads the members group, so it never sees other users in the
+account. Removing deletes the member's keys first, so access ends at the first step, then takes
+the user out of the group and deletes it; doing it again finishes a removal that stopped part
+way. The app reaches IAM, STS and the bucket's settings with requests signed by `object_store`'s
+own signer, and keeps only the error code of Amazon's answers, whose messages name the account.
+
+The owner pastes one command into AWS CloudShell (`console.aws.amazon.com/cloudshell`), signed in
+to their account. It carries `setup/amazon/setup.sh` base64-encoded, like Google's. The script
+stops on an account on Amazon's free plan, which Amazon closes after six months or once its
+credits are used up and later deletes; it goes ahead on the paid plan and on an older account
+without a plan record, and warns and goes ahead when the plan cannot be read. It asks for a
+region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
+one owner computer with its key, and prints a setup code. A run that stops before its code is
+printed, including when CloudShell's window closes (it ignores SIGPIPE and turns HUP, INT and
+TERM into an exit), removes what it made, so no key is left that nobody holds.
+`--add-device [BUCKET]` makes owner access for one more computer; `--replace-owner-access
+[BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
+`register-…` with an owners group) and ask, and replacing asks to confirm. Every mode takes
+`--name NAME`, the computer's name for the owner's other computers: the app checks it as it
+checks member names and passes it base64url-encoded, the script accepts only that exact
+encoding of such a name and stores it unchanged as the user's `register-name` tag, so nothing of
+the name reaches the shell. The app builds these commands from the bucket in the register's
+config and refuses a name the setup could not have made.
+
+The owner's computers are listed from the owners group, filtered to the owners path, with their
+name from the tag and the date the user was made; the one whose user the key in use belongs to
+(from `sts:GetCallerIdentity`) is this computer. An owner key ends another computer as removing a
+member does: its keys, its place in the owners group, then its user. A computer ending itself
+deletes only its own keys, the one in use last, since nothing works after that; the engine then
+deletes the access saved on that computer. A user in the owners group without a key is never
+listed: it is a computer whose ending or adding stopped part way, or one the terminal is adding
+right now, so it is removed only once it is more than 10 minutes old. Ending takes effect within
+a minute. None of this can make owner access. There is no audit trail of file writes: what was deleted can be brought back from the
+older versions, but not who deleted it; changes to users, keys and the bucket's settings are in
+CloudTrail's event history for 90 days.
+
+All of this was tried against a real account before it was taken up: the owner policy's limits,
+including keys and deletion for an owner identity named by user name only, the boundary
+condition, every refusal of the bucket policy, temporary credentials, create-if-absent with and
+without versions, and how long a new or deleted key takes (seconds).
+
 ## Desktop app
 
 The app keeps its own list of register folders in its data folder (only folders, never
@@ -704,8 +873,17 @@ as unavailable, so it can be found again or removed. A member's register without
 the list, and one whose storage refuses the member's access, offers "Join again with a new invite
 code", which joins again into the same folder. Only one copy of the app runs at a time.
 
+An owner register's Settings list the owner's computers where the storage can (otherwise one
+sentence says it cannot yet) and end them after a confirmation that says how soon it takes
+effect and that a lost or stolen computer calls for replacing all. After this computer ends its
+own owner access, its register stays in the list as without the owner's access, which offers
+replacing it or removing the register from the list. Where the storage offers both owner access
+modes, Replace owner access asks which before it shows the command. The app offers the name the
+system gives this computer (its host name, without `.local`) as the name the setup command
+gives the storage; the owner can change or clear it.
+
 The window reaches the engine only through the Tauri commands in
-`apps/desktop/src-tauri/src/commands.rs`, each one call of `engine`, and its capability allows
+`apps/desktop/src-tauri/src/commands/`, each one call of `engine`, and its capability allows
 those commands and nothing else. Paths from the window are checked in Rust before use: a new
 register's folder must have been picked in the native folder dialog, and the file manager is only
 asked to show folders the app hands out: an open register's folder, a project folder directly in
@@ -715,7 +893,15 @@ shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined
 (also when joining again), so the window can drop it. A setup code that replaces the owner's access is kept the same way, with
 the register folder it was checked for, until it is used or the window lets go of it; a failed
-attempt keeps it, so the owner can try again once Google applies a new key. An invite code the owner makes never reaches the window: the app keeps the
+attempt keeps it, so the owner can try again once Google applies a new key. A setup code for
+opening a register the owner has elsewhere is kept the same way, together with what checking it
+found (the register and who the owner can be), so that opening does not read the register's
+history a second time; opening checks everything else again, and the window only ever sees the
+register's name, its storage and the names offered. Both are dropped once the register opens
+or the window lets go of them. The app also refuses such a code for a register in its list,
+naming that folder, also one it cannot open for lack of access, which the engine alone cannot
+see since that folder's keychain entry is gone. An invite code the owner makes never reaches
+the window: the app keeps the
 latest one until its dialog closes, puts it on the clipboard or saves it through the native save
 dialog (readable only by the user where the system allows: on Linux and macOS the file's mode is
 set to owner-only even when the person chose an existing file; on Windows the file keeps the
@@ -794,6 +980,7 @@ crates/register-core   engine: model, remote store, scanning, versions, working 
 crates/register-cli    `register` command line, a thin wrapper over the facade
 apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
 setup/google           Cloud Shell script that creates the owner's bucket and admin credential
+setup/amazon           CloudShell script that creates the owner's bucket and owner computers' keys
 ```
 
 Applications open, create and join register folders through `engine::Engine` and work with

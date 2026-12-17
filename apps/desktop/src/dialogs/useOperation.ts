@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTasks, type TaskKind } from "../app/tasks";
-import type { OnProgress } from "../engine/types";
+import type { OnProgress } from "../engine/projectTypes";
 
 /** Runs an engine operation from a dialog. The operation keeps going if the dialog closes;
  * its outcome then arrives as a notification instead. */

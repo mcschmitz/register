@@ -65,6 +65,13 @@ pub(super) fn pack<T: Serialize>(value: &T) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec(&json, 9)
 }
 
+/// Whether `value` names a kind of storage this version does not know, as a code made by a newer
+/// version of Register may.
+pub(crate) fn names_unknown_provider(value: &serde_json::Value, known: &[&str]) -> bool {
+    (value.get("provider").and_then(serde_json::Value::as_str))
+        .is_some_and(|provider| !known.contains(&provider))
+}
+
 /// Packed data can come from a crafted invite code, so the unpacked size is
 /// capped. Errors carry no detail: a JSON error message can quote the secret.
 pub(super) fn unpack<T: DeserializeOwned>(packed: &[u8]) -> Option<T> {

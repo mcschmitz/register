@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
-import { MockEngine } from "../engine/mock";
+import { MockEngine } from "../engine/mock/MockEngine";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 
@@ -11,7 +11,13 @@ function renderApp(engine: MockEngine, checksForUpdates: boolean) {
   render(
     <EngineProvider
       engine={engine}
-      app={{ trial: false, version: "0.1.0", checksForUpdates, savesPrivateFiles: true }}
+      app={{
+        trial: false,
+        version: "0.1.0",
+        checksForUpdates,
+        savesPrivateFiles: true,
+        computerName: null,
+      }}
     >
       <TasksProvider>
         <App />

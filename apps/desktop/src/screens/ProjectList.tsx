@@ -7,9 +7,9 @@ import type {
   ProjectList as List,
   ProjectStatus,
   ProjectSummary,
-  RegisterInfo,
   UnreadableProject,
-} from "../engine/types";
+} from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatDay, formatWhen } from "../format";
 import { ProgressBar, StatusSymbol, addingText, otherFolderName, statusText } from "../ui/ui";
 import { addingStatus } from "./AddingDetail";

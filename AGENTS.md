@@ -26,6 +26,9 @@ moon toolchain plugins.
   level.
 - Comments and doc comments only where a name cannot say it. No header comments restating the
   file or function name.
+- Prefer short source files, Rust and TypeScript alike. When a file that is not a test grows past
+  about 600 lines, look for a part that stands on its own and give it its own module. This is a
+  recommendation, not a limit: do not split a file only to meet the number.
 - Before opening a pull request, read `.agents/rules/pull-requests.md`.
 - Every pull request keeps the documentation true. When behaviour or the window changes, update
   `README.md`, `docs/user-guide.md` and `docs/how-it-works.md` in the same change, and retake the
@@ -44,8 +47,11 @@ moon toolchain plugins.
   run the unit tests, and the full checks too while the repository is public (they are skipped
   while it is private, since macOS and Windows minutes cost money then).
   Started by hand, the `CI` workflow runs the same full checks on `development` or on a branch
-  that already contains this manual trigger.
-  Code touching paths, file metadata or the keychain must work on all three.
+  that already contains this manual trigger. Each platform's checks stop after 45 minutes.
+  Code touching paths, file metadata or the keychain must work on all three, and so must the
+  tests of the setup scripts, though the scripts themselves run only in the providers' Linux
+  terminals. Those tests run the scripts through `crates/register-core/tests/scripts`, which
+  stops a script after a minute.
 - `Dependency audit` runs `cargo audit --file Cargo.lock --deny yanked` and `pnpm audit` on
   Mondays, on pull requests changing either lockfile or the workflow, and on manual runs.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag

@@ -8,6 +8,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- The owner can open a register they own on a computer that does not have it, such as after
+  the one that had it was lost, from a new setup code alone. They choose their own name from the
+  register's history, so the versions they shared stay theirs. In the app choose **Open a
+  register you own**; on the command line, `register open-as-owner`.
+- Using a register on two computers, Register tells you when you start changing a project that
+  you are already changing on your other computer, instead of mistaking it for this one's.
+  Copies of Register from before this still work alongside, but may not see it.
+- The list of registers and each register's screen now show where its files are kept, such as
+  "Google Cloud · studio-files". A trial register says its files stay on this computer.
+- Registers can keep their files with Amazon Web Services. Choose it in **Create a register**;
+  the app shows a command to run in AWS CloudShell (on the command line,
+  `register setup-storage amazon`). Deleted and replaced files stay recoverable for 7 days.
+  Amazon storage keeps no record of who changed which file. Each of the owner's computers can
+  have its own owner access: **Open a register you own** can add this computer and keep the
+  others, or end their access after a computer was lost. Apps released before this call an
+  Amazon setup or invite code one for a newer version.
+- With Amazon Web Services, a register's Settings list your computers as owner, with their
+  names and when they were added. You can end another computer's owner access, or stop using
+  this computer as owner, after a confirmation that says what follows. Replace owner access asks
+  whether your other computers keep theirs, and the setup steps name this computer.
+- With Amazon Web Services, `register devices` lists the owner's computers, with their names
+  and when they were added, and `register end-device` ends one, from another computer or from
+  itself. `register replace-owner-access --steps --keep-others` gives a computer its owner
+  access back without ending the others'. The commands that show what to run in CloudShell take
+  `--computer NAME`, the name the other computers show for this one.
+
+### Changed
+
+- Every screen, and `register info`, now names storage in the same plain words, such as
+  "Amazon Web Services" instead of "amazon".
+
+### Security
+
+- A setup code is now enough to open a register as its owner on any computer. Keep it like a
+  password, and paste only a code you made yourself in your own account.
+
 ## [0.2.1] - 2026-12-13
 
 ### Security
@@ -111,7 +151,8 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.2.1...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mcschmitz/register/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mcschmitz/register/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mcschmitz/register/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/mcschmitz/register/releases/tag/v0.1.0

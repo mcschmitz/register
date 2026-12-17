@@ -24,7 +24,7 @@
 </p>
 
 Register is a desktop app for macOS and Windows. One person, the owner, sets up storage in
-their own Google account once. Everyone else joins with an invite code and needs no account
+their own Google or Amazon Web Services account once. Everyone else joins with an invite code and needs no account
 anywhere. Each project folder gets a history: who shared what, when, and with which note, and any
 earlier version can be brought back. There is no Register server in between, and no subscription.
 
@@ -55,8 +55,8 @@ earlier version can be brought back. There is no Register server in between, and
 
 ## How it works
 
-Each person's copy of Register talks straight to the owner's storage at Google, with its own
-key. There is no Register server and no Register account: the owner pays Google for the space,
+Each person's copy of Register talks straight to the owner's storage at Google or Amazon, with
+its own key. There is no Register server and no Register account: the owner pays for the space,
 decides who gets in, and can take anyone's access away again. A file that did not change is
 stored once per project, however many versions contain it.
 
@@ -77,14 +77,18 @@ If you have 0.1.0, install the latest version manually. Your projects stay in pl
 
 ### If you set up a register
 
-You are the owner: the projects are kept in your Google account and you invite the others.
+You are the owner: the projects are kept in your own account and you invite the others.
 
-1. In Register, choose **Create a register**. It walks you through setting up storage at Google:
-   you copy one command into a Google page and paste one code back. It takes about ten minutes
-   and needs a Google account with a payment method.
+1. In Register, choose **Create a register** and where to keep the files: Google Cloud or Amazon
+   Web Services. It walks you through setting up storage there: you copy one command into a page
+   of theirs and paste one code back. It takes about ten minutes and needs an account with a
+   payment method (at Amazon, on the paid plan).
 2. Name the register and choose a folder on your computer for it.
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
+
+If the computer with your register is lost, choose **Open a register you own** on another one:
+a new setup code from your account is all it needs.
 
 ### If you were invited
 
@@ -120,11 +124,11 @@ folder on one computer instead of at Google. Both need the source code; see
 
 And where its limits are:
 
-- Files are not encrypted on your computer before they are sent. Google, and anyone holding the
-  owner's access, can read them.
+- Files are not encrypted on your computer before they are sent. Google or Amazon, and anyone
+  holding the owner's access, can read them.
 - Everyone in a register can read every project in it, and could delete files even without the
-  app. Deleted files can be brought back for 7 days afterwards: Google keeps them that long, and
-  the owner can restore them.
+  app. Deleted files can be brought back for 7 days afterwards: the storage keeps them that long,
+  and the owner can restore them. Amazon storage keeps no record of who changed which file.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
 - Whoever holds the owner's access can let anyone in as a member and remove members, but cannot

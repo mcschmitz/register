@@ -60,7 +60,7 @@ const shots = [
       // The time left appears once a transfer has run for 20 seconds.
       await page.getByText(/left$/).first().waitFor({ timeout: 60_000 });
     },
-    clip: { x: 0, y: 56, width: 1280, height: 420 },
+    clip: { x: 0, y: 56, width: 1280, height: 350 },
   },
   {
     name: "activity",
@@ -92,6 +92,14 @@ const shots = [
     clip: "dialog",
   },
   {
+    name: "registers",
+    hash: "#/",
+    ready: "Your registers",
+    viewport: { width: 760, height: 560 },
+    // Ends below the second register, above the ones that cannot be opened.
+    clip: { x: 0, y: 0, width: 760, height: 350 },
+  },
+  {
     name: "trash",
     hash: `${register}/trash/prj-7`,
     ready: "Put back",
@@ -102,8 +110,26 @@ const shots = [
     name: "setup",
     hash: "#/create",
     ready: "What it costs",
-    viewport: { width: 760, height: 1000 },
+    viewport: { width: 760, height: 1250 },
     clip: "main",
+  },
+  {
+    name: "setup-amazon",
+    hash: "#/create",
+    act: async (page) => {
+      await page.getByRole("radio", { name: /Amazon Web Services/ }).check();
+      await page.getByText("Good to know").waitFor();
+    },
+    viewport: { width: 760, height: 1450 },
+    clip: "main",
+  },
+  {
+    name: "computers",
+    query: "?amazon",
+    hash: `${register}/settings`,
+    ready: "Studio iMac",
+    viewport: { width: 760, height: 1000 },
+    clip: "#owner-computers",
   },
   {
     name: "invite",
@@ -127,6 +153,21 @@ const shots = [
     },
     clip: "main",
   },
+  {
+    name: "own",
+    hash: "#/open-own",
+    act: async (page) => {
+      await page
+        .getByLabel("Setup code")
+        .fill("register-setup1-made-up-sample-code-for-the-preview");
+      await page.getByRole("button", { name: "Check the code" }).click();
+      await page.getByRole("radio", { name: /Mia/ }).check();
+      await page.getByRole("button", { name: "Choose folder…" }).click();
+      await page.getByText("/Users/mia/Projects/Register").waitFor();
+    },
+    viewport: { width: 760, height: 1000 },
+    clip: "main",
+  },
 ];
 
 async function take(browser, base, shot) {
@@ -145,9 +186,9 @@ async function take(browser, base, shot) {
   if (shot.act) await shot.act(page);
   await page.waitForTimeout(600);
   const path = `${out}${shot.name}.png`;
-  if (shot.clip === "dialog" || shot.clip === "main") {
+  if (typeof shot.clip === "string") {
     await page
-      .locator(shot.clip === "dialog" ? "dialog[open]" : "main")
+      .locator(shot.clip === "dialog" ? "dialog[open]" : shot.clip)
       .first()
       .screenshot({ path });
   } else {

@@ -2,7 +2,8 @@ import { Archive, CircleAlert, HardDriveDownload, Send, Trash2, Undo2, X } from 
 import { useState } from "react";
 import { navigate } from "../app/route";
 import { useEngine } from "../engine/context";
-import type { AddingProject, ProjectSummary, RegisterInfo } from "../engine/types";
+import type { AddingProject, ProjectSummary } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatSize, plural, totalCount } from "../format";
 import { Modal, Notice, errorMessage } from "../ui/ui";
 import { NoteField } from "./NoteField";

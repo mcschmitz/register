@@ -1,8 +1,9 @@
 import { CircleAlert, CircleCheck, FlaskConical, X } from "lucide-react";
 import { useAppInfo, useLive } from "../engine/context";
-import { CreateRegister } from "../screens/CreateRegister";
+import { CreateRegister } from "../screens/createRegister/CreateRegister";
 import { JoinAgainScreen } from "../screens/JoinAgain";
 import { JoinRegister } from "../screens/JoinRegister";
+import { OpenOwnRegister } from "../screens/OpenOwnRegister";
 import { RegisterList } from "../screens/RegisterList";
 import { RegisterScreen } from "../screens/RegisterScreen";
 import { OwnerAccessScreen } from "../screens/ReplaceOwnerAccess";
@@ -39,6 +40,8 @@ function Shell() {
     screen = <CreateRegister />;
   } else if (route.screen === "join") {
     screen = <JoinRegister />;
+  } else if (route.screen === "open-own") {
+    screen = <OpenOwnRegister />;
   } else if (route.screen === "owner-access") {
     screen = <OwnerAccessScreen folder={route.folder} />;
   } else if (route.screen === "join-again") {

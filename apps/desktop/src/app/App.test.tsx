@@ -2,8 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
-import { MockEngine } from "../engine/mock";
-import { EngineError, type FolderComparison } from "../engine/types";
+import { MockEngine } from "../engine/mock/MockEngine";
+import type { FolderComparison } from "../engine/projectTypes";
+import { EngineError } from "../engine/types";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 
@@ -304,6 +305,19 @@ describe("App", () => {
     await user.click(within(putBack).getByRole("button", { name: "Put back" }));
     const list = await screen.findByRole("main", { name: "Projects" });
     expect(await within(list).findByRole("link", { name: "Northern Lights" })).toBeInTheDocument();
+  });
+
+  it("shows where each register’s files are kept in the list and on its own screen", async () => {
+    const { user } = renderApp("#/");
+    const studioLink = await screen.findByRole("link", { name: "Harbour Lane Studio" });
+    const filmLink = await screen.findByRole("link", { name: "Lena’s Short Film" });
+    expect(studioLink.closest("li")).toHaveTextContent("Google Cloud · register-harbour-lane-k3x9");
+    expect(filmLink.closest("li")).toHaveTextContent("Amazon Web Services · lena-short-film");
+
+    await user.click(studioLink);
+    expect(await screen.findByRole("banner")).toHaveTextContent(
+      "Google Cloud · register-harbour-lane-k3x9",
+    );
   });
 
   it("shows where an invite leads and asks before joining", async () => {
@@ -622,6 +636,27 @@ describe("App", () => {
     });
   });
 
+  it("sets up Amazon storage with Amazon’s own steps and setup code", async () => {
+    const { engine, user } = renderApp("#/create");
+    const openStorageSetup = vi.spyOn(engine, "openStorageSetup");
+    await user.click(await screen.findByRole("radio", { name: /Amazon Web Services/ }));
+    expect(screen.getByText(/keeps no record of who changed which file/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await user.type(screen.getByLabelText("This computer’s name"), "Mia’s laptop");
+    await user.click(screen.getByRole("button", { name: "Open Amazon Web Services" }));
+    expect(openStorageSetup).toHaveBeenCalledWith("amazon", "Mia’s laptop");
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    expect(screen.getByText(/still on Amazon’s free plan/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "I have the code" }));
+    expect(screen.getByText(/It starts with “register-setup2-”/)).toBeInTheDocument();
+    await user.type(
+      screen.getByLabelText("Setup code"),
+      "register-setup2-abcdefghijklmnopqrstuvwxyz",
+    );
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    expect(await screen.findByText(/with Amazon Web Services/)).toBeInTheDocument();
+  });
+
   it("invites with a generated passphrase and removes a member’s access", async () => {
     const { engine, user } = renderApp(`${studio}/people`);
     const copyInvite = vi.spyOn(engine, "copyInvite");
@@ -700,7 +735,11 @@ describe("App", () => {
   it("tells about others’ work inside and goes where a clicked notification leads", async () => {
     const { engine, user } = renderApp(studio);
     await screen.findByRole("main", { name: "Projects" });
-    const sam = { member: { id: "mem-sam", name: "Sam" }, since: new Date().toISOString() };
+    const sam = {
+      member: { id: "mem-sam", name: "Sam" },
+      since: new Date().toISOString(),
+      elsewhere: false,
+    };
     act(() => {
       engine.report({
         type: "notice",
@@ -756,6 +795,29 @@ describe("App", () => {
     expect(screen.queryByLabelText("New setup code")).not.toBeInTheDocument();
   });
 
+  it("replaces owner access with the steps of the register’s own provider", async () => {
+    const { engine, user } = renderApp("#/");
+    const amazon = {
+      provider: "amazon" as const,
+      url: "https://console.aws.amazon.com/cloudshell/home",
+      command: "bash -c … register-setup --add-device register-k3x9q2mz7ab4 --name U3R1ZGlvIGlNYWM",
+    };
+    vi.spyOn(engine, "ownerAccessSteps").mockResolvedValue(amazon);
+    const open = vi.spyOn(engine, "openOwnerAccessSetup").mockResolvedValue(amazon);
+    await user.click(await screen.findByRole("link", { name: "Replace owner access…" }));
+    expect(await screen.findByText(/the Amazon account you created/)).toBeInTheDocument();
+    const opener = screen.getByRole("button", { name: "Open Amazon Web Services" });
+    expect(opener).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /Keep their owner access/ }));
+    await user.type(screen.getByLabelText("This computer’s name"), "Studio iMac");
+    await user.click(opener);
+
+    expect(open).toHaveBeenCalledWith("/Users/mia/Registers/Tour Mixes", "add-one", "Studio iMac");
+    expect(await screen.findByText(/--add-device register-k3x9q2mz7ab4/)).toBeInTheDocument();
+    expect(screen.getByText(/your other computers keep theirs/)).toBeInTheDocument();
+    expect(screen.getByText(/It starts with “register-setup2-”/)).toBeInTheDocument();
+  });
+
   it("lets a member without access join again into the same folder", async () => {
     const { engine, user } = renderApp("#/");
     const joinAgain = vi.spyOn(engine, "joinAgain");
@@ -768,5 +830,168 @@ describe("App", () => {
 
     expect(joinAgain).toHaveBeenCalledWith("/Users/mia/Registers/Spring Catalogue");
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
+  });
+
+  it("warns before asking for a setup code, then opens the owner’s register as the name they chose", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    const openAsOwner = vi.spyOn(engine, "openAsOwner");
+    const forget = vi.spyOn(engine, "forgetSetupCode");
+    const main = within(await screen.findByRole("main"));
+    const warning = main.getByText(/Only paste a setup code you made yourself/);
+    const codeField = main.getByLabelText("Setup code");
+    expect(
+      warning.compareDocumentPosition(codeField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(main.getByText(/ends your owner access on every other computer/)).toBeInTheDocument();
+
+    await user.type(codeField, "register-setup1-abcdefghijklmnopqrstuvwxyz");
+    await user.click(main.getByRole("button", { name: "Check the code" }));
+    await user.click(await main.findByRole("button", { name: "Choose folder…" }));
+    const open = main.getByRole("button", { name: "Open Riverside Sessions" });
+    expect(open).toBeDisabled();
+    await user.click(main.getByRole("radio", { name: /Mia.*23 versions/ }));
+    await user.click(open);
+
+    expect(await screen.findByRole("heading", { name: "Riverside Sessions" })).toBeInTheDocument();
+    expect(openAsOwner).toHaveBeenCalledWith(
+      { kind: "known", member: "mem-mia" },
+      "/Users/mia/Projects/Register",
+    );
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("finds an owner’s register in a trial without a setup code", async () => {
+    window.location.hash = "#/open-own";
+    const app = {
+      trial: true,
+      version: "0.1.0",
+      checksForUpdates: false,
+      savesPrivateFiles: true,
+      computerName: null,
+    };
+    render(
+      <EngineProvider engine={new MockEngine({ delayScale: 0, trial: true })} app={app}>
+        <TasksProvider>
+          <App />
+        </TasksProvider>
+      </EngineProvider>,
+    );
+    const user = userEvent.setup();
+    const main = within(await screen.findByRole("main"));
+    expect(await main.findByText("In this trial no setup code is needed.")).toBeInTheDocument();
+    expect(main.queryByLabelText("Setup code")).toBeNull();
+    await user.click(main.getByRole("button", { name: "Look for the register" }));
+
+    expect(
+      await main.findByRole("heading", { name: "Who are you in this register?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens an owner’s Amazon register on one more computer, keeping the others", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    const openSetup = vi.spyOn(engine, "openOwnedRegisterSetup");
+    const main = within(await screen.findByRole("main"));
+    await user.click(main.getByRole("radio", { name: /Amazon Web Services/ }));
+    await user.click(main.getByRole("radio", { name: /Keep their owner access/ }));
+    expect(main.getByText(/Your other computers keep their owner access/)).toBeInTheDocument();
+    expect(main.queryByText(/ends your owner access on every other computer/)).toBeNull();
+    await user.click(main.getByRole("button", { name: "Open Amazon Web Services" }));
+
+    expect(openSetup).toHaveBeenCalledWith("amazon", "add-one", null);
+    expect(await main.findByText(/--add-device/)).toBeInTheDocument();
+    await user.type(
+      main.getByLabelText("Setup code"),
+      "register-setup2-abcdefghijklmnopqrstuvwxyz",
+    );
+    await user.click(main.getByRole("button", { name: "Check the code" }));
+    expect(await main.findByText(/with Amazon Web Services/)).toBeInTheDocument();
+  });
+
+  it("lists the owner’s computers at Amazon and ends another after saying what that does", async () => {
+    const engine = new MockEngine({ delayScale: 0, amazon: true });
+    const { user } = renderApp(`${studio}/settings`, engine);
+    const section = within(
+      (await screen.findByRole("heading", { name: "Your computers as owner" })).closest(
+        "section",
+      ) as HTMLElement,
+    );
+    expect(await section.findByText("Studio iMac")).toBeInTheDocument();
+    expect(section.getByText("This computer")).toBeInTheDocument();
+    await user.click(section.getByRole("button", { name: "End owner access: Studio iMac" }));
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/within a minute/)).toBeInTheDocument();
+    expect(dialog.getByText(/Lost or stolen\?/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "End owner access" }));
+
+    await waitFor(() => {
+      expect(section.queryByText("Studio iMac")).toBeNull();
+    });
+  });
+
+  it("stops using this computer as owner only after saying what follows", async () => {
+    const engine = new MockEngine({ delayScale: 0, amazon: true });
+    const end = vi.spyOn(engine, "endOwnerDevice");
+    const { user } = renderApp(`${studio}/settings`, engine);
+    await user.click(
+      await screen.findByRole("button", { name: "Stop using this computer as owner" }),
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/your other computers keep their owner access/)).toBeInTheDocument();
+    expect(dialog.getByText(/keep your other computers’ owner access/)).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Stop using it as owner" }));
+
+    expect(end).toHaveBeenCalledWith("reg-harbour-lane", "o-k3x9q2mzab");
+    expect(await screen.findByRole("heading", { name: "Your registers" })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Replace owner access…" })).toHaveLength(2);
+  });
+
+  it("says plainly where the storage can’t show the owner’s computers", async () => {
+    renderApp(`${studio}/settings`);
+
+    expect(
+      await screen.findByText("Google Cloud can’t show your computers as owner yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("names another computer without a name by when it was added, never as this computer", async () => {
+    const engine = new MockEngine({ delayScale: 0, amazon: true });
+    vi.spyOn(engine, "ownerDevices").mockResolvedValue({
+      devices: [
+        {
+          id: "o-this",
+          name: "Mia’s MacBook Pro",
+          added: "2026-05-10T09:00:00Z",
+          thisComputer: true,
+        },
+        { id: "o-other", name: null, added: "2026-11-02T09:00:00Z", thisComputer: false },
+      ],
+      endingTakesEffect: "within-a-minute",
+    });
+    const { user } = renderApp(`${studio}/settings`, engine);
+    await user.click(
+      await screen.findByRole("button", {
+        name: /End owner access: the computer without a name added Nov 2/,
+      }),
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByRole("heading", {
+        name: "End the owner access of the computer without a name added Nov 2?",
+      }),
+    ).toBeInTheDocument();
+    expect(dialog.queryByText(/This computer/)).toBeNull();
+  });
+
+  it("won’t open the terminal with a computer name too long for the storage", async () => {
+    const { user } = renderApp("#/create");
+    await user.click(await screen.findByRole("radio", { name: /Amazon Web Services/ }));
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await user.type(screen.getByLabelText("This computer’s name"), "é".repeat(51));
+
+    expect(screen.getByText(/too long for the online storage/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Amazon Web Services" })).toBeDisabled();
   });
 });

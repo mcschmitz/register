@@ -157,3 +157,17 @@ fn invite_refuses_a_file_name_that_is_not_text_before_making_a_member() {
     let members = register(home.path(), &["-C", &folder, "members"]);
     assert!(!String::from_utf8(members.stdout).unwrap().contains("Alex"));
 }
+
+#[test]
+fn devices_says_plainly_when_the_storage_cannot_show_the_owners_computers() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = owner_register(home.path());
+
+    let listed = register(home.path(), &["--register", &folder, "devices"]);
+
+    assert!(!listed.status.success());
+    assert!(
+        String::from_utf8_lossy(&listed.stderr)
+            .contains("this kind of storage cannot show or end the owner's computers yet")
+    );
+}

@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use chrono::{DateTime, TimeDelta, Utc};
 use futures::stream::BoxStream;
 use object_store::memory::InMemory;
 use object_store::path::Path;
@@ -15,13 +14,16 @@ use tempfile::TempDir;
 use ulid::Ulid;
 
 use super::debounce::Debouncer;
+use super::events::Listed;
 use super::local::{FolderMap, Inspection, inspect};
 use super::tracker::{Mine, Tracker, decide};
 use super::*;
-use crate::model::{ActivityState, Author, MemberId, Version};
+use crate::model::{ActivityEvent, FORMAT_VERSION};
+use crate::model::{ActivityState, Author, DeviceId, MemberId, Version};
 use crate::profile::{Ableton, Profile};
 use crate::scan::IgnoreRules;
 use crate::store::{RemoteStore, Transferred, keys};
+use crate::timestamp::Timestamp;
 use crate::versions::{Choices, Register};
 
 fn no_progress(_: Transferred) {}
@@ -65,7 +67,7 @@ async fn add_song(register: &Register) -> Version {
 }
 
 /// A check made once every file has been left alone long enough to be read.
-async fn check(tracker: &mut Tracker, project: ProjectId, now: DateTime<Utc>) -> Vec<Update> {
+async fn check(tracker: &mut Tracker, project: ProjectId, now: Timestamp) -> Vec<Update> {
     let settle = tracker.settings.settle;
     let later = SystemTime::now() + settle;
     let inspection = inspect(&tracker.register, project, later, settle).await;
@@ -73,7 +75,7 @@ async fn check(tracker: &mut Tracker, project: ProjectId, now: DateTime<Utc>) ->
 }
 
 async fn working_on(store: &RemoteStore, project: ProjectId) -> Vec<String> {
-    let activity = read(store, Utc::now(), Settings::default().window)
+    let activity = read(store, Timestamp::now(), Settings::default().window)
         .await
         .unwrap();
     (activity.projects.get(&project).into_iter().flatten())
@@ -103,19 +105,21 @@ fn debouncer_waits_for_quiet_but_not_longer_than_the_max_delay() {
 #[test]
 fn working_is_repeated_before_the_window_ends_with_the_original_start() {
     let settings = Settings::default();
-    let refresh = TimeDelta::from_std(settings.refresh).unwrap();
-    let start = Utc::now();
+    let refresh = settings.refresh;
+    let start = Timestamp::from_unix(1_796_843_100, 250_000_000).unwrap();
     let mine = Some(Mine {
         since: start,
         written: start,
     });
 
-    let early = start + refresh - TimeDelta::seconds(1);
+    let early = start
+        .checked_add(refresh - Duration::from_millis(1))
+        .unwrap();
     assert_eq!(decide(mine, true, early, &settings), None);
     assert_eq!(
-        decide(mine, true, start + refresh, &settings),
+        decide(mine, true, start.checked_add(refresh).unwrap(), &settings),
         Some(ActivityState::Working {
-            for_seconds: refresh.num_seconds() as u64
+            for_seconds: refresh.as_secs()
         })
     );
 }
@@ -128,28 +132,64 @@ async fn each_members_latest_event_decides_and_times_come_from_the_storage() {
     let project = ProjectId(Ulid::new());
     let working = |for_seconds| ActivityState::Working { for_seconds };
 
-    let before = Utc::now();
-    events::write(&store, project, alex.author(), working(600))
+    let before = Timestamp::now();
+    events::write(&store, project, alex.author(), alex.device(), working(600))
         .await
         .unwrap();
-    let after = Utc::now();
-    events::write(&store, project, bo.author(), working(0))
+    let after = Timestamp::now();
+    events::write(&store, project, bo.author(), bo.device(), working(0))
         .await
         .unwrap();
-    events::write(&store, project, bo.author(), ActivityState::Idle)
-        .await
-        .unwrap();
+    events::write(
+        &store,
+        project,
+        bo.author(),
+        bo.device(),
+        ActivityState::Idle,
+    )
+    .await
+    .unwrap();
 
-    let activity = read(&store, Utc::now(), Settings::default().window)
+    let activity = read(&store, Timestamp::now(), Settings::default().window)
         .await
         .unwrap();
     let [alex_working] = &activity.projects[&project][..] else {
         panic!("only Alex should be working: {activity:?}");
     };
     assert_eq!(&alex_working.member, alex.author());
-    let ten_minutes = TimeDelta::minutes(10);
-    assert!(alex_working.since >= before - ten_minutes - TimeDelta::seconds(1));
-    assert!(alex_working.since <= after - ten_minutes);
+    let ten_minutes = Duration::from_secs(600);
+    assert!(alex_working.since >= before.saturating_sub(ten_minutes + Duration::from_secs(1)));
+    assert!(alex_working.since <= after.saturating_sub(ten_minutes));
+}
+
+#[test]
+fn events_count_from_the_window_edge_and_work_starts_when_the_event_says() {
+    let window = Duration::from_secs(600);
+    let now = Timestamp::from_unix(1_796_843_100, 250_000_000).unwrap();
+    let project = ProjectId(Ulid::new());
+    let listed = |name: &str, age: Duration, for_seconds| Listed {
+        stored_at: now.saturating_sub(age),
+        id: Ulid::new(),
+        event: Some(ActivityEvent {
+            format: FORMAT_VERSION,
+            project,
+            member: Author {
+                id: MemberId(Ulid::new()),
+                name: name.into(),
+            },
+            device: None,
+            state: ActivityState::Working { for_seconds },
+        }),
+    };
+    let at_the_edge = listed("Alex", window, 0);
+    let inside = listed("Bo", window - Duration::from_millis(1), 90);
+
+    let activity = events::derive(&[at_the_edge, inside], now, window);
+
+    let [bo] = &activity.projects[&project][..] else {
+        panic!("only Bo should be working: {activity:?}");
+    };
+    assert_eq!(bo.since.to_string(), "2026-12-09T18:53:30.251Z");
 }
 
 #[tokio::test]
@@ -162,12 +202,15 @@ async fn activity_older_than_the_window_is_ignored() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
     .unwrap();
 
-    let later = Utc::now() + TimeDelta::from_std(window).unwrap() + TimeDelta::seconds(1);
+    let later = Timestamp::now()
+        .checked_add(window + Duration::from_secs(1))
+        .unwrap();
     assert_eq!(
         read(&store, later, window).await.unwrap(),
         Activity::default()
@@ -194,12 +237,13 @@ async fn an_unreadable_event_does_not_hide_the_others() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
     .unwrap();
 
-    let activity = read(&store, Utc::now(), Settings::default().window)
+    let activity = read(&store, Timestamp::now(), Settings::default().window)
         .await
         .unwrap();
     assert_eq!(activity.unreadable, 1);
@@ -216,17 +260,18 @@ async fn local_changes_open_activity_and_publishing_closes_it() {
         &store,
         project,
         bo.author(),
+        bo.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
     .unwrap();
     let mut tracker = Tracker::new(alex.clone(), Settings::default());
-    tracker.poll(Utc::now()).await;
-    check(&mut tracker, project, Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     assert_eq!(working_on(&store, project).await, ["Bo"]);
 
     write(&alex, "Song/Song.als", "set 2");
-    let updates = check(&mut tracker, project, Utc::now()).await;
+    let updates = check(&mut tracker, project, Timestamp::now()).await;
     let [
         Update::LocalChanges {
             has_changes: true,
@@ -245,7 +290,7 @@ async fn local_changes_open_activity_and_publishing_closes_it() {
         .await
         .unwrap();
     drop(copy);
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     assert_eq!(working_on(&store, project).await, ["Bo"]);
 }
 
@@ -255,13 +300,13 @@ async fn a_folder_that_went_missing_closes_activity_and_stays_watched_under_its_
     let (_alex_dir, alex) = member("Alex", &store);
     let project = add_song(&alex).await.project;
     let mut tracker = Tracker::new(alex.clone(), Settings::default());
-    tracker.poll(Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
     write(&alex, "Song/Song.als", "set 2");
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     assert_eq!(working_on(&store, project).await, ["Alex"]);
 
     std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
-    let updates = check(&mut tracker, project, Utc::now()).await;
+    let updates = check(&mut tracker, project, Timestamp::now()).await;
 
     assert!(
         matches!(
@@ -284,7 +329,7 @@ async fn a_folder_without_changes_going_missing_and_coming_back_is_reported_both
     let (_alex_dir, alex) = member("Alex", &store);
     let project = add_song(&alex).await.project;
     let mut tracker = Tracker::new(alex.clone(), Settings::default());
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     let (song, renamed) = (alex.root().join("Song"), alex.root().join("Song 2"));
     let unchanged = |updates: &[Update]| {
         matches!(
@@ -297,9 +342,9 @@ async fn a_folder_without_changes_going_missing_and_coming_back_is_reported_both
     };
 
     std::fs::rename(&song, &renamed).unwrap();
-    let gone = check(&mut tracker, project, Utc::now()).await;
+    let gone = check(&mut tracker, project, Timestamp::now()).await;
     std::fs::rename(&renamed, &song).unwrap();
-    let back = check(&mut tracker, project, Utc::now()).await;
+    let back = check(&mut tracker, project, Timestamp::now()).await;
 
     assert!(unchanged(&gone), "{gone:?}");
     assert!(unchanged(&back), "{back:?}");
@@ -311,13 +356,13 @@ async fn a_folder_back_with_other_files_counts_as_unchanged_until_compared() {
     let (_alex_dir, alex) = member("Alex", &store);
     let project = add_song(&alex).await.project;
     let mut tracker = Tracker::new(alex.clone(), Settings::default());
-    tracker.poll(Utc::now()).await;
-    check(&mut tracker, project, Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
 
     write_at(&alex, "Song/Song.als", "someone else's", an_hour_ago());
-    let back = check(&mut tracker, project, Utc::now()).await;
+    let back = check(&mut tracker, project, Timestamp::now()).await;
 
     assert!(
         matches!(
@@ -340,9 +385,9 @@ async fn a_project_given_its_folder_under_a_new_name_is_watched_there() {
     let (_alex_dir, alex) = member("Alex", &store);
     let project = add_song(&alex).await.project;
     let mut tracker = Tracker::new(alex.clone(), Settings::default());
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     std::fs::rename(alex.root().join("Song"), alex.root().join("Song 2")).unwrap();
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
 
     let mut copy = alex.working_copy(project).await.unwrap();
     let (rules, stop) = (IgnoreRules::default(), Arc::new(AtomicBool::new(false)));
@@ -351,7 +396,7 @@ async fn a_project_given_its_folder_under_a_new_name_is_watched_there() {
         .await
         .unwrap();
     drop(copy);
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
 
     let changed = alex.root().join("Song 2/Song.als");
     assert_eq!(tracker.folders.project_of(&changed), Some(project));
@@ -390,11 +435,11 @@ async fn files_the_app_downloaded_are_not_changes_but_an_edit_right_after_is() {
     let (_bo_dir, bo) = member("Bo", &store);
     let project = add_song(&alex).await.project;
     let mut tracker = Tracker::new(bo.clone(), Settings::default());
-    tracker.poll(Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
     let mut check_now = async || {
         let settle = tracker.settings.settle;
         let inspection = inspect(&bo, project, SystemTime::now(), settle).await;
-        tracker.checked(project, inspection, Utc::now()).await
+        tracker.checked(project, inspection, Timestamp::now()).await
     };
     let has_changes = |updates: Vec<Update>| match &updates[..] {
         [Update::LocalChanges { has_changes, .. }] => *has_changes,
@@ -423,16 +468,88 @@ async fn activity_a_crashed_app_left_open_is_closed_after_the_first_poll() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
     .unwrap();
 
     let mut tracker = Tracker::new(alex.clone(), Settings::default());
-    check(&mut tracker, project, Utc::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
     assert_eq!(working_on(&store, project).await, ["Alex"]);
-    tracker.poll(Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
     assert!(working_on(&store, project).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_same_member_working_on_another_computer_counts_as_someone_else() {
+    let store = RemoteStore::in_memory();
+    let (_dir, desk) = member("Alex", &store);
+    let project = add_song(&desk).await.project;
+    let working = ActivityState::Working { for_seconds: 0 };
+    events::write(&store, project, desk.author(), desk.device(), working)
+        .await
+        .unwrap();
+    let laptop = desk.clone().with_device(DeviceId(Ulid::new()));
+    let mut tracker = Tracker::new(laptop.clone(), Settings::default());
+    tracker.poll(Timestamp::now()).await;
+    check(&mut tracker, project, Timestamp::now()).await;
+
+    write(&laptop, "Song/Song.als", "set 2");
+    let updates = check(&mut tracker, project, Timestamp::now()).await;
+
+    let [Update::LocalChanges { others, .. }] = &updates[..] else {
+        panic!("expected local changes: {updates:?}");
+    };
+    let others: Vec<_> = others.iter().map(|w| (&w.member, w.device)).collect();
+    assert_eq!(others, [(desk.author(), Some(desk.device()))]);
+}
+
+#[test]
+fn each_device_counts_and_an_older_event_without_one_gives_way() {
+    let window = Duration::from_secs(600);
+    let now = Timestamp::now();
+    let project = ProjectId(Ulid::new());
+    let alex = Author {
+        id: MemberId(Ulid::new()),
+        name: "Alex".into(),
+    };
+    let event = |age: u64, device: Option<DeviceId>, state| Listed {
+        stored_at: now.saturating_sub(Duration::from_secs(age)),
+        id: Ulid::new(),
+        event: Some(ActivityEvent {
+            format: FORMAT_VERSION,
+            project,
+            member: alex.clone(),
+            device,
+            state,
+        }),
+    };
+    let working = ActivityState::Working { for_seconds: 0 };
+    let (desk, laptop) = (DeviceId(Ulid::new()), DeviceId(Ulid::new()));
+    let on_both = [
+        event(30, Some(desk), working),
+        event(20, Some(laptop), working),
+    ];
+    // The desk's app before it was updated, then the updated one closing its activity.
+    let updated = [
+        event(30, None, working),
+        event(20, Some(desk), ActivityState::Idle),
+    ];
+    let still_older_app = [
+        event(20, Some(desk), ActivityState::Idle),
+        event(10, None, working),
+    ];
+
+    let devices = |listed: &[Listed]| -> Vec<Option<DeviceId>> {
+        let activity = events::derive(listed, now, window);
+        let working = activity.projects.get(&project).into_iter().flatten();
+        working.map(|working| working.device).collect()
+    };
+
+    assert_eq!(devices(&on_both), [Some(desk), Some(laptop)]);
+    assert_eq!(devices(&updated), []);
+    assert_eq!(devices(&still_older_app), [None]);
 }
 
 #[tokio::test]
@@ -455,8 +572,8 @@ async fn a_poll_reports_what_changed_since_the_previous_one() {
     drop(alexs_copy);
 
     let mut tracker = Tracker::new(bo.clone(), Settings::default());
-    check(&mut tracker, project, Utc::now()).await;
-    let first = polled(tracker.poll(Utc::now()).await);
+    check(&mut tracker, project, Timestamp::now()).await;
+    let first = polled(tracker.poll(Timestamp::now()).await);
     assert_eq!(first.latest_changed, [(project, 2)]);
     assert_eq!(
         first.newer_versions,
@@ -467,7 +584,7 @@ async fn a_poll_reports_what_changed_since_the_previous_one() {
         }]
     );
     assert_eq!(
-        polled(tracker.poll(Utc::now()).await),
+        polled(tracker.poll(Timestamp::now()).await),
         PollReport::default()
     );
 
@@ -475,11 +592,12 @@ async fn a_poll_reports_what_changed_since_the_previous_one() {
         &store,
         project,
         alex.author(),
+        alex.device(),
         ActivityState::Working { for_seconds: 0 },
     )
     .await
     .unwrap();
-    let third = polled(tracker.poll(Utc::now()).await);
+    let third = polled(tracker.poll(Timestamp::now()).await);
     assert_eq!(third.activity_changed.len(), 1);
     assert_eq!(&third.activity_changed[0].1[0].member, alex.author());
 }
@@ -508,16 +626,17 @@ async fn a_poll_where_nothing_happened_makes_two_list_requests() {
             &store,
             project,
             alex.author(),
+            alex.device(),
             ActivityState::Working { for_seconds: 0 },
         )
         .await
         .unwrap();
     }
     let mut tracker = Tracker::new(bo, Settings::default());
-    tracker.poll(Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
 
     let (lists, reads) = (counting.lists(), counting.reads());
-    tracker.poll(Utc::now()).await;
+    tracker.poll(Timestamp::now()).await;
     assert_eq!(counting.lists() - lists, 2);
     assert_eq!(counting.reads() - reads, 0);
 }

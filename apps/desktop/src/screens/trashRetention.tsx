@@ -1,4 +1,4 @@
-import type { TrashRetention } from "../engine/types";
+import type { TrashRetention } from "../engine/registerTypes";
 
 const presets: { value: string; label: string }[] = [
   { value: "7", label: "1 week" },

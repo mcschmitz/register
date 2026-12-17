@@ -1,4 +1,5 @@
-import type { ProjectSummary } from "../engine/types";
+import { who } from "../app/noticeState";
+import type { ProjectSummary } from "../engine/projectTypes";
 import { formatClock } from "../format";
 
 export function ProjectActivity({
@@ -13,10 +14,10 @@ export function ProjectActivity({
     project.status === "local-changes" || project.status === "local-changes-and-update";
   return (
     <>
-      {project.activity.map((activity) => (
-        <p key={activity.member.id} className="activity">
+      {project.activity.map((activity, index) => (
+        <p key={`${activity.member.id}-${index}`} className="activity">
           <span className="activity-dot" aria-hidden />
-          {activity.member.name} has been working on this since {formatClock(activity.since)}{" "}
+          {who(activity, true)} has been working on this since {formatClock(activity.since)}{" "}
           {detailed && "and hasn’t shared it yet."}
         </p>
       ))}

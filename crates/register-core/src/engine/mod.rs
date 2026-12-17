@@ -23,10 +23,10 @@ pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
     AbsentAnswer, AbsentFiles, AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview,
     ComparedFile, Conflict, ConflictChoice, ErasePreview, FileChange, FileChangeKind, FileProblem,
-    FolderComparison, InviteDetails, LiveSetInfo, Member, NewFolder, ProblemReason, ProjectDetail,
-    ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo, Restored, Settled,
-    SharePreview, StagedContent, Storage, StorageProvider, StorageSetup, StorageUsage,
-    UnreadableProject, UnreadableVersion, VersionInfo,
+    FolderComparison, InviteDetails, KnownIdentity, LiveSetInfo, Member, NewFolder, ProblemReason,
+    ProjectDetail, ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo,
+    Restored, Settled, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
+    StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
 };
 
 pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};
@@ -34,13 +34,15 @@ pub use crate::activity::{Control, Settings};
 pub use crate::model::{Author, MemberId, ProjectId, RegisterId, RelPath, TrashRetention};
 pub use crate::profile::{LiveVersion, Warning};
 pub use crate::provision::{
-    BucketProblem, MemberAccess, MemberRights, OwnerSetup, Provisioner, SetupCodeError,
+    BucketProblem, Ended, EndingTakesEffect, Identity, MemberAccess, MemberRights, OwnerAccessMode,
+    OwnerDevice, OwnerDevices, OwnerSetup, Provisioner, SetupCodeError,
 };
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
+pub use crate::timestamp::Timestamp;
 
 use crate::access::{self, RegisterConfig, Role};
 use crate::maintenance::Maintenance;
-use crate::provision::{self, ProvisionError, google};
+use crate::provision::{self, ProvisionError, amazon, google};
 use crate::store::{Bucket, StoreError};
 use crate::versions;
 
@@ -81,18 +83,111 @@ impl Provider for Cloud {
     }
 }
 
-/// How the owner sets up storage at `provider`.
-pub fn storage_setup(provider: StorageProvider) -> Result<StorageSetup> {
+/// How the owner sets up storage at `provider`. `computer` names this computer for the owner's
+/// other computers, where the provider takes the name there.
+pub fn storage_setup(provider: StorageProvider, computer: Option<&str>) -> Result<StorageSetup> {
     match provider {
         StorageProvider::Google => Ok(StorageSetup {
+            provider,
             url: google::CLOUD_SHELL_URL.to_owned(),
             command: google::setup_command(),
         }),
-        StorageProvider::Amazon | StorageProvider::Azure => Err(Error::Unsupported),
+        StorageProvider::Amazon => Ok(StorageSetup {
+            provider,
+            url: amazon::CLOUD_SHELL_URL.to_owned(),
+            command: named(amazon::setup_command(), computer)?,
+        }),
+        StorageProvider::Azure => Err(Error::Unsupported),
     }
 }
 
-/// A register whose owner access was replaced, opened with the new access.
+/// An Amazon setup command that also names the computer it makes owner access for.
+fn named(command: String, computer: Option<&str>) -> Result<String> {
+    match computer {
+        None => Ok(command),
+        Some(name) => Ok(format!(
+            "{command} {}",
+            amazon::name_option(name).ok_or(Error::InvalidName)?
+        )),
+    }
+}
+
+/// The ways the owner can get fresh owner access to storage at `provider`, for this computer
+/// or another one.
+pub fn owner_access_modes(provider: StorageProvider) -> &'static [OwnerAccessMode] {
+    match provider {
+        StorageProvider::Google => &[OwnerAccessMode::ReplaceAll],
+        StorageProvider::Amazon => &[OwnerAccessMode::ReplaceAll, OwnerAccessMode::AddOne],
+        StorageProvider::Azure => &[],
+    }
+}
+
+/// How the owner gets a setup code with fresh owner access to their storage at `provider`, to
+/// open a register they own on a computer that does not have it, named `computer` as in
+/// [`storage_setup`].
+pub fn owner_access_steps(
+    provider: StorageProvider,
+    mode: OwnerAccessMode,
+    computer: Option<&str>,
+) -> Result<StorageSetup> {
+    owner_access_steps_at(provider, None, mode, computer)
+}
+
+/// `bucket` names the storage when it is known; otherwise the steps find it.
+fn owner_access_steps_at(
+    provider: StorageProvider,
+    bucket: Option<&str>,
+    mode: OwnerAccessMode,
+    computer: Option<&str>,
+) -> Result<StorageSetup> {
+    if !owner_access_modes(provider).contains(&mode) {
+        return Err(Error::Unsupported);
+    }
+    match provider {
+        StorageProvider::Google => Ok(StorageSetup {
+            provider,
+            url: google::CLOUD_SHELL_URL.to_owned(),
+            command: google::replace_owner_key_command(bucket).ok_or(Error::InvalidLocation)?,
+        }),
+        StorageProvider::Amazon => Ok(StorageSetup {
+            provider,
+            url: amazon::CLOUD_SHELL_URL.to_owned(),
+            command: named(
+                amazon::owner_access_command(mode, bucket).ok_or(Error::InvalidLocation)?,
+                computer,
+            )?,
+        }),
+        StorageProvider::Azure => Err(Error::Unsupported),
+    }
+}
+
+/// The register in `folder`, also while its setup is pending. Changes nothing and needs no access.
+pub fn register_in(folder: &Path) -> Result<RegisterId> {
+    match RegisterConfig::load_pending(folder)? {
+        Some(pending) => Ok(pending.register),
+        None => Ok(RegisterConfig::load(folder)?.register),
+    }
+}
+
+/// What a setup code for an existing register leads to, for showing before opening the register
+/// as its owner on this computer. Holds nothing secret.
+#[derive(Clone)]
+pub struct OwnedRegister {
+    pub register: RegisterId,
+    pub register_name: String,
+    pub storage: Storage,
+    /// Who the owner can be on this computer, most recently shared first.
+    pub identities: Vec<KnownIdentity>,
+    /// Settings the storage should have and lacks, for the owner to restore at the provider.
+    pub storage_problems: Vec<BucketProblem>,
+    /// Unconfirmed when the provider could not be asked whether the access may invite and
+    /// remove members.
+    pub member_rights: MemberRights,
+    checked: provision::OwnedRegister,
+}
+
+/// A register opened with owner access from a new setup code: on the computer that lost it, or
+/// on another one.
 pub struct OwnerAccessReplaced {
     pub register: Register,
     /// Settings the storage should have and lacks, for the owner to restore at the provider.
@@ -126,7 +221,8 @@ impl Engine {
         let config = RegisterConfig::load(folder)?;
         let credential = self.credential(&config)?;
         let store = self.provider.store(&config.location, &credential)?;
-        let versions = versions::Register::new(folder, store, config.member.clone());
+        let versions = versions::Register::new(folder, store, config.member.clone())
+            .with_device(access::device_in(folder));
         Ok(Register {
             maintenance: Arc::new(Maintenance::new(versions.clone())),
             versions,
@@ -161,20 +257,82 @@ impl Engine {
         self.open(folder)
     }
 
-    /// For the owner of the register in `folder`: how to get a setup code that replaces this
-    /// computer's owner access. Works without that access.
-    pub fn owner_access_setup(&self, folder: &Path) -> Result<StorageSetup> {
+    /// For the owner of the register in `folder`: how to get a setup code that gives this
+    /// computer owner access again, ending it on every computer or, where the storage offers it,
+    /// leaving the owner's other computers theirs ([`owner_access_modes`]). Named `computer` as
+    /// in [`storage_setup`]. Works without the old access.
+    pub fn owner_access_setup(
+        &self,
+        folder: &Path,
+        mode: OwnerAccessMode,
+        computer: Option<&str>,
+    ) -> Result<StorageSetup> {
         let config = RegisterConfig::load(folder)?;
         if config.role != Role::Owner {
             return Err(Error::NotOwner);
         }
         match &config.location.bucket {
-            Bucket::Gcs { bucket } if config.location.prefix.is_empty() => Ok(StorageSetup {
-                url: google::CLOUD_SHELL_URL.to_owned(),
-                command: google::replace_owner_key_command(bucket).ok_or(Error::InvalidLocation)?,
-            }),
+            Bucket::Gcs { bucket } if config.location.prefix.is_empty() => {
+                owner_access_steps_at(StorageProvider::Google, Some(bucket), mode, computer)
+            }
+            Bucket::S3 {
+                bucket,
+                endpoint: None,
+                ..
+            } if config.location.prefix.is_empty() => {
+                owner_access_steps_at(StorageProvider::Amazon, Some(bucket), mode, computer)
+            }
             _ => Err(Error::Unsupported),
         }
+    }
+
+    /// The register a setup code with owner access leads to, checked as
+    /// [`Self::open_as_owner`] checks it. Changes nothing.
+    pub async fn owned_register(&self, setup: &OwnerSetup) -> Result<OwnedRegister> {
+        let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
+        let store = self.provider.store(&setup.location, &setup.credential)?;
+        let owned = provision::owned_register(&*provisioner, &store, &*self.keychain).await?;
+        Ok(OwnedRegister {
+            register: owned.record.id,
+            register_name: owned.record.name.clone(),
+            storage: Storage::of(&setup.location),
+            identities: owned.identities.iter().cloned().map(Into::into).collect(),
+            storage_problems: owned.checked.storage_problems.clone(),
+            member_rights: owned.checked.member_rights,
+            checked: owned,
+        })
+    }
+
+    /// Opens the register a setup code with owner access leads to, as its owner, with `folder`
+    /// as its folder on this computer, which does not have it yet. Nothing from another computer
+    /// is needed, and nothing is written to the storage. `earlier`, what
+    /// [`Self::owned_register`] found for the same setup code, saves reading the register's
+    /// history again; everything else is checked again. When this stops part-way, doing it again
+    /// in the same folder with the same setup code finishes it.
+    pub async fn open_as_owner(
+        &self,
+        setup: &OwnerSetup,
+        earlier: Option<&OwnedRegister>,
+        me: &Identity,
+        folder: &Path,
+    ) -> Result<OwnerAccessReplaced> {
+        let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
+        let store = self.provider.store(&setup.location, &setup.credential)?;
+        let (_, checked) = provision::open_as_owner(
+            setup,
+            earlier.map(|earlier| &earlier.checked),
+            me,
+            folder,
+            &*provisioner,
+            &store,
+            &*self.keychain,
+        )
+        .await?;
+        Ok(OwnerAccessReplaced {
+            register: self.open(folder)?,
+            storage_problems: checked.storage_problems,
+            member_rights: checked.member_rights,
+        })
     }
 
     /// For the owner of the register in `folder`: makes a new setup code for the same register
@@ -325,6 +483,22 @@ impl Register {
     /// For the owner: deletes a member's access at the provider.
     pub async fn revoke(&self, member: MemberId) -> Result<()> {
         Ok(self.provisioner()?.revoke(member).await?)
+    }
+
+    /// For the owner: the computers with owner access, this one marked.
+    pub async fn owner_devices(&self) -> Result<OwnerDevices> {
+        Ok(self.provisioner()?.owner_devices().await?)
+    }
+
+    /// For the owner: ends the owner access of one of [`Self::owner_devices`]. Ending this
+    /// computer's also forgets it here, so the register no longer opens on this computer until
+    /// it gets owner access again.
+    pub async fn end_owner_device(&self, device: &str) -> Result<Ended> {
+        let ended = self.provisioner()?.end_owner_device(device).await?;
+        if ended == Ended::ThisComputer {
+            self.engine.keychain.delete(self.config.register)?;
+        }
+        Ok(ended)
     }
 
     fn provisioner(&self) -> Result<Box<dyn Provisioner>> {

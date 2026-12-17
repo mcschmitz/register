@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { MockEngine } from "./mock";
+import { MockEngine } from "./mock/MockEngine";
 
 afterEach(() => vi.useRealTimers());
 

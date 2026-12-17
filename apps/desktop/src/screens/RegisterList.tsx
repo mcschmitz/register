@@ -1,11 +1,19 @@
-import { ChevronRight, FolderPlus, FolderSearch, KeyRound, Library, Unlink } from "lucide-react";
+import {
+  ChevronRight,
+  FolderKey,
+  FolderPlus,
+  FolderSearch,
+  KeyRound,
+  Library,
+  Unlink,
+} from "lucide-react";
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
-import type { RegisterEntry, RegisterInfo } from "../engine/types";
-import { plural } from "../format";
-import { errorMessage } from "../ui/ui";
+import type { RegisterEntry, RegisterInfo } from "../engine/registerTypes";
+import { plural, summarizeStorage } from "../format";
+import { StorageText, errorMessage } from "../ui/ui";
 import { isMemberAccessRefused } from "./JoinAgain";
 import { isOwnerAccessRefused } from "./ReplaceOwnerAccess";
 
@@ -33,6 +41,10 @@ export function RegisterList({ entries }: { entries: RegisterEntry[] }) {
             <FolderPlus aria-hidden size={18} />
             Create a register
           </a>
+          <a className="button" href={href({ screen: "open-own" })}>
+            <FolderKey aria-hidden size={18} />
+            Open a register you own
+          </a>
         </div>
       </main>
     </>
@@ -40,6 +52,7 @@ export function RegisterList({ entries }: { entries: RegisterEntry[] }) {
 }
 
 function RegisterCard({ register }: { register: RegisterInfo }) {
+  const { trial } = useAppInfo();
   const projects = useLive(
     (e) => e.listProjects(register.id),
     `projects:${register.id}`,
@@ -84,6 +97,9 @@ function RegisterCard({ register }: { register: RegisterInfo }) {
           ) : (
             "Looking for changes…"
           )}
+        </span>
+        <span className="muted small storage-line">
+          <StorageText words={summarizeStorage(register.storage, trial)} />
         </span>
         <span className="muted small path">{register.folder}</span>
       </div>
@@ -193,6 +209,13 @@ function Welcome() {
               {trial
                 ? "In this trial a folder on this computer stands in for online storage."
                 : "You’ll need an online storage account."}
+            </span>
+          </a>
+          <a className="choice" href={href({ screen: "open-own" })}>
+            <FolderKey aria-hidden size={24} />
+            <strong>Open a register you own</strong>
+            <span className="muted">
+              You set up a register on another computer, or lost the one that had it.
             </span>
           </a>
         </div>

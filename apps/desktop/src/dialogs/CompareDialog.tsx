@@ -4,18 +4,21 @@ import { useTasks } from "../app/tasks";
 import { useEngine } from "../engine/context";
 import type {
   AbsentFiles,
+  Applied,
   ComparedFile,
   Conflict,
   ConflictChoice,
   FolderComparison,
   ProjectSummary,
-  RegisterInfo,
-} from "../engine/types";
+} from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatSize, plural } from "../format";
 import { FileList, Modal, Notice, PathList, errorMessage, folderNameOf } from "../ui/ui";
 import { ConflictChoices, type TheirSide } from "./UpdateDialog";
 
 const LISTED = 30;
+
+type Step = "summary" | "conflicts";
 
 export function CompareDialog({
   register,
@@ -28,14 +31,11 @@ export function CompareDialog({
   comparison: FolderComparison;
   onClose: () => void;
 }) {
-  const engine = useEngine();
-  const tasks = useTasks();
-  const [step, setStep] = useState<"summary" | "conflicts">("summary");
+  const startUsing = useStartUsing(register, project, comparison);
+  const [step, setStep] = useState<Step>("summary");
   const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
   const [absent, setAbsent] = useState<AbsentFiles | null>(null);
-  const version = comparison.targetVersion;
   const returned = comparison.folderReturned;
-  const renamed = returned && comparison.folder !== folderNameOf(project);
   const allMine =
     returned &&
     comparison.conflicts.length > 0 &&
@@ -43,105 +43,33 @@ export function CompareDialog({
   const needsDecision = comparison.conflicts.length > 0 && step === "summary" && !allMine;
   const unanswered = returned && comparison.onlyShared.length > 0 && absent === null;
 
-  const useFolder = () => {
-    tasks.start(
-      project.id,
-      "use-folder",
-      (onProgress) =>
-        engine.useFolder(
-          register.id,
-          project.id,
-          version,
-          comparison.shown,
-          choices,
-          absent && {
-            choice: absent,
-            files: comparison.onlyShared.map((file) => file.path),
-          },
-          renamed ? comparison.folder : null,
-          onProgress,
-        ),
-      {
-        done: (applied) =>
-          (renamed
-            ? `${project.name} uses the folder “${comparison.folder}” on this computer now, at version ${applied.version}.`
-            : returned
-              ? `${project.name} uses its folder again, at version ${applied.version}.`
-              : `${project.name} is on this computer at version ${applied.version}.`) +
-          ` Your own files are under Your changes.` +
-          (applied.backup ? " The files you replaced are in Backups." : ""),
-        failed: (error) => `Couldn’t use your ${project.name} folder. ${errorMessage(error)}`,
-      },
-    );
-    onClose();
-  };
-
   return (
     <Modal
-      title={
-        step === "conflicts"
-          ? `${plural(comparison.conflicts.length, "file")} different`
-          : `Your folder and version ${version}`
-      }
+      title={titleOf(step, comparison)}
       onClose={onClose}
       wide
       footer={
-        <>
-          {step === "conflicts" ? (
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                setStep("summary");
-              }}
-            >
-              Back
-            </button>
-          ) : (
-            <button type="button" className="button" onClick={onClose}>
-              Cancel
-            </button>
-          )}
-          {needsDecision ? (
-            <button
-              type="button"
-              className="button button-primary"
-              disabled={unanswered}
-              onClick={() => {
-                setStep("conflicts");
-              }}
-            >
-              Next: choose what to keep
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="button button-primary"
-              disabled={unanswered}
-              onClick={useFolder}
-            >
-              <FolderCheck aria-hidden size={18} />
-              {comparison.inCommon ? "Use this folder" : "Use this folder anyway"}
-            </button>
-          )}
-        </>
+        <CompareFooter
+          step={step}
+          needsDecision={needsDecision}
+          unanswered={unanswered}
+          inCommon={comparison.inCommon}
+          onStep={setStep}
+          onClose={onClose}
+          onUse={() => {
+            startUsing(choices, absent);
+            onClose();
+          }}
+        />
       }
     >
       {step === "conflicts" ? (
-        <ConflictChoices
-          conflicts={comparison.conflicts}
+        <ConflictsStep
+          comparison={comparison}
           choices={choices}
           onChange={(path, choice) => {
             setChoices((all) => ({ ...all, [path]: choice }));
           }}
-          intro={
-            <p>
-              Your folder and version {version} have different files under these names. Files like
-              these can’t be combined, so choose what to keep.
-            </p>
-          }
-          explain={returned ? explainReturned : explain}
-          side={returned ? versionSide(version) : undefined}
         />
       ) : (
         <Summary
@@ -163,6 +91,153 @@ export function CompareDialog({
         />
       )}
     </Modal>
+  );
+}
+
+/** Starts using the compared folder; it carries on after the dialog closes. */
+function useStartUsing(
+  register: RegisterInfo,
+  project: ProjectSummary,
+  comparison: FolderComparison,
+) {
+  const engine = useEngine();
+  const tasks = useTasks();
+  const renamed = comparison.folderReturned && comparison.folder !== folderNameOf(project);
+  return (choices: Record<string, ConflictChoice>, absent: AbsentFiles | null) => {
+    tasks.start(
+      project.id,
+      "use-folder",
+      (onProgress) =>
+        engine.useFolder(
+          register.id,
+          project.id,
+          comparison.targetVersion,
+          comparison.shown,
+          choices,
+          absent && {
+            choice: absent,
+            files: comparison.onlyShared.map((file) => file.path),
+          },
+          renamed ? comparison.folder : null,
+          onProgress,
+        ),
+      {
+        done: (applied) => usedMessage(project, comparison, renamed, applied),
+        failed: (error) => `Couldn’t use your ${project.name} folder. ${errorMessage(error)}`,
+      },
+    );
+  };
+}
+
+function titleOf(step: Step, comparison: FolderComparison): string {
+  return step === "conflicts"
+    ? `${plural(comparison.conflicts.length, "file")} different`
+    : `Your folder and version ${comparison.targetVersion}`;
+}
+
+function ConflictsStep({
+  comparison,
+  choices,
+  onChange,
+}: {
+  comparison: FolderComparison;
+  choices: Record<string, ConflictChoice>;
+  onChange: (path: string, choice: ConflictChoice) => void;
+}) {
+  const version = comparison.targetVersion;
+  const returned = comparison.folderReturned;
+  return (
+    <ConflictChoices
+      conflicts={comparison.conflicts}
+      choices={choices}
+      onChange={onChange}
+      intro={
+        <p>
+          Your folder and version {version} have different files under these names. Files like these
+          can’t be combined, so choose what to keep.
+        </p>
+      }
+      explain={returned ? explainReturned : explain}
+      side={returned ? versionSide(version) : undefined}
+    />
+  );
+}
+
+function usedMessage(
+  project: ProjectSummary,
+  comparison: FolderComparison,
+  renamed: boolean,
+  applied: Applied,
+): string {
+  const where = renamed
+    ? `${project.name} uses the folder “${comparison.folder}” on this computer now, at version ${applied.version}.`
+    : comparison.folderReturned
+      ? `${project.name} uses its folder again, at version ${applied.version}.`
+      : `${project.name} is on this computer at version ${applied.version}.`;
+  return (
+    where +
+    ` Your own files are under Your changes.` +
+    (applied.backup ? " The files you replaced are in Backups." : "")
+  );
+}
+
+function CompareFooter({
+  step,
+  needsDecision,
+  unanswered,
+  inCommon,
+  onStep,
+  onClose,
+  onUse,
+}: {
+  step: Step;
+  needsDecision: boolean;
+  unanswered: boolean;
+  inCommon: boolean;
+  onStep: (step: Step) => void;
+  onClose: () => void;
+  onUse: () => void;
+}) {
+  return (
+    <>
+      {step === "conflicts" ? (
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            onStep("summary");
+          }}
+        >
+          Back
+        </button>
+      ) : (
+        <button type="button" className="button" onClick={onClose}>
+          Cancel
+        </button>
+      )}
+      {needsDecision ? (
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={unanswered}
+          onClick={() => {
+            onStep("conflicts");
+          }}
+        >
+          Next: choose what to keep
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={unanswered}
+          onClick={onUse}
+        >
+          <FolderCheck aria-hidden size={18} />
+          {inCommon ? "Use this folder" : "Use this folder anyway"}
+        </button>
+      )}
+    </>
   );
 }
 

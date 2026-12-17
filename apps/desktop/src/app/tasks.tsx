@@ -12,8 +12,8 @@ import type {
   OnProgress,
   Progress,
   ProjectSummary,
-  RegisterId,
-} from "../engine/types";
+} from "../engine/projectTypes";
+import type { RegisterId } from "../engine/registerTypes";
 import { recent, secondsLeft, type Sample } from "./timeLeft";
 
 export type TaskKind =

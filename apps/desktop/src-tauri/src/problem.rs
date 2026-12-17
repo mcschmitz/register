@@ -103,8 +103,8 @@ impl From<Error> for Problem {
             ),
             E::Unfinished => (
                 "register-unfinished",
-                "Creating this register didn’t finish. Create it again with this folder and the \
-                 same setup code; Register then finishes it."
+                "Setting up this register on this computer didn’t finish. Do it again with this \
+                 folder and the same setup code; Register then finishes it."
                     .to_owned(),
             ),
             E::JoinAgainUnfinished => (
@@ -164,6 +164,20 @@ impl From<Error> for Problem {
                 "unsupported",
                 "This isn’t possible with this kind of online storage yet.".to_owned(),
             ),
+            E::OwnerDevicesUnsupported => (
+                "owner-devices-unsupported",
+                "This kind of online storage can’t show or end your computers as owner yet."
+                    .to_owned(),
+            ),
+            E::NeedsStorageUpdate => (
+                "needs-storage-update",
+                "The online storage needs an update before it can show your computers as owner."
+                    .to_owned(),
+            ),
+            E::UnknownDevice => (
+                "unknown-device",
+                "That computer no longer has owner access. Look at the list again.".to_owned(),
+            ),
             E::StorageNotReady(problems) => {
                 let list: Vec<String> = problems.iter().map(ToString::to_string).collect();
                 (
@@ -192,6 +206,21 @@ impl From<Error> for Problem {
                 "This setup code’s storage holds a different register. Run the command shown \
                  here for this register, then paste the code it prints."
                     .to_owned(),
+            ),
+            E::NoRegister => (
+                "setup-code-no-register",
+                "This setup code’s storage holds no register. Check that you chose the right \
+                 storage when you ran the command, then paste the code it prints."
+                    .to_owned(),
+            ),
+            E::AlreadyOnThisComputer => (
+                "already-on-this-computer",
+                "This register is already on this computer. Use it from your list of registers."
+                    .to_owned(),
+            ),
+            E::NotAnIdentity => (
+                "not-an-identity",
+                "Choose one of the names shown, or someone new.".to_owned(),
             ),
             E::SetupCodeRefused => (
                 "setup-code-refused",

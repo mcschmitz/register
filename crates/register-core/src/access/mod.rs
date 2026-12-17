@@ -10,11 +10,12 @@ mod wire;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use config::{LOCAL_DIR, RegisterConfig, Role};
+pub use config::{LOCAL_DIR, RegisterConfig, Role, device_in};
 pub(crate) use config::{names_local_dir, resolves_into_local_dir};
 pub use invite::{Invite, InviteCode, InviteError};
-pub(crate) use invite::{is_google_issued_key, is_valid_name};
+pub(crate) use invite::{is_google_issued_key, is_host_label, is_valid_name};
 pub use keychain::{Keychain, KeychainEntry, MemoryKeychain, OsKeychain};
+pub(crate) use wire::names_unknown_provider;
 
 use crate::model::{FORMAT_VERSION, RegisterRecord};
 use crate::store::{RemoteStore, StoreError, keys};
@@ -80,7 +81,13 @@ pub async fn join(
     if keychain.get(invite.register)?.is_some() {
         return Err(AccessError::AlreadyJoined);
     }
-    let record: RegisterRecord = store.read_json(&keys::register()).await?;
+    let record: RegisterRecord = match store.read_json(&keys::register()).await {
+        Ok(record) => record,
+        Err(StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            return Err(AccessError::WrongRegister);
+        }
+        Err(e) => return Err(e.into()),
+    };
     if record.id != invite.register {
         return Err(AccessError::WrongRegister);
     }
@@ -138,7 +145,9 @@ pub async fn join_again(
     }
     let record: RegisterRecord = match store.read_json(&keys::register()).await {
         Ok(record) => record,
-        Err(StoreError::NotFound(_)) => return Err(AccessError::WrongRegister),
+        Err(StoreError::NotFound(_) | StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
+            return Err(AccessError::WrongRegister);
+        }
         Err(StoreError::PermissionDenied(_)) => return Err(AccessError::InviteRefused),
         Err(e) => return Err(e.into()),
     };

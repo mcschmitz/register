@@ -4250,6 +4250,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
+ "serde",
 ]
 
 [[package]]
@@ -4490,7 +4491,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "register-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "clap",
  "register-core",
@@ -4503,7 +4504,7 @@ dependencies = [
 
 [[package]]
 name = "register-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "age",
  "async-trait",
@@ -4513,6 +4514,7 @@ dependencies = [
  "flate2",
  "futures",
  "globset",
+ "jiff 1.1.1",
  "keyring",
  "miniz_oxide 0.9.1",
  "notify",
@@ -4534,9 +4536,10 @@ dependencies = [
 
 [[package]]
 name = "register-desktop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
- "chrono",
+ "async-trait",
+ "gethostname",
  "getrandom 0.3.4",
  "register-core",
  "serde",

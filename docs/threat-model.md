@@ -289,17 +289,27 @@ differs:
   the computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
   as below, since its key may already have been copied. Listing them also tidies away owner
   identities left without a key once they are ten minutes old.
-- **A lost or leaked owner key** can end your other computers' owner access, which locks you out
-  of managing members until you act. It can never make owner access, so it never outlives a
-  replacement: run the command `register replace-owner-access --steps` shows in CloudShell (from
-  a computer without the register, `register open-as-owner --steps --provider amazon`). It ends
-  owner access on every computer and makes one new. Then add your other computers again with
-  `--add-device`, and remove members you do not know.
 - **Removing someone** deletes their keys, then their user. It takes effect within a minute,
   temporary credentials included.
 - **The free plan.** Amazon closes an account on its free plan after six months, or sooner once
   its credits are used up, and later deletes everything in it. The setup refuses such an
   account; keep the account on the paid plan.
+
+### Lost or leaked owner access on Amazon
+
+Someone with your owner key can end your other computers' owner access and lock you out of
+managing members. They cannot make another owner key.
+
+1. In **Settings** choose **Replace owner access…**, or on a computer without the register
+   choose **Open a register you own** and **Amazon Web Services**. End owner access on all
+   computers. Run the command in AWS CloudShell in your own account. On the command line,
+   get that command with `register replace-owner-access --steps` or, without the register,
+   `register open-as-owner --steps --provider amazon`. Leave out `--keep-others`.
+2. The command ends all previous owner access and makes a setup code for this computer.
+   Paste only the code you made yourself. Open **People** and remove any members you don't
+   recognise. Check the [account changes](../setup/amazon/README.md#who-changed-what) and
+   [recover deleted files](../setup/amazon/README.md#deleted-and-replaced-files) if needed.
+3. Add your other trusted computers again, choosing to keep the access you just made.
 
 ## Decisions on items left open earlier
 

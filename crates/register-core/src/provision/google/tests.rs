@@ -220,23 +220,6 @@ async fn only_a_missing_right_granted_without_condition_refuses_the_key() {
 }
 
 #[test]
-fn setup_command_carries_the_script_unchanged() {
-    let command = setup_command();
-    let encoded = command
-        .strip_prefix("bash -c \"$(echo ")
-        .and_then(|rest| rest.strip_suffix(" | base64 -d)\" register-setup"))
-        .unwrap();
-
-    let script = data_encoding::BASE64.decode(encoded.as_bytes()).unwrap();
-
-    assert_eq!(script, SETUP_SCRIPT.as_bytes());
-    assert!(
-        !SETUP_SCRIPT.contains('\r'),
-        "the script needs LF line endings"
-    );
-}
-
-#[test]
 fn owner_key_command_names_the_bucket_and_refuses_what_a_shell_would_run() {
     assert_eq!(
         replace_owner_key_command(Some(BUCKET)),

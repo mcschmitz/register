@@ -88,9 +88,10 @@ You are the owner: the projects are kept in your own account and you invite the 
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 
-If the computer with your register is lost, choose **Open a register you own** on another one.
-Get a new setup code from your account. Check the name and storage shown before choosing a
-folder. Register opens only the register shown.
+If you lose a computer or a setup code leaks, follow the
+[owner recovery steps for your provider](docs/user-guide.md#when-access-stops-working).
+On another computer, choose **Open a register you own**. Use only a code you made
+yourself in your own account. Check the name and storage shown before choosing a folder.
 
 With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
 computers have owner access. Choose **End…** next to one you no longer use.
@@ -107,7 +108,7 @@ something goes wrong.
 ### Look around first
 
 The app's screens run in a browser with made-up projects, and a trial mode keeps everything in a
-folder on one computer instead of at Google. Both need the source code; see
+folder on one computer without using online storage. Both need the source code. See
 [Trying Register without an account](CONTRIBUTING.md#trying-register-without-an-account).
 
 ## What Register promises about your files
@@ -133,7 +134,8 @@ And where its limits are:
   holding the owner's access, can read them.
 - Everyone in a register can read every project in it, and could delete files even without the
   app. Deleted files can be brought back for 7 days afterwards: the storage keeps them that long,
-  and the owner can restore them. Amazon storage keeps no record of who changed which file.
+  and the owner can [restore them](docs/user-guide.md#the-trash). Amazon storage keeps no
+  record of who changed which file.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
 - Whoever holds the owner's access can let anyone in as a member and remove members, but cannot
@@ -148,18 +150,9 @@ and how the owner recovers.
 
 ## What it costs
 
-Register itself is free. Google bills the owner directly for the storage, at Google's prices
-(December 2026, for storage in North America):
-
-| | Price |
-| --- | --- |
-| Space the projects take | about $0.02 per GB a month |
-| Downloads | about $0.12 per GB |
-
-Before free allowances, storing 50 GB and downloading 50 GB in a month comes to about $7
-plus a small charge for requests. Google's [free allowance](https://cloud.google.com/storage/pricing)
-covers some usage in three US regions. Members pay nothing. See
-[setup/google/README.md](setup/google/README.md#what-it-costs).
+Register is free. The owner pays Google Cloud or Amazon Web Services for storage, downloads
+and requests. Members pay nothing. [Compare monthly costs](docs/user-guide.md#what-it-costs)
+for the same projects on both providers.
 
 ## Building from source and contributing
 

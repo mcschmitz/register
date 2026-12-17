@@ -33,12 +33,14 @@ import type {
   RegisterId,
   RegisterInfo,
   SetupDetails,
+  SetupProvider,
   StorageProvider,
   StorageSetup,
   TrashRetention,
 } from "./registerTypes";
 import {
   EngineError,
+  requireSetupProvider,
   type AppInfo,
   type Engine,
   type EngineEvent,
@@ -66,15 +68,15 @@ export class TauriEngine implements Engine {
     return call<RegisterEntry[]>("list_registers");
   }
 
-  openStorageSetup(provider: StorageProvider, computer: string | null) {
-    return call<StorageSetup>("open_storage_setup", { provider, computer });
+  openStorageSetup(provider: SetupProvider, computer: string | null) {
+    return setupSteps("open_storage_setup", { provider, computer });
   }
 
   chooseFolder() {
     return call<string | null>("choose_folder");
   }
 
-  checkSetupCode(setupCode: string, provider: StorageProvider) {
+  checkSetupCode(setupCode: string, provider: SetupProvider) {
     return call<SetupDetails>("check_setup_code", { setupCode, provider });
   }
 
@@ -87,11 +89,11 @@ export class TauriEngine implements Engine {
   }
 
   ownerAccessSteps(folder: string) {
-    return call<StorageSetup>("owner_access_steps", { folder });
+    return setupSteps("owner_access_steps", { folder });
   }
 
   openOwnerAccessSetup(folder: string, mode: OwnerAccessMode, computer: string | null) {
-    return call<StorageSetup>("open_owner_access_setup", { folder, mode, computer });
+    return setupSteps("open_owner_access_setup", { folder, mode, computer });
   }
 
   checkOwnerSetupCode(folder: string, setupCode: string) {
@@ -102,12 +104,8 @@ export class TauriEngine implements Engine {
     return call<OwnerAccessReplaced>("replace_owner_access", { folder });
   }
 
-  openOwnedRegisterSetup(
-    provider: StorageProvider,
-    mode: OwnerAccessMode,
-    computer: string | null,
-  ) {
-    return call<StorageSetup>("open_owned_register_setup", { provider, mode, computer });
+  openOwnedRegisterSetup(provider: SetupProvider, mode: OwnerAccessMode, computer: string | null) {
+    return setupSteps("open_owned_register_setup", { provider, mode, computer });
   }
 
   beginOwnedCheck(setupCode: string) {
@@ -409,6 +407,14 @@ function progress(onProgress: OnProgress) {
   const channel = new Channel<Progress>();
   channel.onmessage = onProgress;
   return channel;
+}
+
+async function setupSteps(command: string, args: Record<string, unknown>): Promise<StorageSetup> {
+  const steps = await call<Omit<StorageSetup, "provider"> & { provider: StorageProvider }>(
+    command,
+    args,
+  );
+  return { ...steps, provider: requireSetupProvider(steps.provider) };
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {

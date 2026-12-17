@@ -10,6 +10,7 @@ app with made-up projects.
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
 - [Setting up a register](#setting-up-a-register)
+- [What it costs](#what-it-costs)
 - [Inviting people](#inviting-people)
 - [Joining a register](#joining-a-register)
 - [Everyday use](#everyday-use)
@@ -27,8 +28,8 @@ app with made-up projects.
 - A **project** is a folder inside it, such as one Ableton Live project. Everything in that folder
   is versioned together.
 - A **version** is the project as someone shared it, with a number, their name and a note.
-- The **owner** set the register up and keeps its storage in their Google account. Everyone
-  else is a **member**.
+- The **owner** set the register up and pays for storage in their own Google Cloud or Amazon
+  Web Services account. Everyone else is a **member**.
 
 ## Installing
 
@@ -48,11 +49,14 @@ The installers are not signed yet, so your system asks once before the first sta
 ## Setting up a register
 
 The files can be kept with Google Cloud or with Amazon Web Services, in an account of your own.
-You choose in the first step. If you go back and change your choice, Register forgets the
+You choose in the first step. [Compare costs](#what-it-costs) before you start.
+If you go back and change your choice, Register forgets the
 command and any code you checked. Follow the steps for the new provider and check its code
 before you continue. This leaves any storage you already set up in place.
 
-With **Google Cloud** you need a Google account and a payment method such as a card: Google asks
+### With Google Cloud
+
+You need a Google account and a payment method such as a card. Google asks
 for one even when you stay within its free allowance. Some company Google accounts are not
 allowed to create the key Register needs; the setup tells you if yours is one of them.
 
@@ -74,12 +78,6 @@ Choose **Create a register**. Register walks you through five steps:
 5. **Name it and choose a folder**: the register's name, your name as the others will see it,
    a folder on this computer, and how long projects stay in the trash.
 
-**What it costs.** Google bills you directly, at Google's prices. In December 2026 that was about
-$0.02 per GB each month for the space your projects take and $0.12 per GB that people download.
-Before free allowances, storing 50 GB and downloading 50 GB in one month costs about $7 plus
-request charges. The [free allowance](../setup/google/README.md#what-it-costs) depends on the
-region and where people download the files. Members pay nothing.
-
 ### With Amazon Web Services
 
 You need an Amazon Web Services account with a payment method, on Amazon's paid plan. Amazon
@@ -97,21 +95,34 @@ Choose **Amazon Web Services** in the first step. The steps are the same, at Ama
   type the number of the place to keep your files. After a minute it shows a setup code that
   starts with `register-setup2-`.
 
-**What it costs.** Amazon bills you directly, at Amazon's prices. In December 2026 that was about
-$0.023 per GB each month for the space your projects take, and $0.09 per GB that people download
-after the first 100 GB each month, when the files are kept in the US or Ireland. Frankfurt, Tokyo
-and Sydney cost a little more: up to $0.025 per GB of space, and from Tokyo and Sydney about
-$0.11 per GB downloaded. Storing 50 GB and downloading 50 GB in one month costs about $1.20 to
-$1.25, plus up to about 50 cents a month for each person who keeps Register open all day.
-[setup/amazon/README.md](../setup/amazon/README.md#what-it-costs) has the details. Members pay
-nothing.
-
 **What is different.** Files deleted or replaced in the storage can be brought back for 7 days.
 Amazon storage keeps no record of who changed which file: Register shows who shared each version,
 but if files are changed outside Register, nothing tells you by whom.
 
 On the command line, `register setup-storage amazon` shows the command and `register create`
 takes the setup code.
+
+## What it costs
+
+Register is free. The storage provider bills the owner for everyone's use. Members pay
+nothing. These estimates use December 2026 prices in US dollars,
+before taxes or promotional credits. Assume 50 GB in standard storage for a month, 50 GB
+downloaded to the US, 25,000 requests to upload or list files and 10,000 to read them.
+
+| Provider and region | With all monthly allowances available | With allowances already used |
+| --- | ---: | ---: |
+| [Google Cloud](https://cloud.google.com/storage/pricing) in Iowa (`us-central1`) | $1.00 | $7.13 |
+| [Amazon S3](https://aws.amazon.com/s3/pricing/) in Northern Virginia (`us-east-1`) | $1.28 | $5.78 |
+
+Both providers cover the first 100 GB of qualifying downloads in this example.
+Google also covers 5 GB of storage, 5,000 uploads or listings and 50,000 reads.
+Other projects can use up these allowances. Amazon shares its
+[download allowance](https://aws.amazon.com/about-aws/whats-new/2021/11/aws-price-reduction-data-transfers-internet/)
+across services. The last column assumes the first paid rates still apply.
+
+Prices vary by region and where people download files. For rates and limits, see the
+[Google Cloud breakdown](../setup/google/README.md#what-it-costs) and
+[Amazon Web Services breakdown](../setup/amazon/README.md#what-it-costs).
 
 ## Inviting people
 
@@ -125,8 +136,9 @@ by reading it out on the phone. The passphrase is shown only once. Whoever has b
 that person and see everything in the register, until you remove their access. A saved invite
 contains the same access code. Keep it outside shared folders, including the register itself.
 
-To take someone's access away, choose **Remove access** next to their name in **People**. Google
-applies it within a few minutes. Files they already have stay on their computer.
+To take someone's access away, choose **Remove access** next to their name in **People**.
+This takes effect within a few minutes on Google Cloud and within a minute on Amazon Web
+Services. Files they already have stay on their computer.
 
 ## Joining a register
 
@@ -331,8 +343,10 @@ chose another time, from a week to a year, or **Never erase automatically**, in 
 applies to projects moved to the trash from then on. The owner can also erase a project at once
 with **Erase now…**.
 
-If a project was erased by mistake, the owner has 7 days to bring it back; the
-[threat model](threat-model.md#undo-a-wrong-erase-or-a-deletion) has the steps.
+If a project was erased by mistake, the owner has 7 days to bring it back. Have everyone
+quit Register first. Follow the steps for
+[Google Cloud](threat-model.md#undo-a-wrong-erase-or-a-deletion) or
+[Amazon Web Services](../setup/amazon/README.md#deleted-and-replaced-files).
 
 ## Backups
 
@@ -356,31 +370,35 @@ where it is now.
 it, or the system lost the saved key): ask the owner for a new invite code and choose **Join
 again with a new invite code…** next to the register. You keep your folder and its files.
 
-**You are the owner and your owner access may be in someone else's hands** (a lost computer,
-a leaked setup code): first turn the old access off and check what it changed, following steps 1
-to 3 of [Replace the owner key](threat-model.md#replace-the-owner-key) in the threat model.
-Turning it off stops it within a few minutes; replacing the key alone would leave access it
-already got working for a while. Then replace it as below.
+**You lost a computer or a setup code may have leaked.** Act right away.
 
-**You are the owner and need new owner access** (after the steps above, or because Register
-says your access stopped working): open the register's **Settings** and choose **Replace owner
-access…**, or choose it next to the register in the list. Register opens Google Cloud Shell, or
-CloudShell at Amazon, with one command; it makes a new setup code and turns off every older one.
-Paste the code into Register. Your projects and members stay as they are. This needs the
-register's folder on your computer. With Amazon Web Services you first choose what happens to
-your other computers: keep their owner access, after this computer alone was ended, or end it
-on all of them, after a computer was lost or a code may have leaked.
+- [Google Cloud](threat-model.md#replace-the-owner-key) owners should follow steps 1 to 3
+  to turn off the old access and check what changed before making a new code. Replacing the
+  key alone leaves access it already got working for a while.
+- [Amazon Web Services](threat-model.md#lost-or-leaked-owner-access-on-amazon) owners should
+  end owner access on all computers when making the new code, remove any unfamiliar members
+  and add trusted computers again.
 
-If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
-new access is saved all the same: Google doesn't always answer that question in full. To see
-that it works, invite someone temporary, keep that invite code to yourself, and remove them
-again. If that keeps failing, a new setup code will not help, since it gets the same rights:
-check the storage's access as in step 3 of
-[Replace the owner key](threat-model.md#replace-the-owner-key).
+**You have the register's folder and need new owner access.** In **Settings** choose
+**Replace owner access…**, or choose it next to the register in the list. Google Cloud always
+ends all previous owner access. On Amazon Web Services choose **End owner access on all of
+them** after a loss or leak. Choose **Keep their owner access** to add this computer when
+you still trust all the others. Run the command Register shows in your provider's window.
+Only paste a setup code you made yourself in your own account. Your projects and members
+stay as they are.
+
+If Register says the provider couldn't confirm that you can add and remove people, your
+new access is still saved. To check it, invite someone temporary, keep the invite code to
+yourself, then remove them. If this keeps failing, check the permissions on the account.
+
+- On Google Cloud, follow step 3 of [Replace the owner key](threat-model.md#replace-the-owner-key).
+- On Amazon Web Services, check that this computer is still in the register's owners group
+  and that the group still has the [permissions set up for owners](architecture.md#amazon-s3).
+  Review [recent account changes](../setup/amazon/README.md#who-changed-what).
 
 **You are the owner and the computer that had the register is lost.** You can open your
 register on another computer with a new setup code; nothing from the old computer is needed.
-Turn the lost computer's access off first, as above.
+Follow the advice for your provider above. On Amazon the command in step 3 ends the old access.
 
 1. Choose **Open a register you own** in the list of registers, and choose where its files are
    kept. With Amazon Web Services, also choose whether your other computers keep their owner

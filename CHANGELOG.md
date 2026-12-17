@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- The guides now give separate recovery steps for Google Cloud and Amazon Web Services.
+  Settings and command-line help explain when other computers keep owner access.
 - Switching between Google Cloud and Amazon Web Services in **Create a register** now clears
   the previous setup and asks you to check a code from the provider you chose.
 - **Open a register you own** opens only the register shown before you choose a folder.
@@ -43,8 +45,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   `register setup-storage amazon`). Deleted and replaced files stay recoverable for 7 days.
   Amazon storage keeps no record of who changed which file. Each of the owner's computers can
   have its own owner access: **Open a register you own** can add this computer and keep the
-  others, or end their access after a computer was lost. Apps released before this call an
-  Amazon setup or invite code one for a newer version.
+  others, or end their access after a computer was lost. Amazon setup codes use format 2,
+  which earlier releases report as newer. Invite codes still use format 1. Register 0.2.0
+  and 0.2.1 already recognise invitations for Amazon S3.
 - With Amazon Web Services, a register's Settings list your computers as owner, with their
   names and when they were added. You can end another computer's owner access, or stop using
   this computer as owner, after a confirmation that says what follows. Replace owner access asks

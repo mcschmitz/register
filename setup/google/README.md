@@ -37,7 +37,7 @@ Billed by Google to the owner's billing account (list prices for `us-central1`, 
 - storage about $0.020 per GB per month, including deleted files for the 7 days Google keeps
   them (see "Erased files" below);
 - downloads about $0.12 per GB;
-- about $0.005 per 1,000 uploads and $0.0004 per 1,000 reads or listings;
+- about $0.005 per 1,000 uploads or listings and $0.0004 per 1,000 reads;
 - nothing for the record of who changed files (see "Who changed what" below): Google keeps it
   30 days at no charge, and a register's few thousand entries a month stay far inside the
   50 GiB of logs a month that every project gets free.

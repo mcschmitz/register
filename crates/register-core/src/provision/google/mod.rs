@@ -10,7 +10,6 @@ use std::future::Future;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use data_encoding::BASE64;
 use serde::Deserialize;
 use ulid::Ulid;
 
@@ -33,10 +32,7 @@ const SETUP_SCRIPT: &str = include_str!("../../../../../setup/google/setup.sh");
 /// setup script itself, so nothing is downloaded and the script always
 /// matches this version of the app.
 pub fn setup_command() -> String {
-    format!(
-        "bash -c \"$(echo {} | base64 -d)\" register-setup",
-        BASE64.encode(SETUP_SCRIPT.as_bytes())
-    )
+    super::setup_command(SETUP_SCRIPT)
 }
 
 /// The command for [`CLOUD_SHELL_URL`] that removes every key of the owner account of the setup

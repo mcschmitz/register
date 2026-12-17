@@ -2,7 +2,7 @@ import { KeyRound } from "lucide-react";
 import type { StorageSetup } from "../../engine/registerTypes";
 import { Notice } from "../../ui/ui";
 import { SetupCommand } from "../SetupCommand";
-import { wordsFor } from "../setupProviders";
+import { setupWords } from "../setupProviders";
 import { Footer } from "./wizard";
 
 export function RunStep({
@@ -18,7 +18,7 @@ export function RunStep({
   return (
     <>
       <p>
-        Copy this command, click into {wordsFor(setup.provider).panel}, paste it and press Enter.
+        Copy this command, click into {setupWords[setup.provider].panel}, paste it and press Enter.
       </p>
       <SetupCommand command={setup.command} />
       <h3>What happens there</h3>

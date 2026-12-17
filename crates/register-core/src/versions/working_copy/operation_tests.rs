@@ -11,7 +11,7 @@ use crate::scan::Diff;
 use crate::scan::IgnoreRules;
 use crate::store::keys;
 use crate::timestamp::Timestamp;
-use crate::versions::applying::{AT_STEP, CRASH_AFTER, backups};
+use crate::versions::applying::{AT_STEP, CRASH_AFTER};
 use crate::versions::tests::{
     add_song, check_out_song, entry, member, no_progress, publish, rel, write,
 };
@@ -747,7 +747,7 @@ async fn backup_files_whose_names_differ_only_by_accent_encoding_are_both_kept()
         .upload_blobs(project, [(blob.path().to_owned(), stored)], 1, &no_progress)
         .await
         .unwrap();
-    let mut backup = backups::BackupDir::new(alex.root(), "Song");
+    let mut backup = crate::versions::applying::backups::BackupDir::new(alex.root(), "Song");
     let folder = backup.folder().await.unwrap();
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("Cafe\u{301}.wav"), "kick 1").unwrap();

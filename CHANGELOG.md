@@ -8,34 +8,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
 ### Fixed
 
-- The guides now give separate recovery steps for Google Cloud and Amazon Web Services.
-  Settings and command-line help explain when other computers keep owner access.
-- Switching between Google Cloud and Amazon Web Services in **Create a register** now clears
-  the previous setup and asks you to check a code from the provider you chose.
+- **Open a register you own** now opens only the register shown before you choose a folder.
+  If you go back and start again, a check that finishes late can no longer switch registers.
 - If Register stopped after saving owner access, you can now finish opening the register after
   restarting the app. Use the same setup code and choose the original folder.
+- When you open a register you own, the setup command now lets you choose a register even if
+  you also have storage with no register in it. Closing the prompt without choosing one
+  leaves your access unchanged. This works with Google Cloud and Amazon Web Services.
 - Checking a register you own uses less memory when its projects have a long history of large
   file lists.
-- **Open a register you own** opens only the register shown before you choose a folder.
-  If you go back and start again, a check that finishes late can no longer switch registers.
-- The command for **Open a register you own** no longer stops without a word when your account
-  has storage that was set up but never got a register. It says that storage holds no register
-  yet and lets you choose among your registers. Closing the question without an answer now says
-  that no register was chosen and changes nothing. This applies to Google Cloud and Amazon Web
-  Services.
-- On Amazon Web Services, replacing owner access stops and says so when it cannot find or end
-  every computer with owner access, instead of saying they were all ended.
+- Switching providers in **Create a register** clears the previous setup and asks you to
+  check a code from the provider you chose.
 - On Amazon Web Services, opening **Your computers as owner** or running `register devices`
-  could end a computer's access if Amazon showed its key only on a second check. Listing
-  computers no longer deletes keys.
-- When you open a register you own or replace owner access, Register now catches missing
-  permission to save or read people's names or find their keys on Amazon Web Services.
+  no longer deletes access keys. Previously, a computer could lose access if Amazon showed
+  its key only on a second check.
+- When replacing all owner access on Amazon, setup now stops and tells you if it cannot
+  find or end every computer's access.
+- When you open a register you own or replace owner access, Register now detects missing
+  Amazon permissions to save or read people's names or find their keys.
 - Closing the Amazon setup window during creation could leave empty storage or an unfinished
   computer behind. Setup now tries to remove only what it made before the window closed.
 - The command line now asks you to shorten an Amazon computer name over 100 bytes instead
   of cutting it off. A blank name leaves the computer unnamed, just as in the app.
+- The guides now give separate recovery steps for Google Cloud and Amazon Web Services
+  and compare costs for the same usage. Settings and command-line help explain when
+  other computers keep owner access.
 
 ## [0.3.0] - 2026-12-17
 
@@ -181,7 +182,8 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/mcschmitz/register/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mcschmitz/register/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mcschmitz/register/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mcschmitz/register/compare/v0.1.0...v0.2.0

@@ -82,13 +82,18 @@ You are the owner: the projects are kept in your own account and you invite the 
 1. In Register, choose **Create a register** and where to keep the files: Google Cloud or Amazon
    Web Services. It walks you through setting up storage there: you copy one command into a page
    of theirs and paste one code back. It takes about ten minutes and needs an account with a
-   payment method (at Amazon, on the paid plan).
+   payment method (at Amazon, on the paid plan). If you switch providers during setup, check
+   the code from the provider you chose last.
 2. Name the register and choose a folder on your computer for it.
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 
-If the computer with your register is lost, choose **Open a register you own** on another one:
-a new setup code from your account is all it needs.
+If the computer with your register is lost, choose **Open a register you own** on another one.
+Get a new setup code from your account. Check the name and storage shown before choosing a
+folder. Register opens only the register shown.
+
+With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
+computers have owner access. Choose **End…** next to one you no longer use.
 
 ### If you were invited
 

@@ -74,6 +74,7 @@ interface KnownIdentity {
 /** Where a setup code for a register the owner has elsewhere leads. The engine keeps the code and
  * what it found for `openAsOwner`. */
 export interface OwnedDetails {
+  checkId: number;
   registerName: string;
   storage: Storage;
   /** Most recently shared first. */

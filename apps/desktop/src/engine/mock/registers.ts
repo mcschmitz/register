@@ -1,3 +1,4 @@
+import { providerName } from "../../format";
 import type {
   CreateRegisterInput,
   IdentityChoice,
@@ -25,6 +26,8 @@ export class MockRegisters extends MockBase {
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private ownerSetup: string | null = null;
+  private ownerCheckId = 0;
+  private pendingOwned: Storage | null = null;
   private checkedOwned: OwnedDetails | null = null;
 
   listRegisters(): Promise<RegisterEntry[]> {
@@ -42,9 +45,22 @@ export class MockRegisters extends MockBase {
     return this.settle("/Users/mia/Projects/Register");
   }
 
-  async checkSetupCode(setupCode: string): Promise<SetupDetails> {
-    await this.wait(300);
+  async checkSetupCode(setupCode: string, selected: StorageProvider): Promise<SetupDetails> {
     this.setup = null;
+    const storage = this.storageForCode(setupCode);
+    if (storage.provider !== selected) {
+      throw new EngineError(
+        "setup-code-invalid",
+        `Paste the setup code from ${providerName(selected)}.`,
+      );
+    }
+    const details = { storage };
+    this.setup = details;
+    await this.wait(300);
+    return structuredClone(details);
+  }
+
+  private storageForCode(setupCode: string): Storage {
     const code = setupCode.trim().toLowerCase();
     if (this.trial) {
       throw new EngineError(
@@ -69,14 +85,12 @@ export class MockRegisters extends MockBase {
         "The setup code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    this.setup = { storage: setupStorage[provider] };
-    return structuredClone(this.setup);
+    return setupStorage[provider];
   }
 
   forgetSetupCode(): Promise<void> {
     this.setup = null;
     this.ownerSetup = null;
-    this.checkedOwned = null;
     return this.settle(undefined);
   }
 
@@ -88,19 +102,37 @@ export class MockRegisters extends MockBase {
     return this.settle(setupSteps(provider, ownerAccessOption(provider, mode), computer));
   }
 
-  async checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails> {
+  async beginOwnedCheck(setupCode: string): Promise<number> {
+    const id = ++this.ownerCheckId;
     this.checkedOwned = null;
-    let storage: Storage = {
-      provider: "amazon",
-      name: "local-folder",
-      host: "local-folder.invalid",
-    };
-    if (!this.trial) {
-      storage = (await this.checkSetupCode(setupCode)).storage;
-      this.setup = null;
+    this.pendingOwned = null;
+    this.pendingOwned = this.trial
+      ? { provider: "amazon", name: "local-folder", host: "local-folder.invalid" }
+      : this.storageForCode(setupCode);
+    return this.settle(id);
+  }
+
+  forgetOwnedCheck(checkId: number): Promise<void> {
+    if (checkId === this.ownerCheckId) {
+      this.ownerCheckId++;
+      this.pendingOwned = null;
+      this.checkedOwned = null;
     }
+    return this.settle(undefined);
+  }
+
+  async checkOwnedSetupCode(checkId: number): Promise<OwnedDetails> {
     await this.wait(600);
+    const storage = this.pendingOwned;
+    if (checkId !== this.ownerCheckId || !storage) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+      );
+    }
+    this.pendingOwned = null;
     this.checkedOwned = {
+      checkId,
       registerName: OWNED_REGISTER,
       storage,
       identities: [
@@ -113,11 +145,18 @@ export class MockRegisters extends MockBase {
     return structuredClone(this.checkedOwned);
   }
 
-  async openAsOwner(identity: IdentityChoice, folder: string): Promise<OwnerAccessReplaced> {
+  async openAsOwner(
+    checkId: number,
+    identity: IdentityChoice,
+    folder: string,
+  ): Promise<OwnerAccessReplaced> {
     await this.wait(600);
     const owned = this.checkedOwned;
-    if (!owned) {
-      throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
+    if (owned?.checkId !== checkId) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+      );
     }
     const me =
       identity.kind === "known"
@@ -161,9 +200,9 @@ export class MockRegisters extends MockBase {
 
   async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
     this.ownerSetup = null;
-    await this.checkSetupCode(setupCode);
-    this.setup = null;
+    this.storageForCode(setupCode);
     this.ownerSetup = folder;
+    await this.wait(300);
   }
 
   async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {

@@ -373,16 +373,59 @@ async fn a_computer_ending_itself_deletes_its_keys_the_one_in_use_last_and_nothi
 }
 
 #[tokio::test]
+async fn listing_keeps_a_computer_whose_key_appears_on_the_second_read() {
+    let provisioner = provisioner(FakeAmazon::default());
+    owner_identity(&provisioner, "o-laptop", None, &["laptop"], 30);
+    provisioner.api.state().key_reads.push_back(Ok(vec![]));
+
+    let listed = provisioner.owner_devices().await.unwrap();
+
+    let state = provisioner.api.state();
+    assert_eq!(state.removal_attempts, 0);
+    assert!(state.groups[OWNERS].contains("o-laptop"));
+    assert_eq!(listed.devices[0].id, "o-laptop");
+}
+
+#[tokio::test]
+async fn listing_requires_two_successful_empty_key_reads_before_removing_a_computer() {
+    for answers in [
+        vec![Err(ApiError::NotFound)],
+        vec![Ok(vec![]), Err(ApiError::NotFound)],
+        vec![Ok(vec![]), Err(ApiError::Denied)],
+    ] {
+        let provisioner = provisioner(FakeAmazon::default());
+        owner_identity(&provisioner, "o-laptop", None, &[], 30);
+        provisioner.api.state().key_reads = answers.into();
+
+        provisioner.owner_devices().await.unwrap();
+
+        assert_eq!(provisioner.api.state().removal_attempts, 0);
+    }
+}
+
+#[tokio::test]
+async fn listing_never_cleans_up_the_computer_making_the_request() {
+    let provisioner = provisioner(FakeAmazon::default());
+    owner_identity(&provisioner, THIS_COMPUTER, None, &[], 30);
+
+    let listed = provisioner.owner_devices().await.unwrap();
+
+    assert_eq!(provisioner.api.state().removal_attempts, 0);
+    assert!(listed.devices.is_empty());
+}
+
+#[tokio::test]
 async fn identities_without_a_key_are_never_listed_and_are_removed_once_old_enough() {
     let provisioner = provisioner(FakeAmazon::default());
     owner_identity(&provisioner, THIS_COMPUTER, None, &["AKIATHIS"], 90);
-    owner_identity(&provisioner, "o-ended", None, &[], 60);
-    owner_identity(&provisioner, "o-being-added", None, &[], 1);
+    owner_identity(&provisioner, "o-ended", None, &[], 11);
+    owner_identity(&provisioner, "o-being-added", None, &[], 9);
 
     let listed = provisioner.owner_devices().await.unwrap();
 
     assert_eq!(listed.devices.len(), 1);
     let state = provisioner.api.state();
+    assert_eq!(state.removal_attempts, 2);
     assert!(!state.users.contains_key("o-ended"));
     assert!(state.groups[OWNERS].contains("o-being-added"));
 }

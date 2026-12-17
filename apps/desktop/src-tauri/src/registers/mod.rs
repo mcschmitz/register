@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
-    self, Control, Engine, Error, OwnedRegister, OwnerSetup, ProjectId, Register, RegisterId,
-    RegisterInfo, Settings,
+    self, Control, Engine, Error, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo,
+    Settings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -108,7 +108,7 @@ pub struct Registers {
     /// The same for replacing the owner's access to the register in a folder.
     replacement: Mutex<Option<(PathBuf, OwnerSetup)>>,
     /// The same for opening a register the owner has elsewhere, with what checking it found.
-    owned: Mutex<Option<(OwnerSetup, OwnedRegister)>>,
+    owned: Mutex<owner::OwnerCheck>,
     created: Mutex<Option<CreatedInvite>>,
     preferences_file: PathBuf,
     outlets: Arc<Outlets>,

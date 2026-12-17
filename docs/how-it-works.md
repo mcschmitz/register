@@ -142,7 +142,9 @@ flowchart TB
 ```
 
 - Setting up storage happens once, outside Register, at the storage provider. It creates the
-  storage and an owner key, and hands the key to the app in a **setup code**.
+  storage and an owner key, and hands the key to the app in a **setup code**. When creating a
+  register, the app only accepts a code from the provider you chose. Switching providers
+  discards the code in the app and leaves the storage and key at the provider intact.
 - Inviting someone makes a key for them that can only work with files. The **invite code**
   carries that key, where the storage is and the register's id, and is encrypted with a
   passphrase the app makes up unless the owner turns that off. Removing someone deletes their key
@@ -153,6 +155,9 @@ flowchart TB
   that does not have it: the storage holds the register's id and name, so the code is all that
   is needed. Making a new owner key this way ends every earlier one. On Amazon Web Services the
   owner can instead give one more computer its own owner key and keep the others.
+- When opening a register on another computer, the app gives each check its own number. The
+  window sends that number back with the chosen name and folder. If you start over, an earlier
+  check can no longer change which register opens, even if it finishes last.
 
 ### On Google Cloud
 
@@ -177,6 +182,9 @@ app shows it, as it does for Google Cloud.
 - Each of the owner's computers can have its own owner key. An owner key works with the files,
   adds and removes members, lists the owner's computers and can end any of them, itself
   included; it cannot make owner keys, change the bucket's settings or give anyone wider access.
+- Listing the owner's computers never deletes keys. If Amazon reports twice that another
+  computer has no keys, Register can clean up its unfinished setup or removal once the
+  computer has been on the account for more than ten minutes.
 - Each member is a user in the members group, whose key can only work with files.
 - Nothing records which member changed a file; deleted files can still be brought back. Owner
   steps, costs and how to bring files back are in

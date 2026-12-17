@@ -14,6 +14,8 @@ const COMMANDS: &[&str] = &[
     "check_owner_setup_code",
     "replace_owner_access",
     "open_owned_register_setup",
+    "begin_owned_check",
+    "forget_owned_check",
     "check_owned_setup_code",
     "open_as_owner",
     "check_invite",

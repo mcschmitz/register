@@ -4,14 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
 import { MockEngine } from "../engine/mock/MockEngine";
 import type { FolderComparison } from "../engine/projectTypes";
-import { EngineError } from "../engine/types";
+import { type AppInfo, EngineError } from "../engine/types";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 
-function renderApp(hash: string, engine = new MockEngine({ delayScale: 0 })) {
+function renderApp(hash: string, engine = new MockEngine({ delayScale: 0 }), app?: AppInfo) {
   window.location.hash = hash;
   render(
-    <EngineProvider engine={engine}>
+    <EngineProvider engine={engine} app={app}>
       <TasksProvider>
         <App />
       </TasksProvider>
@@ -21,6 +21,36 @@ function renderApp(hash: string, engine = new MockEngine({ delayScale: 0 })) {
 }
 
 const studio = "#/r/reg-harbour-lane";
+const previewGoogleCode = "register-setup1-" + "x".repeat(20);
+
+function delayReply() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    pending,
+    release: () =>
+      act(() => {
+        release();
+        return pending;
+      }),
+  };
+}
+
+async function setupStep(user: ReturnType<typeof userEvent.setup>, provider: string) {
+  await user.click(await screen.findByRole("button", { name: "Start" }));
+  expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: `Open ${provider}` }));
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "I have the code" }));
+}
+
+async function backToProviders(user: ReturnType<typeof userEvent.setup>) {
+  for (let step = 0; step < 3; step++) {
+    await user.click(screen.getByRole("button", { name: "Back" }));
+  }
+}
 
 async function joinSpringCatalogue(user: ReturnType<typeof userEvent.setup>) {
   await user.type(await screen.findByLabelText("Invite code"), "register1-abcdefghijklmnop");
@@ -616,7 +646,7 @@ describe("App", () => {
     await user.type(screen.getByLabelText("Setup code"), code);
     await user.click(screen.getByRole("button", { name: "Check the code" }));
     expect(await screen.findByText(/register-k3x9q2mz/)).toBeInTheDocument();
-    expect(checkSetupCode).toHaveBeenCalledWith(code);
+    expect(checkSetupCode).toHaveBeenCalledWith(code, "google");
     expect(screen.queryByLabelText("Setup code")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.type(screen.getByLabelText("Register name"), "Tide Pool");
@@ -634,6 +664,85 @@ describe("App", () => {
       folder: "/Users/mia/Projects/Register",
       trashRetention: "never",
     });
+  });
+
+  it("drops the command and checked storage when switching providers", async () => {
+    const { user, engine } = renderApp("#/create");
+    await setupStep(user, "Google Cloud");
+    await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await screen.findByText("The setup code works.");
+    await backToProviders(user);
+    await user.click(screen.getByRole("radio", { name: /Amazon Web Services/ }));
+    await expect(
+      engine.createRegister({
+        name: "Band",
+        myName: "Mia",
+        folder: "/Band",
+        trashRetention: "never",
+      }),
+    ).rejects.toMatchObject({ kind: "setup-code-invalid" });
+    await setupStep(user, "Amazon Web Services");
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await screen.findByText(/Paste the setup code from Amazon Web Services/);
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("ignores a command that arrives after leaving the provider’s page", async () => {
+    const { user, engine } = renderApp("#/create");
+    await user.click(await screen.findByRole("button", { name: "Start" }));
+    await user.click(screen.getByRole("button", { name: "Open Google Cloud" }));
+    const open = engine.openStorageSetup.bind(engine);
+    const response = delayReply();
+    vi.spyOn(engine, "openStorageSetup").mockImplementationOnce(async (...args) => {
+      const setup = await open(...args);
+      await response.pending;
+      return setup;
+    });
+    await user.click(await screen.findByRole("button", { name: "Open it again" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("radio", { name: /Amazon Web Services/ }));
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await response.release();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  });
+
+  it("ignores a late recheck even after switching back to the original provider", async () => {
+    const { user, engine } = renderApp("#/create");
+    await setupStep(user, "Google Cloud");
+    await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await user.click(await screen.findByRole("button", { name: "Use another code" }));
+    const check = engine.checkSetupCode.bind(engine);
+    const response = delayReply();
+    vi.spyOn(engine, "checkSetupCode").mockImplementationOnce(async (...args) => {
+      const details = await check(...args);
+      await response.pending;
+      return details;
+    });
+    await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await backToProviders(user);
+    await user.click(screen.getByRole("radio", { name: /Amazon Web Services/ }));
+    await user.click(screen.getByRole("radio", { name: /Google Cloud/ }));
+    await setupStep(user, "Google Cloud");
+    await response.release();
+    expect(screen.getByLabelText("Setup code")).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("creates a trial register without checking a setup code", async () => {
+    const engine = new MockEngine({ delayScale: 0, trial: true });
+    const { user } = renderApp("#/create", engine, await engine.appInfo());
+    await user.type(await screen.findByLabelText("Register name"), "Band");
+    await user.type(screen.getByLabelText("Your name"), "Mia");
+    await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await user.click(await screen.findByRole("button", { name: "Create register" }));
+    expect(await screen.findByRole("heading", { name: "Band" })).toBeInTheDocument();
   });
 
   it("sets up Amazon storage with Amazon’s own steps and setup code", async () => {
@@ -835,7 +944,8 @@ describe("App", () => {
   it("warns before asking for a setup code, then opens the owner’s register as the name they chose", async () => {
     const { engine, user } = renderApp("#/open-own");
     const openAsOwner = vi.spyOn(engine, "openAsOwner");
-    const forget = vi.spyOn(engine, "forgetSetupCode");
+    const check = vi.spyOn(engine, "checkOwnedSetupCode");
+    const forget = vi.spyOn(engine, "forgetOwnedCheck");
     const main = within(await screen.findByRole("main"));
     const warning = main.getByText(/Only paste a setup code you made yourself/);
     const codeField = main.getByLabelText("Setup code");
@@ -854,10 +964,27 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "Riverside Sessions" })).toBeInTheDocument();
     expect(openAsOwner).toHaveBeenCalledWith(
+      check.mock.calls[0]?.[0],
       { kind: "known", member: "mem-mia" },
       "/Users/mia/Projects/Register",
     );
     expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("discards the pending owner check when going Back", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    vi.spyOn(engine, "beginOwnedCheck").mockResolvedValue(71);
+    const check = vi
+      .spyOn(engine, "checkOwnedSetupCode")
+      .mockImplementation(() => new Promise(() => {}));
+    const forget = vi.spyOn(engine, "forgetOwnedCheck");
+    await user.type(await screen.findByLabelText("Setup code"), "example");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    expect(check).toHaveBeenCalledWith(71);
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    await waitFor(() => {
+      expect(forget).toHaveBeenCalledWith(71);
+    });
   });
 
   it("finds an owner’s register in a trial without a setup code", async () => {

@@ -10,6 +10,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- Switching between Google Cloud and Amazon Web Services in **Create a register** now clears
+  the previous setup and asks you to check a code from the provider you chose.
+- **Open a register you own** opens only the register shown before you choose a folder.
+  If you go back and start again, a check that finishes late can no longer switch registers.
 - The command for **Open a register you own** no longer stops without a word when your account
   has storage that was set up but never got a register. It says that storage holds no register
   yet and lets you choose among your registers. Closing the question without an answer now says
@@ -17,6 +21,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   Services.
 - On Amazon Web Services, replacing owner access stops and says so when it cannot find or end
   every computer with owner access, instead of saying they were all ended.
+- On Amazon Web Services, opening **Your computers as owner** or running `register devices`
+  could end a computer's access if Amazon showed its key only on a second check. Listing
+  computers no longer deletes keys.
 
 ## [0.3.0] - 2026-12-17
 

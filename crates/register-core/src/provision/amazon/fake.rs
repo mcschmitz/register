@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -32,6 +32,10 @@ pub(crate) struct State {
     pub simulator_denied: bool,
     /// What the simulator was asked: action, resource and boundary.
     pub asked: Vec<(String, String, Option<String>)>,
+    /// Answers before access_keys sees the user's actual keys.
+    pub key_reads: VecDeque<Result<Vec<String>, ApiError>>,
+    /// Attempts to delete a key or user or remove a group membership.
+    pub removal_attempts: usize,
     /// Every key deleted, in order.
     pub deleted_keys: Vec<String>,
 }
@@ -142,6 +146,7 @@ impl AmazonApi for FakeAmazon {
 
     async fn remove_user_from_group(&self, group: &str, user: &str) -> Result<(), ApiError> {
         let mut state = self.state();
+        state.removal_attempts += 1;
         let members = state.groups.get_mut(group).ok_or(ApiError::NotFound)?;
         if members.remove(user) {
             Ok(())
@@ -189,7 +194,10 @@ impl AmazonApi for FakeAmazon {
     }
 
     async fn access_keys(&self, user: &str) -> Result<Vec<String>, ApiError> {
-        let state = self.state();
+        let mut state = self.state();
+        if let Some(answer) = state.key_reads.pop_front() {
+            return answer;
+        }
         Ok(state
             .users
             .get(user)
@@ -200,6 +208,7 @@ impl AmazonApi for FakeAmazon {
 
     async fn delete_access_key(&self, user: &str, key_id: &str) -> Result<(), ApiError> {
         let mut state = self.state();
+        state.removal_attempts += 1;
         let user = state.users.get_mut(user).ok_or(ApiError::NotFound)?;
         let before = user.keys.len();
         user.keys.retain(|key| key != key_id);
@@ -212,6 +221,7 @@ impl AmazonApi for FakeAmazon {
 
     async fn delete_user(&self, user: &str) -> Result<(), ApiError> {
         let mut state = self.state();
+        state.removal_attempts += 1;
         let in_group = state.groups.values().any(|members| members.contains(user));
         let found = state.users.get(user).ok_or(ApiError::NotFound)?;
         if !found.keys.is_empty() || in_group {

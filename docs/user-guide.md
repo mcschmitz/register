@@ -48,7 +48,9 @@ The installers are not signed yet, so your system asks once before the first sta
 ## Setting up a register
 
 The files can be kept with Google Cloud or with Amazon Web Services, in an account of your own.
-You choose in the first step.
+You choose in the first step. If you go back and change your choice, Register forgets the
+command and any code you checked. Follow the steps for the new provider and check its code
+before you continue. This leaves any storage you already set up in place.
 
 With **Google Cloud** you need a Google account and a payment method such as a card: Google asks
 for one even when you stay within its free allowance. Some company Google accounts are not
@@ -391,10 +393,13 @@ Turn the lost computer's access off first, as above.
    panel there and press Enter. It finds your Register storage, asks which register if you have
    several, shows the one it will use, and once you type `yes` prints a setup code. When your
    other computers keep their access, it prints the code without asking.
-4. Paste the code and choose **Check the code**. Register shows the register and where it is
-   kept.
+4. Paste the code and choose **Check the code**. Check the register's name and where it is
+   kept. If you choose **Back** or **Use another code**, Register discards that check even if
+   it is still running.
 5. Choose who you are: your own name from the register's history, so the versions you shared
    stay yours, or **Someone new**. Choose a new folder on this computer, then open the register.
+   Only the register shown can open. If asked to check again, choose **Use another code** and
+   paste the code again.
 
 <img src="images/own.png" width="560" alt="A setup code checked: it opens Riverside Sessions as its owner, and asks who you are and which folder to use">
 
@@ -413,7 +418,7 @@ possible yet: getting a setup code for one computer ends the owner access of the
 With Amazon Web Services each of your computers has its own owner access. To add one, choose
 **Open a register you own** on it and keep your other computers' owner access. The register's
 **Settings** list them under **Your computers as owner**, with their names and when they were
-added, and mark this one.
+added, and mark this one. Opening the list never deletes a computer's key.
 
 <img src="images/computers.png" width="560" alt="Your computers as owner: Mia's MacBook Pro, this computer, and Studio iMac, each with the date it was added">
 
@@ -425,7 +430,8 @@ added, and mark this one.
   this computer as owner again, choose **Replace owner access…** next to it and keep your other
   computers' owner access.
 
-On the command line, `register devices` and `register end-device ID` do the same, and
+On the command line, `register devices` lists the computers and `register end-device ID`
+ends the selected computer's access. Using
 `--keep-others` on `register open-as-owner --steps` and `register replace-owner-access --steps`
 keeps your other computers' owner access.
 

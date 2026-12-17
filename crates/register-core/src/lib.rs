@@ -4,6 +4,7 @@ pub mod engine;
 pub mod maintenance;
 pub mod model;
 pub mod profile;
+mod project_folder;
 pub mod provision;
 pub mod scan;
 pub mod store;

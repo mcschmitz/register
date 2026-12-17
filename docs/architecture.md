@@ -1041,6 +1041,12 @@ ignore rules, take locks or combine the other modules. The keychain and the stor
 the `--local-storage` mode of the command line and the app, which stands a local folder in for
 the bucket (`engine::local`), swap them out. The `two_members` test runs two members through the facade against a local folder.
 
+The command line reads setup and invite codes from standard input and prompts only at a
+terminal. Only `invite`, `join` and `join-again` read `REGISTER_PASSPHRASE`. The two-person
+CLI test supplies input separately for each command in the same process and checks for
+exactly one JSON result on success. A result of `null` counts. This check is local to the test
+so `watch` can stream updates and `members` can print nothing in text mode when the list is empty.
+
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.

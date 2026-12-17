@@ -98,7 +98,7 @@ async fn find(register: &Register, project: &str) -> Result<ProjectId, Failure> 
     };
     preferred
         .map(|p| p.id)
-        .ok_or_else(|| Failure(format!("there is no single project named {project:?}")))
+        .ok_or_else(|| Failure::Command(format!("there is no single project named {project:?}")))
 }
 
 fn conflict_choices(
@@ -112,7 +112,7 @@ fn conflict_choices(
     ] {
         for path in paths {
             let path = RelPath::new(path)
-                .map_err(|e| Failure(format!("{path:?} is not a project path: {e}")))?;
+                .map_err(|e| Failure::Command(format!("{path:?} is not a project path: {e}")))?;
             choices.insert(path, choice);
         }
     }

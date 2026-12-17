@@ -65,14 +65,26 @@ secret and run **Cloud storage** by hand.
 Jobs for one provider take turns across all triggers. The build receives no setup code.
 Only the prebuilt test executable gets the selected provider's code. It runs the CLI parser
 and commands in one process with two temporary folders and separate in-memory keychains.
-It creates a register, invites one member, joins, shares in both directions, checks that
-the second share loses a race and that updating keeps both edits. Both people run the same
-storage contract as the emulators, including a 40 MiB multipart transfer. The member also
-deletes an object the owner wrote and must be denied access to member lists and bucket settings.
+The owner creates a register and invites one member. The member joins, the owner shares
+a project and the member downloads it. Both edit the same file. The member
+finishes sharing version 2 before the owner tries to share from version 1. The test checks
+that the owner's share is refused and updating keeps both edits. A separate core test has
+both writers prepare version 2 before either publishes it.
+
+Both people run the same storage contract as the emulators, including a 40 MiB multipart
+transfer. The member also deletes an object the owner wrote and must be denied access to
+member lists and bucket settings.
+
+The test allows up to ten minutes each for a new member to join and list the project.
+It retries access refusals during those checks and connection failures during polling.
+The owner waits up to a minute for the member's ID and name to appear and two minutes for
+the ID to disappear after removal. Invalid input, local errors and unexpected responses
+fail immediately. A timeout reports the operation and the last result category.
 
 Amazon must list this owner computer. Within a minute of removal, a new CLI listing must
-fail and a fresh connection must be denied a read of the register. This checks what happens
-on the next command. An existing connection can continue to read for longer.
+fail and a fresh connection must be denied a read of the register. An S3 listing can lose
+the reason for a refusal, so a generic storage failure counts only for the listing checks.
+An existing connection can continue to read for longer.
 On Google, an existing token can outlive removal. The test checks that the account disappears
 from the service account list and Google stops publishing that key's
 [public certificate](https://docs.cloud.google.com/iam/docs/keys-create-delete).

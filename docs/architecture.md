@@ -1050,7 +1050,8 @@ the `--local-storage` mode of the command line and the app, which stands a local
 the bucket (`engine::local`), swap them out. The `two_members` test runs two members through the facade against a local folder.
 
 The command line reads setup and invite codes from standard input and prompts only at a
-terminal. Only `invite`, `join` and `join-again` read `REGISTER_PASSPHRASE`. The two-person
+terminal. Only `invite`, `join` and `join-again` read `REGISTER_PASSPHRASE`. Commands keep
+engine errors typed until the command line renders them as text or JSON. The two-person
 CLI test supplies input separately for each command in the same process and checks for
 exactly one JSON result on success. A result of `null` counts. This check is local to the test
 so `watch` can stream updates and `members` can print nothing in text mode when the list is empty.
@@ -1078,7 +1079,9 @@ successful test step for each configured provider, skipping the check if neither
 Only the prebuilt CLI test gets the provider's setup code. Once selected, the test fails if the
 code is missing or invalid for that provider. It runs two people through the command parser
 and commands, each with a separate temporary folder and in-memory keychain. The provider
-handles the real requests.
+handles the real requests. The test matches errors by kind when checking a stale share
+and waiting for access and membership changes. Each wait has a deadline and reports only
+the operation and a safe result category on failure. Local checks run once.
 Tests use one member per run and keep their files under `register-ci/`, including the member ID
 recorded before provisioning. Runs for a provider take turns and clean up before and after each
 run. A plain `cargo test` runs the CLI scenario against local storage and skips the live tests.

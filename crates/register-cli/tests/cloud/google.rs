@@ -7,7 +7,7 @@ use register_core::store::Bucket;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 
-use super::eventually;
+use super::poll::{Check, eventually};
 
 // Google can leave the permissions probe unanswered. Read the actual access policy instead.
 pub(super) async fn member_cannot_read_policy(bucket: &Bucket, key: &Secret) {
@@ -37,25 +37,48 @@ pub(super) async fn certificate(key: &Secret, present: bool) {
         .timeout(Duration::from_secs(30))
         .build()
         .unwrap();
-    eventually("Google's member certificate", 600, async || {
+    let what = if present {
+        "Google publishing the member certificate"
+    } else {
+        "Google withdrawing the member certificate"
+    };
+    eventually(what, 600, async || {
         let response = client
             .get(url.clone())
             .header("Cache-Control", "no-cache")
             .send()
             .await;
-        let Ok(response) = response else { return false };
-        match response.status() {
-            StatusCode::NOT_FOUND => !present,
+        let response = match response {
+            Ok(response) => response,
+            Err(error) if error.is_connect() || error.is_timeout() => {
+                return Check::Retry("certificate request unavailable");
+            }
+            Err(_) => return Check::Failed("certificate request failed"),
+        };
+        let published = match response.status() {
+            StatusCode::NOT_FOUND => false,
             StatusCode::OK => {
-                let Ok(bytes) = response.bytes().await else {
-                    return false;
+                let bytes = match response.bytes().await {
+                    Ok(bytes) => bytes,
+                    Err(error) if error.is_timeout() => {
+                        return Check::Retry("certificate read timed out");
+                    }
+                    Err(_) => return Check::Failed("certificate read failed"),
                 };
                 let Ok(certs) = serde_json::from_slice::<HashMap<String, String>>(&bytes) else {
-                    return false;
+                    return Check::Failed("invalid certificate list");
                 };
-                certs.contains_key(&key.private_key_id) == present
+                certs.contains_key(&key.private_key_id)
             }
-            _ => false,
+            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
+                return Check::Retry("certificate service busy");
+            }
+            _ => return Check::Failed("unexpected certificate response"),
+        };
+        if published == present {
+            Check::Ready
+        } else {
+            Check::Retry("certificate publication unchanged")
         }
     })
     .await;

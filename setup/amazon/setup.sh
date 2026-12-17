@@ -163,14 +163,17 @@ add_device() { # add_device BUCKET REGION
   code=$(setup_code "$bucket" "$region" "$key_id" "$secret" "o-$device")
 }
 
-# Takes a user's keys, groups and the user itself away, so that its key stops working.
+# Takes a user's keys, groups and the user itself away, so that its key stops working. Fails at the
+# first step that fails.
 remove_user() { # remove_user USER
-  local key group
-  for key in $(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text); do
-    aws iam delete-access-key --user-name "$1" --access-key-id "$key"
+  local keys groups key group
+  keys=$(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text) || return
+  for key in $keys; do
+    aws iam delete-access-key --user-name "$1" --access-key-id "$key" || return
   done
-  for group in $(aws iam list-groups-for-user --user-name "$1" --query 'Groups[].GroupName' --output text); do
-    aws iam remove-user-from-group --user-name "$1" --group-name "$group"
+  groups=$(aws iam list-groups-for-user --user-name "$1" --query 'Groups[].GroupName' --output text) || return
+  for group in $groups; do
+    aws iam remove-user-from-group --user-name "$1" --group-name "$group" || return
   done
   aws iam delete-login-profile --user-name "$1" 2>/dev/null || true
   aws iam delete-user --user-name "$1"
@@ -258,10 +261,13 @@ fi
 
 if [[ "${1:-}" == --replace-owner-access ]]; then
   owner_storage "${2:-}" "Going on ends Register's owner access to it on every other computer: only the computer you paste the new code into will be the owner's."
+  owners=$(aws iam list-users --path-prefix "/$bucket/owners/" --query 'Users[].UserName' --output text) ||
+    fail "The computers with owner access could not be listed, so owner access was not changed. Run this again."
   say "Ending owner access on every computer ..."
   removed=0
-  for user in $(aws iam list-users --path-prefix "/$bucket/owners/" --query 'Users[].UserName' --output text); do
-    remove_user "$user"
+  for user in $owners; do
+    remove_user "$user" ||
+      fail "Owner access could not be ended on every computer. It was ended on $removed computer(s), and no new setup code was made. Run this again."
     removed=$((removed + 1))
   done
   add_device "$bucket" "$region"

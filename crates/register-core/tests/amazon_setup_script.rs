@@ -412,3 +412,36 @@ fn no_answer_to_which_register_changes_nothing() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
     assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
 }
+
+#[test]
+fn replacing_owner_access_whose_computers_cannot_be_listed_changes_nothing() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    fs::write(state.join("fail"), "list-users").unwrap();
+
+    let output = run(state, &["--replace-owner-access", BUCKET], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("owner access was not changed"), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+    assert!(state.join("users/o-first/keys/AKIAOLDo-first").exists());
+}
+
+#[test]
+fn a_computer_whose_keys_cannot_be_listed_is_not_counted_as_ended() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    fs::write(state.join("fail"), "list-access-keys").unwrap();
+
+    let output = run(state, &["--replace-owner-access", BUCKET], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("It was ended on 0 computer(s)"), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+}

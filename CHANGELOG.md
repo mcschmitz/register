@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   yet and lets you choose among your registers. Closing the question without an answer now says
   that no register was chosen and changes nothing. This applies to Google Cloud and Amazon Web
   Services.
+- On Amazon Web Services, replacing owner access stops and says so when it cannot find or end
+  every computer with owner access, instead of saying they were all ended.
 
 ## [0.3.0] - 2026-12-17
 

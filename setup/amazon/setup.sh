@@ -89,39 +89,53 @@ check_plan() {
 
 valid_bucket() { [[ "$1" =~ ^register-[a-z0-9]{6,40}$ ]]; }
 
-# The register's name in its storage, without anything a terminal would act on.
+# The name of the register in storage $1, without anything a terminal would act on, or nothing when
+# it cannot be read. Fails when the storage holds no register: register.json is not in it.
 register_name() {
-  aws s3 cp "s3://$1/register.json" - 2>/dev/null | python3 -c '
+  local json="" listed
+  if ! json=$(aws s3 cp "s3://$1/register.json" - 2>/dev/null); then
+    if listed=$(aws s3api list-objects-v2 --bucket "$1" --prefix register.json \
+        --query "Contents[?Key=='register.json'].Key" --output text 2>/dev/null) && [[ "$listed" != register.json ]]; then
+      return 1
+    fi
+  fi
+  python3 -c '
 import json, sys
 try:
     name = str(json.load(sys.stdin)["name"])
 except Exception:
-    name = "(name unreadable)"
+    name = ""
 print("".join(c for c in name if c.isprintable())[:60])
-'
+' <<<"$json"
 }
 
-# One of this account's registers: buckets the setup made, recognised by their owners group. Asks
-# which one when there are several.
+# One of this account's registers, and its name: buckets the setup made, recognised by their owners
+# group, that hold a register. Asks which one when there are several.
 find_storage() {
-  local names name
-  local found=()
-  names=$(aws s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null) ||
+  local buckets bucket name
+  local found=() names=()
+  buckets=$(aws s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null) ||
     fail "The buckets of this account could not be listed. Reload the page and try again."
-  for name in $names; do
-    valid_bucket "$name" || continue
-    aws iam get-group --group-name "$name-owners" >/dev/null 2>&1 && found+=("$name")
+  for bucket in $buckets; do
+    valid_bucket "$bucket" || continue
+    aws iam get-group --group-name "$bucket-owners" >/dev/null 2>&1 || continue
+    if name=$(register_name "$bucket"); then
+      found+=("$bucket")
+      names+=("$name")
+    else
+      say "Register storage $bucket holds no register yet, so there is nothing in it to open." >&2
+    fi
   done
   case ${#found[@]} in
-    0) fail "No Register storage was found in this Amazon account. Check that you are signed in to the account that set up the register." ;;
-    1) storage="${found[0]}" ;;
+    0) fail "No register was found in this Amazon account. Check that you are signed in to the account that set up the register." ;;
+    1) storage="${found[0]}" storage_name="${names[0]}" ;;
     *)
       say "Which register? Type its number:" >&2
-      local choices=() choice
-      for name in "${found[@]}"; do choices+=("$(register_name "$name") ($name)"); done
+      local choices=() choice="" i
+      for i in "${!found[@]}"; do choices+=("${names[$i]:-(name unreadable)} (${found[$i]})"); done
       select choice in "${choices[@]}"; do [[ -n "$choice" ]] && break; done
-      [[ -n "$choice" ]] || fail "No register was chosen."
-      storage="${found[$((REPLY - 1))]}" ;;
+      [[ -n "$choice" ]] || fail "No register was chosen. Nothing was changed."
+      storage="${found[$((REPLY - 1))]}" storage_name="${names[$((REPLY - 1))]}" ;;
   esac
 }
 
@@ -149,14 +163,17 @@ add_device() { # add_device BUCKET REGION
   code=$(setup_code "$bucket" "$region" "$key_id" "$secret" "o-$device")
 }
 
-# Takes a user's keys, groups and the user itself away, so that its key stops working.
+# Takes a user's keys, groups and the user itself away, so that its key stops working. Fails at the
+# first step that fails.
 remove_user() { # remove_user USER
-  local key group
-  for key in $(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text); do
-    aws iam delete-access-key --user-name "$1" --access-key-id "$key"
+  local keys groups key group
+  keys=$(aws iam list-access-keys --user-name "$1" --query 'AccessKeyMetadata[].AccessKeyId' --output text) || return
+  for key in $keys; do
+    aws iam delete-access-key --user-name "$1" --access-key-id "$key" || return
   done
-  for group in $(aws iam list-groups-for-user --user-name "$1" --query 'Groups[].GroupName' --output text); do
-    aws iam remove-user-from-group --user-name "$1" --group-name "$group"
+  groups=$(aws iam list-groups-for-user --user-name "$1" --query 'Groups[].GroupName' --output text) || return
+  for group in $groups; do
+    aws iam remove-user-from-group --user-name "$1" --group-name "$group" || return
   done
   aws iam delete-login-profile --user-name "$1" 2>/dev/null || true
   aws iam delete-user --user-name "$1"
@@ -173,11 +190,15 @@ owner_storage() { # owner_storage BUCKET-OR-EMPTY CONFIRMATION
   bucket="$1"
   signed_in
   if [[ -z "$bucket" ]]; then
-    local storage
+    local storage storage_name
     find_storage
     bucket="$storage"
     if [[ -n "$2" ]]; then
-      say "Register storage $bucket holds the register \"$(register_name "$bucket")\"."
+      if [[ -n "$storage_name" ]]; then
+        say "Register storage $bucket holds the register \"$storage_name\"."
+      else
+        say "Register storage $bucket holds a register whose name cannot be read."
+      fi
       echo "$2"
       local answer=""
       read -r -p "Type yes to go on: " answer || true
@@ -240,10 +261,13 @@ fi
 
 if [[ "${1:-}" == --replace-owner-access ]]; then
   owner_storage "${2:-}" "Going on ends Register's owner access to it on every other computer: only the computer you paste the new code into will be the owner's."
+  owners=$(aws iam list-users --path-prefix "/$bucket/owners/" --query 'Users[].UserName' --output text) ||
+    fail "The computers with owner access could not be listed, so owner access was not changed. Run this again."
   say "Ending owner access on every computer ..."
   removed=0
-  for user in $(aws iam list-users --path-prefix "/$bucket/owners/" --query 'Users[].UserName' --output text); do
-    remove_user "$user"
+  for user in $owners; do
+    remove_user "$user" ||
+      fail "Owner access could not be ended on every computer. It was ended on $removed computer(s), and no new setup code was made. Run this again."
     removed=$((removed + 1))
   done
   add_device "$bucket" "$region"

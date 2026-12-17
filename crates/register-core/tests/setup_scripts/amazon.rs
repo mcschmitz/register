@@ -1,19 +1,16 @@
 //! `setup/amazon/setup.sh` against a stand-in for `aws` that keeps buckets, groups, policies,
-//! users and keys as files. What Amazon itself does with these commands is not checked.
-#![cfg(unix)]
+//! users and keys as files.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
 use data_encoding::BASE64URL_NOPAD;
-use register_core::engine::{Credential, OwnerSetup, RemoteLocation};
+use register_core::engine::{Credential, RemoteLocation};
 
-mod scripts;
+use crate::stand_in;
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/amazon/setup.sh");
 const BUCKET: &str = "register-band4k3x9q2m";
 
 /// Logs each call, with the content of any file it passes, to `calls`. Fails the operation named
@@ -21,7 +18,7 @@ const BUCKET: &str = "register-band4k3x9q2m";
 /// from `plan` (no file: no plan record).
 const FAKE_AWS: &str = r#"#!/usr/bin/env bash
 set -uo pipefail
-state="$FAKE_AWS_STATE"
+state="$FAKE_STATE"
 echo "$*" >>"$state/calls"
 for a in "$@"; do
   [[ "$a" == file://* ]] && cat "${a#file://}" >>"$state/calls" && echo >>"$state/calls"
@@ -47,9 +44,11 @@ case "$op" in
   "s3api create-bucket") echo "$bucket" >>"$state/buckets" ;;
   "s3api delete-bucket") grep -vx "$bucket" "$state/buckets" >"$state/b" || true; mv "$state/b" "$state/buckets" ;;
   "s3api get-bucket-location") echo eu-central-1 ;;
+  "s3api list-objects-v2") [[ "$bucket" == register-new4c3d4e5 ]] && echo None || echo register.json ;;
   "s3 cp")
     case "$3" in
       "s3://$BUCKET/register.json") echo '{"format":1,"id":"x","name":"Band"}' ;;
+      "s3://register-new4c3d4e5/register.json") echo "fatal error: Key \"register.json\" does not exist" >&2; exit 1 ;;
       *) printf '{"format":1,"id":"y","name":"Duo\\u001b[2J"}' ;;
     esac ;;
   "s3api "*) ;;
@@ -95,37 +94,18 @@ const MACOS_TR: &str = r#"#!/usr/bin/env bash
 "#;
 
 fn fake_aws() -> tempfile::TempDir {
-    let state = tempfile::tempdir().unwrap();
-    fs::create_dir_all(state.path().join("bin")).unwrap();
-    for (name, script) in [
-        ("aws", FAKE_AWS.replace("$BUCKET", BUCKET)),
-        ("tr", MACOS_TR.into()),
-    ] {
-        let tool = state.path().join("bin").join(name);
-        fs::write(&tool, script).unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    state
+    stand_in::folder(&[
+        ("aws", &FAKE_AWS.replace("$BUCKET", BUCKET)),
+        ("tr", MACOS_TR),
+    ])
 }
 
 fn start(state: &Path, args: &[&str]) -> Child {
-    let path = format!(
-        "{}:{}",
-        state.join("bin").display(),
-        std::env::var("PATH").unwrap()
-    );
-    scripts::start(
-        Command::new("bash")
-            .arg(SCRIPT)
-            .args(args)
-            .current_dir(state)
-            .env("PATH", path)
-            .env("FAKE_AWS_STATE", state),
-    )
+    stand_in::start(state, &stand_in::script("amazon/setup.sh"), args)
 }
 
 fn run(state: &Path, args: &[&str], typed: &str) -> Output {
-    scripts::finish(start(state, args), typed)
+    crate::run::finish(start(state, args), typed)
 }
 
 /// An existing register with two owner computers and one member.
@@ -163,12 +143,7 @@ fn calls(state: &Path) -> String {
 
 /// The setup code the run printed, and the owner computer its key belongs to.
 fn printed(output: &Output, state: &Path) -> (RemoteLocation, String) {
-    assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let code = (stdout.lines())
-        .find(|line| line.starts_with("register-setup2-"))
-        .unwrap();
-    let setup = OwnerSetup::parse(code).unwrap();
+    let setup = stand_in::setup_code(output, "register-setup2-");
     let Credential::S3AccessKey { access_key_id, .. } = &setup.credential else {
         panic!("not an S3 key");
     };
@@ -258,7 +233,7 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     let waiting = Instant::now();
     while !state.join("reached").exists() {
         if waiting.elapsed() > Duration::from_secs(30) {
-            scripts::stop(&mut child);
+            crate::run::stop(&mut child);
             panic!("the setup never asked for a key:\n{}", calls(state));
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -273,7 +248,7 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     assert!(hang_up.success());
     fs::write(state.join("go"), "").unwrap();
 
-    assert!(!scripts::wait(&mut child).success());
+    assert!(!crate::run::wait(&mut child).success());
     assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
     assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
     assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
@@ -366,4 +341,80 @@ fn without_a_bucket_the_owner_chooses_among_the_registers_of_the_account_and_con
     assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
     assert!(!menu.contains("unrelated"), "{menu}");
     assert!(!menu.contains('\u{1b}'), "{menu}");
+}
+
+#[test]
+fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_chooses() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    let (duo, new) = ("register-duo4a1b2c3", "register-new4c3d4e5");
+    fs::write(state.join("buckets"), format!("{duo}\n{new}\n{BUCKET}\n")).unwrap();
+    for bucket in [duo, new] {
+        fs::write(state.join("groups").join(format!("{bucket}-owners")), "").unwrap();
+    }
+
+    let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
+
+    let (_, device) = printed(&chosen, state);
+    assert_eq!(users(state), ["m-member".to_owned(), device]);
+    let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(
+        menu.contains(&format!("{new} holds no register yet")),
+        "{menu}"
+    );
+    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
+    assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
+    assert!(!menu.contains("\n3) "), "{menu}");
+}
+
+#[test]
+fn no_answer_to_which_register_changes_nothing() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    let duo = "register-duo4a1b2c3";
+    fs::write(state.join("buckets"), format!("{duo}\n{BUCKET}\n")).unwrap();
+    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
+
+    let output = run(state, &["--replace-owner-access"], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("No register was chosen."), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+}
+
+#[test]
+fn replacing_owner_access_whose_computers_cannot_be_listed_changes_nothing() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    fs::write(state.join("fail"), "list-users").unwrap();
+
+    let output = run(state, &["--replace-owner-access", BUCKET], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("owner access was not changed"), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+    assert!(state.join("users/o-first/keys/AKIAOLDo-first").exists());
+}
+
+#[test]
+fn a_computer_whose_keys_cannot_be_listed_is_not_counted_as_ended() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    fs::write(state.join("fail"), "list-access-keys").unwrap();
+
+    let output = run(state, &["--replace-owner-access", BUCKET], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("It was ended on 0 computer(s)"), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
 }

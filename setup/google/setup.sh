@@ -38,41 +38,53 @@ no_keys_allowed() {
   fail "Your Google account does not allow app keys. If your account belongs to a company or school, ask its administrator to allow service account keys for project $1, then run this again."
 }
 
-# The register's name in its storage, without anything a terminal would act on.
+# The name of the register in storage $1, without anything a terminal would act on, or nothing when
+# it cannot be read. Fails when the storage holds no register: register.json is not in it.
 register_name() {
-  gcloud storage cat "gs://$1/register.json" 2>/dev/null | python3 -c '
+  local json="" listed
+  if ! json=$(gcloud storage cat "gs://$1/register.json" 2>/dev/null); then
+    if listed=$(gcloud storage ls "gs://$1" 2>/dev/null) && ! grep -qxF "gs://$1/register.json" <<<"$listed"; then
+      return 1
+    fi
+  fi
+  python3 -c '
 import json, sys
 try:
     name = str(json.load(sys.stdin)["name"])
 except Exception:
-    name = "(name unreadable)"
+    name = ""
 print("".join(c for c in name if c.isprintable())[:60])
-'
+' <<<"$json"
 }
 
-# The bucket of one of the signed-in account's registers: the projects the setup made that hold
-# Register's owner account. Asks which one when there are several.
+# The bucket of one of the signed-in account's registers, and its name: the projects the setup made
+# that hold Register's owner account and a register. Asks which one when there are several.
 find_storage() {
-  local projects project
-  local found=()
+  local projects project name
+  local found=() names=()
   projects=$(gcloud projects list --filter='projectId:register-*' --format='value(projectId)' 2>/dev/null) ||
     fail "Your Google Cloud projects could not be listed. Reload the page and try again."
   for project in $projects; do
     [[ "$project" =~ ^[a-z0-9_-]{3,63}$ ]] || continue
-    gcloud iam service-accounts describe "register-admin@$project.iam.gserviceaccount.com" --project="$project" >/dev/null 2>&1 &&
+    gcloud iam service-accounts describe "register-admin@$project.iam.gserviceaccount.com" --project="$project" >/dev/null 2>&1 || continue
+    if name=$(register_name "$project"); then
       found+=("$project")
+      names+=("$name")
+    else
+      say "Register storage $project holds no register yet, so there is nothing in it to open." >&2
+    fi
   done
   case ${#found[@]} in
-    0) fail "No Register storage was found in this Google account. Check that you are signed in with the Google account that set up the register." ;;
-    1) storage="${found[0]}" ;;
+    0) fail "No register was found in this Google account. Check that you are signed in with the Google account that set up the register." ;;
+    1) storage="${found[0]}" storage_name="${names[0]}" ;;
     *)
       say "Which register? Type its number:" >&2
-      local choices=()
-      for project in "${found[@]}"; do choices+=("$(register_name "$project") ($project)"); done
-      local choice
+      local choices=() i
+      for i in "${!found[@]}"; do choices+=("${names[$i]:-(name unreadable)} (${found[$i]})"); done
+      local choice=""
       select choice in "${choices[@]}"; do [[ -n "$choice" ]] && break; done
-      [[ -n "$choice" ]] || fail "No register was chosen."
-      storage="${found[$((REPLY - 1))]}" ;;
+      [[ -n "$choice" ]] || fail "No register was chosen. Nothing was changed."
+      storage="${found[$((REPLY - 1))]}" storage_name="${names[$((REPLY - 1))]}" ;;
   esac
 }
 
@@ -83,10 +95,14 @@ replace_owner_key() {
   local bucket="$1"
   if [[ -z "$bucket" ]]; then
     signed_in
-    local storage
+    local storage storage_name
     find_storage
     bucket="$storage"
-    say "Register storage $bucket holds the register \"$(register_name "$bucket")\"."
+    if [[ -n "$storage_name" ]]; then
+      say "Register storage $bucket holds the register \"$storage_name\"."
+    else
+      say "Register storage $bucket holds a register whose name cannot be read."
+    fi
     echo "Going on ends Register's owner access to it on every other computer: only the computer you paste the new code into will be the owner's."
     local answer=""
     read -r -p "Type yes to go on: " answer || true
@@ -152,6 +168,7 @@ if [[ -z "$region" ]]; then
     esac
     break
   done
+  [[ -n "$region" ]] || fail "No place was chosen. Nothing was changed."
 fi
 
 signed_in
@@ -169,7 +186,9 @@ if [[ $(wc -l <<<"$billing") -gt 1 ]]; then
   say "You have more than one billing account. Which one should pay for Register?"
   accounts=()
   while IFS= read -r account; do accounts+=("$account"); done <<<"$billing"
+  billing=""
   select billing in "${accounts[@]}"; do [[ -n "$billing" ]] && break; done
+  [[ -n "$billing" ]] || fail "No billing account was chosen. Nothing was changed."
 fi
 
 say "Creating project $project ..."

@@ -29,7 +29,8 @@ group with one key. The script makes them:
   it. The owner's other computers keep theirs.
 - `--replace-owner-access [BUCKET]` ends owner access on every computer (deletes their keys and
   users) and makes one new, after a computer was lost or a code may have leaked. Without a
-  bucket, it lists the account's registers and asks which one, then asks to confirm.
+  bucket, it lists the account's registers and asks which one, then asks to confirm. Storage
+  that holds no register yet is named as such and not offered.
 
 Each mode also takes `--name NAME`, the name the owner's other computers show for the one it
 makes. The app fills it in, encoded so that nothing of the name reaches the shell; the script
@@ -42,7 +43,7 @@ Ending one computer needs no terminal: `register devices` lists the computers wi
 access, with their names and when they were added, and `register end-device ID` ends one,
 another computer or this one, within a minute.
 
-`crates/register-core/tests/amazon_setup_script.rs` runs every mode against a stand-in for
+`crates/register-core/tests/setup_scripts/amazon.rs` runs every mode against a stand-in for
 `aws`; what Amazon does with the commands is in the checklist below.
 
 ## What it costs

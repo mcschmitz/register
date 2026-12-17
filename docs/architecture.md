@@ -508,10 +508,10 @@ recovers.
    Amazon S3. The audit log must show which key created or deleted each object. Google
    Cloud setup enables data-write audit logs, which Google keeps for 30 days.
    The [Amazon setup](#amazon-s3) meets the recovery requirement but currently falls short
-   of this audit requirement. It does not record which key wrote or deleted an object. An owner undoes a
-   wrong erase within that window by restoring the deleted objects under `projects/<id>/` and
-   `blobs/<id>/`, deleting the erased record and putting the project back from the trash at
-   once, before any member's next erase pass.
+   of this audit requirement. It does not record which key wrote or deleted an object.
+   An owner undoes a wrong erase within that window by restoring the deleted objects under
+   `projects/<id>/` and `blobs/<id>/`, deleting the erased record and putting the project back
+   from the trash at once, before any member's next erase pass.
 2. The app never destroys local content that is not stored remotely: before replacing or
    removing such a file it moves it to `.register/backups/`. Every file to be replaced or removed
    is moved there first; it is deleted only when its content, read from that same file after the

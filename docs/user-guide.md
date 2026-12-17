@@ -387,12 +387,14 @@ you still trust all the others. Run the command Register shows in your provider'
 Only paste a setup code you made yourself in your own account. Your projects and members
 stay as they are.
 
-If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
-new access is saved all the same: Google doesn't always answer that question in full. To see
-that it works, invite someone temporary, keep that invite code to yourself, and remove them
-again. If that keeps failing, a new setup code will not help, since it gets the same rights:
-check the storage's access as in step 3 of
-[Replace the owner key](threat-model.md#replace-the-owner-key).
+If Register says the provider couldn't confirm that you can add and remove people, your
+new access is still saved. To check it, invite someone temporary, keep the invite code to
+yourself, then remove them. If this keeps failing, check the permissions on the account.
+
+- On Google Cloud, follow step 3 of [Replace the owner key](threat-model.md#replace-the-owner-key).
+- On Amazon Web Services, check that this computer is still in the register's owners group
+  and that the group still has the [permissions set up for owners](architecture.md#amazon-s3).
+  Review [recent account changes](../setup/amazon/README.md#who-changed-what).
 
 **You are the owner and the computer that had the register is lost.** You can open your
 register on another computer with a new setup code; nothing from the old computer is needed.

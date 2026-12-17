@@ -1,34 +1,15 @@
 import { KeyRound } from "lucide-react";
-import { useState } from "react";
-import { href, navigate } from "../app/route";
-import { useTasks } from "../app/tasks";
-import { useEngine } from "../engine/context";
-import type { InviteDetails, RegisterInfo } from "../engine/registerTypes";
+import { href } from "../app/route";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { EngineError } from "../engine/types";
 import { Notice } from "../ui/ui";
-import { useSubmit } from "../ui/useSubmit";
-import { JoinFrame, JoinStep, useKeptInvite } from "./JoinRegister";
+import { JoinFrame, JoinStep, useInvite } from "./JoinRegister";
 
 /** For a member's register whose saved access is gone or refused: a new invite code to the same
  * register gives this computer access again, in the same folder. */
 export function JoinAgainScreen({ folder }: { folder: string }) {
-  const engine = useEngine();
-  const tasks = useTasks();
-  const [details, setDetails] = useState<InviteDetails | null>(null);
-  const joining = useSubmit();
-  const joined = useKeptInvite();
+  const { details, check, discard, joining, join } = useInvite(folder);
   const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
-
-  const joinAgain = () => {
-    joining.submit(
-      () => engine.joinAgain(folder),
-      (register) => {
-        joined.current = true;
-        tasks.notify(`You joined ${register.name} again.`);
-        navigate({ screen: "register", registerId: register.id });
-      },
-    );
-  };
 
   return (
     <JoinFrame
@@ -40,7 +21,7 @@ export function JoinAgainScreen({ folder }: { folder: string }) {
         </>
       }
       details={details}
-      onChecked={setDetails}
+      check={check}
     >
       {(checked) => (
         <JoinStep
@@ -54,10 +35,10 @@ export function JoinAgainScreen({ folder }: { folder: string }) {
           joining={joining}
           ready
           joinLabel="Join again"
-          onJoin={joinAgain}
-          onAnotherCode={() => {
-            setDetails(null);
+          onJoin={() => {
+            join(folder);
           }}
+          onAnotherCode={discard}
         />
       )}
     </JoinFrame>

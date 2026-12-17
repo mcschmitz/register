@@ -8,6 +8,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Fixed
+
+- **Join** and **Join again** now use the invitation you checked. If you go back and check
+  another code, a failed attempt can no longer make you join as the wrong person.
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

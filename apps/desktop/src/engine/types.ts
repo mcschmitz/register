@@ -219,16 +219,17 @@ export interface Engine {
     identity: IdentityChoice,
     folder: string,
   ): Promise<OwnerAccessReplaced>;
-  /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
-   * let go of it. */
-  checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;
-  forgetInvite(): Promise<void>;
-  /** Joins with the invite code last checked. */
-  joinRegister(folder: string): Promise<RegisterInfo>;
-  /** For a member of the register in `folder`, open or not: makes the invite code last checked
-   * this computer's access to it, if it is for the same register and online storage. The code
-   * stays kept when this fails. */
-  joinAgain(folder: string): Promise<RegisterInfo>;
+  /** Keeps the code and passphrase for one check, optionally for an existing folder. */
+  beginInviteCheck(
+    inviteCode: string,
+    passphrase: string | null,
+    rejoinFolder: string | null,
+  ): Promise<number>;
+  checkInvite(checkId: number): Promise<InviteDetails>;
+  forgetInvite(checkId: number): Promise<void>;
+  joinRegister(checkId: number, folder: string): Promise<RegisterInfo>;
+  /** Replaces access only for the same listed folder, register and storage. */
+  joinAgain(checkId: number, folder: string): Promise<RegisterInfo>;
   /** Points a register that could not be opened at the folder it is in now. */
   locateRegister(oldFolder: string, folder: string): Promise<RegisterInfo>;
   /** Takes a register that cannot be opened off the list; its files stay. */

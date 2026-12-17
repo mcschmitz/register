@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use register_core::engine::{InviteCode, InviteDetails, RegisterId, RegisterInfo, Secret, local};
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,37 @@ use super::{Registers, lock};
 use crate::passphrase;
 use crate::problem::Problem;
 
-pub(super) struct PendingInvite {
+#[derive(Default)]
+pub(super) struct InviteCheck {
+    id: u64,
+    pending: Option<PendingInvite>,
+    checked: Option<Arc<PendingInvite>>,
+}
+
+impl InviteCheck {
+    fn require(&mut self, id: u64) -> Result<&mut Self, Problem> {
+        if self.id != id {
+            return Err(check_again());
+        }
+        Ok(self)
+    }
+
+    fn reset(&mut self) {
+        self.id += 1;
+        self.pending = None;
+        self.checked = None;
+    }
+}
+
+fn check_again() -> Problem {
+    Problem::new(
+        "invite-code-invalid",
+        "Choose “Use another code” and check the invite code again before joining.",
+    )
+}
+
+struct PendingInvite {
+    rejoin_folder: Option<PathBuf>,
     code: Secret,
     passphrase: Option<Secret>,
 }
@@ -113,71 +144,81 @@ impl Registers {
         *lock(&self.created) = None;
     }
 
-    /// Where an invite code leads. The code is kept for [`Self::join`] until the next check.
-    pub fn check_invite(
+    pub fn begin_invite_check(
         &self,
         code: &str,
         passphrase: Option<&str>,
-    ) -> Result<InviteDetails, Problem> {
-        let passphrase = passphrase.filter(|p| !p.is_empty()).map(Secret::new);
-        *lock(&self.invite) = None;
-        let details = self.engine.invite_details(code, passphrase.as_ref())?;
+        rejoin_folder: Option<&Path>,
+    ) -> u64 {
+        let mut check = lock(&self.invite);
+        check.reset();
+        check.pending = Some(PendingInvite {
+            code: Secret::new(code),
+            passphrase: passphrase.filter(|p| !p.is_empty()).map(Secret::new),
+            rejoin_folder: rejoin_folder.map(Path::to_owned),
+        });
+        check.id
+    }
+
+    pub fn check_invite(&self, check_id: u64) -> Result<InviteDetails, Problem> {
+        let invite = lock(&self.invite)
+            .require(check_id)?
+            .pending
+            .take()
+            .ok_or_else(check_again)?;
+        let details = self
+            .engine
+            .invite_details(invite.code.expose(), invite.passphrase.as_ref())?;
         if self.trial && !local::is_local(&details.storage) {
             return Err(Problem::trial_only());
         }
-        *lock(&self.invite) = Some(PendingInvite {
-            code: Secret::new(code),
-            passphrase,
-        });
+        lock(&self.invite).require(check_id)?.checked = Some(Arc::new(invite));
         Ok(details)
     }
 
-    pub fn forget_invite(&self) {
-        *lock(&self.invite) = None;
+    pub fn forget_invite(&self, check_id: u64) {
+        let mut check = lock(&self.invite);
+        if check.id == check_id {
+            check.reset();
+        }
     }
 
-    /// Joins with the invite code last checked.
-    pub async fn join(&self, folder: &Path) -> Result<RegisterInfo, Problem> {
+    fn checked_invite(
+        &self,
+        check_id: u64,
+        rejoin_folder: Option<&Path>,
+    ) -> Result<Arc<PendingInvite>, Problem> {
+        lock(&self.invite)
+            .require(check_id)?
+            .checked
+            .as_ref()
+            .filter(|invite| invite.rejoin_folder.as_deref() == rejoin_folder)
+            .cloned()
+            .ok_or_else(check_again)
+    }
+
+    pub async fn join(&self, check_id: u64, folder: &Path) -> Result<RegisterInfo, Problem> {
+        let _joining = self.joining.lock().await;
+        let invite = self.checked_invite(check_id, None)?;
         let folder = self.new_register_folder(folder)?;
-        let invite = lock(&self.invite).take().ok_or_else(|| {
-            Problem::new(
-                "invite-code-invalid",
-                "Paste the invite code again, then check where it leads.",
-            )
-        })?;
-        let joined = (self.engine)
+        let register = self
+            .engine
             .join_register(invite.code.expose(), invite.passphrase.as_ref(), &folder)
-            .await;
-        match joined {
-            Ok(register) => Ok(self.add(folder, register)),
-            Err(e) => {
-                *lock(&self.invite) = Some(invite);
-                Err(e.into())
-            }
-        }
+            .await?;
+        self.forget_invite(check_id);
+        Ok(self.add(folder, register))
     }
 
-    /// For a member of the register in `folder`, which is in the list: makes the invite code last
-    /// checked this computer's access to it, and opens the register as the invited member. The
-    /// code is kept when this fails, to try again.
-    pub async fn join_again(&self, folder: &Path) -> Result<RegisterInfo, Problem> {
+    pub async fn join_again(&self, check_id: u64, folder: &Path) -> Result<RegisterInfo, Problem> {
+        let _joining = self.joining.lock().await;
+        let invite = self.checked_invite(check_id, Some(folder))?;
         let folder = self.listed(folder)?;
-        let invite = lock(&self.invite).take().ok_or_else(|| {
-            Problem::new(
-                "invite-code-invalid",
-                "Paste the new invite code again, then check where it leads.",
-            )
-        })?;
-        let joined = (self.engine)
+        let register = self
+            .engine
             .join_again(&folder, invite.code.expose(), invite.passphrase.as_ref())
-            .await;
-        match joined {
-            Ok(register) => Ok(self.reopened(&folder, register)),
-            Err(e) => {
-                *lock(&self.invite) = Some(invite);
-                Err(e.into())
-            }
-        }
+            .await?;
+        self.forget_invite(check_id);
+        Ok(self.reopened(&folder, register))
     }
 }
 

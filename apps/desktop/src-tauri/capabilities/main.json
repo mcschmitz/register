@@ -21,6 +21,7 @@
     "allow-forget-owned-check",
     "allow-check-owned-setup-code",
     "allow-open-as-owner",
+    "allow-begin-invite-check",
     "allow-check-invite",
     "allow-forget-invite",
     "allow-join-register",

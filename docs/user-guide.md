@@ -151,12 +151,14 @@ their computer.
 ## Joining a register
 
 Choose **Join with an invite code**, paste the code and the passphrase, and choose **Check the
-code**. Register shows which register the code leads to and where its files are kept. Join only
+code**. Check the register, where its files are kept and the name you'll join under. Join only
 if you expected an invite to that register from someone you know.
 
 <img src="images/join.png" width="560" alt="An invite code checked: it joins Spring Catalogue as Mia">
 
-Then choose a folder on this computer for the register. You don't need an account anywhere.
+Then choose a folder on this computer and join. If joining fails, you can try again with
+the same invitation. **Back** and **Use another code** clear the preview. If Register asks
+you to check again, choose **Use another code** and paste the code and passphrase again.
 
 **If you already have the project.** When you have been passing copies around, you may already
 have a folder with a shared project's name, say "Project A". Put it inside the register's folder
@@ -376,7 +378,8 @@ where it is now.
 
 **You are a member and Register says this computer no longer has access** (the owner removed
 it, or the system lost the saved key): ask the owner for a new invite code and choose **Join
-again with a new invite code…** next to the register. You keep your folder and its files.
+again with a new invite code…** next to the register. Check the name you'll use before
+choosing **Join again**. You keep your folder and its files.
 
 **You lost a computer or a setup code may have leaked.** Act right away.
 

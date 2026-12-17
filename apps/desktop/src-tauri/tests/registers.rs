@@ -94,20 +94,125 @@ async fn joins_with_the_invite_it_showed_and_then_lets_go_of_it() {
     let code = owner.created_invite(InvitePart::Code).unwrap();
 
     let member = computer(storage.path(), member_home.path());
-    let details = member.check_invite(code.expose(), None).unwrap();
+    let check = member.begin_invite_check(code.expose(), None, None);
+    let details = member.check_invite(check).unwrap();
     assert_eq!(
         (details.register_name.as_str(), details.member.name.as_str()),
         ("Band", "Alex")
     );
     let folder = picked(&member, member_home.path().join("Band"));
-    let joined = member.join(&folder).await.unwrap();
+    let joined = member.join(check, &folder).await.unwrap();
     assert_eq!((joined.id, joined.me.name.as_str()), (band.id, "Alex"));
 
     let other = picked(&member, member_home.path().join("Again"));
     assert_eq!(
-        member.join(&other).await.unwrap_err().kind,
+        member.join(check, &other).await.unwrap_err().kind,
         "invite-code-invalid"
     );
+}
+
+struct DelayFirstSave {
+    saved: register_core::access::MemoryKeychain,
+    entered: std::sync::mpsc::Sender<()>,
+    resume: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Keychain for DelayFirstSave {
+    fn get(&self, id: RegisterId) -> Result<Option<KeychainEntry>, AccessError> {
+        self.saved.get(id)
+    }
+
+    fn set(&self, id: RegisterId, entry: &KeychainEntry) -> Result<(), AccessError> {
+        if let Some(rx) = self.resume.lock().unwrap().take() {
+            self.entered.send(()).unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            return Err(AccessError::KeychainUnavailable(None));
+        }
+        self.saved.set(id, entry)
+    }
+
+    fn delete(&self, id: RegisterId) -> Result<(), AccessError> {
+        self.saved.delete(id)
+    }
+}
+
+#[tokio::test]
+async fn a_late_failure_cannot_replace_the_invite_shown_after_going_back() {
+    let storage = TempDir::new().unwrap();
+    let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let owner = computer(storage.path(), owner_home.path());
+    let folder = picked(&owner, owner_home.path().join("Band"));
+    let band = owner
+        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    owner.invite(band.id, "First", false).await.unwrap();
+    let old = owner.created_invite(InvitePart::Code).unwrap();
+    owner.invite(band.id, "Second", false).await.unwrap();
+    let new = owner.created_invite(InvitePart::Code).unwrap();
+    let (entered, wait) = std::sync::mpsc::channel();
+    let (finish, resume) = std::sync::mpsc::channel();
+    let keys = DelayFirstSave {
+        saved: Default::default(),
+        entered,
+        resume: Mutex::new(Some(resume)),
+    };
+    let engine = Engine::new(
+        Arc::new(keys),
+        Arc::new(local::Folder(storage.path().to_owned())),
+    );
+    let app = Arc::new(Registers::start(engine, true, &member_home.path().join("app")).unwrap());
+    let one = picked(&app, member_home.path().join("one"));
+    let two = picked(&app, member_home.path().join("two"));
+    let first = app.begin_invite_check(old.expose(), None, None);
+    assert_eq!(app.check_invite(first).unwrap().member.name, "First");
+    let other = app.clone();
+    let task = std::thread::spawn(move || {
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        other.forget_invite(first);
+        let second = other.begin_invite_check(new.expose(), None, None);
+        let displayed = other.check_invite(second).unwrap();
+        assert_eq!(displayed.member.name, "Second");
+        finish.send(()).unwrap();
+        (second, displayed.member)
+    });
+    assert_eq!(
+        app.join(first, &one).await.unwrap_err().kind,
+        "password-storage"
+    );
+    let (second, shown) = task.join().unwrap();
+    app.forget_invite(first);
+    assert_eq!(
+        app.join(first, &one).await.unwrap_err().kind,
+        "invite-code-invalid"
+    );
+    let joined = app.join(second, &two).await.unwrap();
+    assert_eq!(joined.me, shown);
+    assert_eq!(joined.folder, two);
+}
+
+#[tokio::test]
+async fn a_failed_join_can_retry_the_checked_invite_in_another_folder() {
+    let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let owner = computer(storage.path(), &home.path().join("owner"));
+    let taken = picked(&owner, home.path().join("Band"));
+    let band = owner
+        .create("Band", "Mia", &taken, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    owner.invite(band.id, "Alex", false).await.unwrap();
+    let code = owner.created_invite(InvitePart::Code).unwrap();
+
+    let member = computer(storage.path(), &home.path().join("member"));
+    let check = member.begin_invite_check(code.expose(), None, None);
+    let shown = member.check_invite(check).unwrap();
+    member.remember_pick(taken.clone());
+    assert_eq!(
+        member.join(check, &taken).await.unwrap_err().kind,
+        "folder-in-use"
+    );
+    let folder = picked(&member, home.path().join("Here"));
+    assert_eq!(member.join(check, &folder).await.unwrap().me, shown.member);
 }
 
 #[tokio::test]
@@ -174,11 +279,13 @@ async fn saves_an_invite_that_opens_only_with_its_generated_passphrase() {
     let code = std::fs::read_to_string(&file).unwrap();
     assert_eq!(code.trim().len(), made.code_length);
     let member = computer(storage.path(), member_home.path());
+    let check = member.begin_invite_check(&code, None, None);
     assert_eq!(
-        member.check_invite(&code, None).unwrap_err().kind,
+        member.check_invite(check).unwrap_err().kind,
         "passphrase-needed"
     );
-    let details = member.check_invite(&code, Some(&passphrase)).unwrap();
+    let check = member.begin_invite_check(&code, Some(&passphrase), None);
+    let details = member.check_invite(check).unwrap();
     assert_eq!(details.member.name, "Alex");
 }
 
@@ -195,9 +302,10 @@ async fn lets_only_the_owner_see_and_remove_members() {
     owner.invite(band.id, "Alex", false).await.unwrap();
     let code = owner.created_invite(InvitePart::Code).unwrap();
     let member = computer(storage.path(), member_home.path());
-    member.check_invite(code.expose(), None).unwrap();
+    let check = member.begin_invite_check(code.expose(), None, None);
+    member.check_invite(check).unwrap();
     let folder = picked(&member, member_home.path().join("Band"));
-    member.join(&folder).await.unwrap();
+    member.join(check, &folder).await.unwrap();
 
     assert_eq!(member.members(band.id).await.unwrap_err().kind, "not-owner");
     let members = owner.members(band.id).await.unwrap();
@@ -363,41 +471,100 @@ async fn an_owner_who_lost_access_gets_the_register_back_from_the_list() {
     app.members(band.id).await.unwrap();
 }
 
-#[tokio::test]
-async fn a_member_who_lost_access_joins_again_into_the_same_folder() {
-    let storage = TempDir::new().unwrap();
-    let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let owner = computer(storage.path(), owner_home.path());
-    let owners_folder = picked(&owner, owner_home.path().join("Band"));
+async fn joined_member(
+    storage: &Path,
+    owner_home: &Path,
+    member_home: &Path,
+) -> (Registers, PathBuf, RegisterId) {
+    let owner = computer(storage, owner_home);
+    let owners_folder = picked(&owner, owner_home.join("Band"));
     let band = (owner.create("Band", "Mia", &owners_folder, TrashRetention::DEFAULT))
         .await
         .unwrap();
     owner.invite(band.id, "Alex", false).await.unwrap();
     let first = owner.created_invite(InvitePart::Code).unwrap();
-    let member = computer(storage.path(), member_home.path());
-    member.check_invite(first.expose(), None).unwrap();
-    let folder = picked(&member, member_home.path().join("Band"));
-    member.join(&folder).await.unwrap();
+    let member = computer(storage, member_home);
+    let check = member.begin_invite_check(first.expose(), None, None);
+    member.check_invite(check).unwrap();
+    let folder = picked(&member, member_home.join("Band"));
+    member.join(check, &folder).await.unwrap();
     drop(member);
-    std::fs::remove_file(member_home.path().join("keys").join(band.id.to_string())).unwrap();
+    (owner, folder, band.id)
+}
+
+#[tokio::test]
+async fn a_member_who_lost_access_joins_again_into_the_same_folder() {
+    let (storage, owner_home, member_home) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (owner, folder, band) =
+        joined_member(storage.path(), owner_home.path(), member_home.path()).await;
+    std::fs::remove_file(member_home.path().join("keys").join(band.to_string())).unwrap();
     let member = computer(storage.path(), member_home.path());
     let [RegisterEntry::Unavailable { reason, .. }] = &member.list()[..] else {
         panic!("expected one unavailable register");
     };
     assert_eq!(*reason, Unavailable::NoAccess);
-    owner.invite(band.id, "Alex again", false).await.unwrap();
+    owner.invite(band, "Alex again", false).await.unwrap();
     let second = owner.created_invite(InvitePart::Code).unwrap();
 
-    member.check_invite(second.expose(), None).unwrap();
-    let joined = member.join_again(&folder).await.unwrap();
-
+    let stale = member.begin_invite_check(second.expose(), None, Some(&folder));
+    member.check_invite(stale).unwrap();
+    let replacement = member.begin_invite_check(second.expose(), None, Some(&folder));
+    member.check_invite(replacement).unwrap();
     assert_eq!(
-        (joined.id, joined.me.name.as_str()),
-        (band.id, "Alex again")
+        member.join_again(stale, &folder).await.unwrap_err().kind,
+        "invite-code-invalid"
     );
+    let joined = member.join_again(replacement, &folder).await.unwrap();
+
+    assert_eq!((joined.id, joined.me.name.as_str()), (band, "Alex again"));
     assert!(
         matches!(&member.list()[..], [RegisterEntry::Open { register }] if register.folder == folder)
     );
+}
+
+#[tokio::test]
+async fn join_again_finishes_only_in_the_pending_folder_it_was_checked_for() {
+    let (storage, owner_home, member_home) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (owner, folder, band) =
+        joined_member(storage.path(), owner_home.path(), member_home.path()).await;
+    RegisterConfig::load(&folder)
+        .unwrap()
+        .save_pending(&folder)
+        .unwrap();
+    std::fs::remove_file(RegisterConfig::path(&folder)).unwrap();
+    let member = computer(storage.path(), member_home.path());
+    assert!(matches!(
+        member.list().as_slice(),
+        [RegisterEntry::Unavailable {
+            reason: Unavailable::NoAccess,
+            ..
+        }]
+    ));
+    owner.invite(band, "Robin", false).await.unwrap();
+    let code = owner.created_invite(InvitePart::Code).unwrap();
+    let check = member.begin_invite_check(code.expose(), None, Some(&folder));
+    let shown = member.check_invite(check).unwrap();
+
+    let other = picked(&member, member_home.path().join("Other"));
+    assert_eq!(
+        member.join_again(check, &other).await.unwrap_err().kind,
+        "invite-code-invalid"
+    );
+    assert_eq!(
+        member.join(check, &other).await.unwrap_err().kind,
+        "invite-code-invalid"
+    );
+    let joined = member.join_again(check, &folder).await.unwrap();
+    assert_eq!(joined.folder, folder);
+    assert_eq!(RegisterConfig::load(&folder).unwrap().member, shown.member);
 }
 
 #[tokio::test]

@@ -916,7 +916,18 @@ it, and its backup and leftover-download folders. It selects the folder in its p
 opening it, so nothing is ever started and a project folder named like an application is only
 shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined
-(also when joining again), so the window can drop it. When creating a register, the app checks
+(also when joining again), so the window can drop it.
+
+Before checking an invitation the app assigns a check id and keeps the code and passphrase in
+Rust. The window uses that id to request the preview, join in the folder shown or discard the
+check. Join again also binds the check to its listed folder, even when only a pending member
+config remains. Back, using another code and a new check discard the previous check. A stale
+confirmation asks the person to check again before anything is written. Joins take turns so
+their writes cannot overlap. Leaving the screen does not cancel a join already underway, but
+its reply cannot navigate the window or change a later preview. Success discards only its own
+check. A failure leaves the invitation available for retry only while that check is current.
+
+When creating a register, the app checks
 the provider in the setup code against the one chosen before keeping the code. Switching
 providers drops the command and checked destination in the window and the code in the app.
 Late replies cannot restore them, even after switching back. A setup code that replaces the

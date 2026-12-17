@@ -149,6 +149,9 @@ flowchart TB
   carries that key, where the storage is and the register's id, and is encrypted with a
   passphrase the app makes up unless the owner turns that off. Removing someone deletes their key
   at the provider.
+- When you join or join again, Register gives each invitation check its own number. The window
+  sends that number back with the folder you confirm. Going back discards that check, so a
+  previous attempt that fails later can't change who you join as.
 - Keys live in the system's password storage (Keychain on macOS, Credential Manager on Windows).
 - The owner gets a new owner key the same way they set the storage up, at the provider. Pasting
   its setup code replaces the key on the owner's computer, or opens the register on a computer

@@ -124,20 +124,24 @@ export class TauriEngine implements Engine {
     return call<OwnerAccessReplaced>("open_as_owner", { checkId, identity, folder });
   }
 
-  checkInvite(inviteCode: string, passphrase: string | null) {
-    return call<InviteDetails>("check_invite", { inviteCode, passphrase });
+  beginInviteCheck(inviteCode: string, passphrase: string | null, rejoinFolder: string | null) {
+    return call<number>("begin_invite_check", { inviteCode, passphrase, rejoinFolder });
   }
 
-  forgetInvite() {
-    return call<undefined>("forget_invite");
+  checkInvite(checkId: number) {
+    return call<InviteDetails>("check_invite", { checkId });
   }
 
-  joinRegister(folder: string) {
-    return call<RegisterInfo>("join_register", { folder });
+  forgetInvite(checkId: number) {
+    return call<undefined>("forget_invite", { checkId });
   }
 
-  joinAgain(folder: string) {
-    return call<RegisterInfo>("join_again", { folder });
+  joinRegister(checkId: number, folder: string) {
+    return call<RegisterInfo>("join_register", { checkId, folder });
+  }
+
+  joinAgain(checkId: number, folder: string) {
+    return call<RegisterInfo>("join_again", { checkId, folder });
   }
 
   locateRegister(oldFolder: string, folder: string) {

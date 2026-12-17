@@ -150,15 +150,19 @@ region_of() {
 # A new identity for one of the owner's computers, named --name if given, with one key, and the
 # setup code for it.
 add_device() { # add_device BUCKET REGION
-  local bucket=$1 region=$2 device key key_id secret tags=()
+  local bucket=$1 region=$2 device key_id secret tags=()
   device=$(random_name 10)
   [[ -n "$name" ]] && tags=(--tags "Key=register-name,Value=$name")
   aws iam create-user --user-name "o-$device" --path "/$bucket/owners/" "${tags[@]+"${tags[@]}"}" >/dev/null
   made_user="o-$device"
   aws iam add-user-to-group --user-name "o-$device" --group-name "$bucket-owners"
-  key=$(aws iam create-access-key --user-name "o-$device" \
-    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
-  read -r key_id secret <<<"$key"
+  [[ -n "$work" ]] || work=$(mktemp -d)
+  # Not in $(...): the shell runs a trap only after a plain command ends, so a run stopped here
+  # still finds the key and removes it.
+  aws iam create-access-key --user-name "o-$device" \
+    --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text >"$work/key"
+  read -r key_id secret <"$work/key" || true
+  rm -f "$work/key"
   [[ -n "$secret" ]] || fail "The key for this computer could not be made. Run this again."
   code=$(setup_code "$bucket" "$region" "$key_id" "$secret" "o-$device")
 }

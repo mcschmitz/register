@@ -842,7 +842,10 @@ without a plan record, and warns and goes ahead when the plan cannot be read. It
 region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
 one owner computer with its key, and prints a setup code. A run that stops before its code is
 printed, including when CloudShell's window closes (it ignores SIGPIPE and turns HUP, INT and
-TERM into an exit), removes what it made, so no key is left that nobody holds.
+TERM into an exit), removes what it made, so no key is left that nobody holds. It makes the key in
+a plain command rather than inside `$(...)`, since the shell holds a trap until a plain command
+ends but may run it while reading a command substitution, and the clean-up would then miss a
+key made after it looked.
 `--add-device [BUCKET]` makes owner access for one more computer; `--replace-owner-access
 [BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
 `register-…` with an owners group) and ask, and replacing asks to confirm; storage without a

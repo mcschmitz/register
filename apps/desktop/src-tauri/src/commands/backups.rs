@@ -1,3 +1,12 @@
+use std::path::PathBuf;
+
+use register_core::engine::{BackupInfo, ProjectId, Register, RegisterId, StagedContent};
+use serde::Serialize;
+use tauri::State;
+
+use super::Answer;
+use crate::registers::Registers;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeftOver {

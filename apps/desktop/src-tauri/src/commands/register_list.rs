@@ -1,3 +1,15 @@
+use std::path::PathBuf;
+
+use register_core::engine::{
+    self, InviteDetails, RegisterInfo, Storage, StorageProvider, StorageSetup, TrashRetention,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+
+use super::{Answer, open};
+use crate::registers::{RegisterEntry, Registers};
+
 #[tauri::command]
 pub fn list_registers(registers: State<'_, Registers>) -> Vec<RegisterEntry> {
     registers.list()

@@ -1,3 +1,16 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use register_core::engine::{
+    Activity, ActivityUpdate, ProjectId, Register, RegisterId, SharedVersion, Timestamp,
+};
+use serde::Serialize;
+
+use super::lock;
+use crate::notices::{
+    self, Announcement, Notice, Target, announce_both_changing, announce_versions,
+};
+
 /// New versions that arrive this close together, also from different registers, share one
 /// system notification.
 const GROUP_FOR: Duration = Duration::from_secs(3);
@@ -32,17 +45,17 @@ pub type Announcer = Box<dyn Fn(Announcement) + Send + Sync>;
 
 /// Where what the monitors report goes: the window, and the system's notifications.
 #[derive(Default)]
-struct Outlets {
-    listener: Mutex<Option<Listener>>,
-    announcer: Mutex<Option<Announcer>>,
-    background: Mutex<bool>,
-    notifications: Mutex<bool>,
+pub(super) struct Outlets {
+    pub(super) listener: Mutex<Option<Listener>>,
+    pub(super) announcer: Mutex<Option<Announcer>>,
+    pub(super) background: Mutex<bool>,
+    pub(super) notifications: Mutex<bool>,
     /// New versions waiting to be announced together.
-    pending: Mutex<Vec<(RegisterId, SharedVersion)>>,
+    pub(super) pending: Mutex<Vec<(RegisterId, SharedVersion)>>,
 }
 
 impl Outlets {
-    fn send(&self, event: Event) {
+    pub(super) fn send(&self, event: Event) {
         if let Some(listener) = &*lock(&self.listener) {
             listener(event);
         }
@@ -59,7 +72,12 @@ impl Outlets {
         }
     }
 
-    async fn both_changing(&self, register: &Register, project: ProjectId, others: Vec<Activity>) {
+    pub(super) async fn both_changing(
+        &self,
+        register: &Register,
+        project: ProjectId,
+        others: Vec<Activity>,
+    ) {
         let Ok(Some(name)) = register.local_name(project).await else {
             return;
         };
@@ -83,7 +101,11 @@ impl Outlets {
     }
 
     /// A version that cannot be read now is left to the project list.
-    async fn new_versions(self: Arc<Self>, register: &Register, versions: Vec<(ProjectId, u64)>) {
+    pub(super) async fn new_versions(
+        self: Arc<Self>,
+        register: &Register,
+        versions: Vec<(ProjectId, u64)>,
+    ) {
         let mut read = Vec::new();
         for (project, number) in versions {
             if let Ok(Some(version)) = register.shared_version(project, number).await {

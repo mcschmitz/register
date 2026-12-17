@@ -1,3 +1,16 @@
+use std::collections::BTreeMap;
+
+use register_core::engine::{
+    AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, ErasePreview,
+    FolderComparison, NewFolder, Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary,
+    RegisterId, RelPath, Restored, Settled, SharePreview, VersionInfo,
+};
+use tauri::State;
+use tauri::ipc::Channel;
+
+use super::{Answer, reporter};
+use crate::registers::Registers;
+
 #[tauri::command]
 pub async fn list_projects(
     registers: State<'_, Registers>,

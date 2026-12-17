@@ -1,3 +1,15 @@
+use std::path::Path;
+
+use register_core::engine::{
+    self, Ended, Error, Identity, KnownIdentity, Member, MemberId, MemberRights, OwnerAccessMode,
+    OwnerDevices, OwnerSetup, RegisterId, RegisterInfo, Storage, StorageProvider, StorageSetup,
+    TrashRetention, local,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{Registers, State, lock};
+use crate::problem::Problem;
+
 /// After the owner's access was replaced.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +51,7 @@ pub enum IdentityChoice {
     },
 }
 
+impl Registers {
     /// Where a setup code leads. The setup is kept for [`Self::create`] until the next check.
     pub fn check_setup_code(&self, code: &str) -> Result<Storage, Problem> {
         *lock(&self.setup) = None;
@@ -251,3 +264,4 @@ pub enum IdentityChoice {
     pub async fn remove_access(&self, id: RegisterId, member: MemberId) -> Result<(), Problem> {
         Ok(self.get(id)?.revoke(member).await?)
     }
+}

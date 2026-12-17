@@ -1,30 +1,17 @@
 //! What the window can ask for. Each command maps onto one call of `register_core::engine`.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+pub(super) mod app;
+pub(super) mod backups;
+pub(super) mod owner;
+pub(super) mod projects;
+pub(super) mod register_list;
+pub(super) mod settings;
 
-use register_core::engine::{
-    self, AddingProject, Applied, BackupInfo, ChangePreview, ConflictChoice, Ended, ErasePreview,
-    FolderComparison, InviteDetails, Member, MemberId, NewFolder, OwnerAccessMode, OwnerDevices,
-    Progress, ProjectDetail, ProjectId, ProjectList, ProjectSummary, Register, RegisterId,
-    RegisterInfo, RelPath, Restored, Settled, SharePreview, StagedContent, Storage,
-    StorageProvider, StorageSetup, StorageUsage, TrashRetention, VersionInfo,
-};
-use serde::{Deserialize, Serialize};
+use register_core::engine::Progress;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
-use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_opener::OpenerExt;
 
 use crate::problem::Problem;
 use crate::progress::Throttled;
-use crate::registers::{
-    Event, IdentityChoice, InviteMade, InvitePart, OwnedDetails, OwnerAccessReplaced,
-    RegisterEntry, Registers,
-};
-use crate::updates::Updates;
 
 type Answer<T> = Result<T, Problem>;
 

@@ -1,10 +1,21 @@
-struct PendingInvite {
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use register_core::engine::{InviteCode, InviteDetails, RegisterId, RegisterInfo, Secret, local};
+use serde::{Deserialize, Serialize};
+
+use super::{Registers, lock};
+use crate::passphrase;
+use crate::problem::Problem;
+
+pub(super) struct PendingInvite {
     code: Secret,
     passphrase: Option<Secret>,
 }
 
 /// An invite the owner just made, kept until they have copied or saved it.
-struct CreatedInvite {
+pub(super) struct CreatedInvite {
     register: String,
     member: String,
     code: InviteCode,
@@ -36,6 +47,7 @@ pub enum InvitePart {
     Passphrase,
 }
 
+impl Registers {
     /// For the owner: gives `name` access and keeps their invite code for
     /// [`Self::created_invite`]. With `passphrase`, Register makes one up.
     pub async fn invite(
@@ -167,6 +179,7 @@ pub enum InvitePart {
             }
         }
     }
+}
 
 /// Keeps letters, digits, spaces and dashes of names the owner typed, so the suggestion is a
 /// valid file name everywhere.

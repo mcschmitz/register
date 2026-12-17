@@ -28,6 +28,7 @@ pub struct OwnerAccessReplaced {
 #[serde(rename_all = "camelCase")]
 pub struct OwnedDetails {
     pub check_id: u64,
+    pub needs_pending_folder: bool,
     pub register_name: String,
     pub storage: Storage,
     /// Who the owner can be on this computer, most recently shared first.
@@ -147,10 +148,14 @@ impl Registers {
             .pending
             .take()
             .ok_or_else(check_again)?;
-        let owned = self.engine.owned_register(&setup).await?;
+        let owned = self
+            .engine
+            .owned_register_before_choosing_folder(&setup)
+            .await?;
         self.not_listed(owned.register)?;
         let details = OwnedDetails {
             check_id,
+            needs_pending_folder: owned.needs_pending_folder,
             register_name: owned.register_name.clone(),
             storage: owned.storage.clone(),
             identities: owned.identities.clone(),
@@ -187,7 +192,17 @@ impl Registers {
             self.engine
                 .open_as_owner(&setup, Some(&owned), &me, &folder)
                 .await
-                .map_err(Problem::from)
+                .map_err(|error| match error {
+                    Error::AlreadyOnThisComputer | Error::AlreadyARegister(_) | Error::OtherRegister
+                        if owned.needs_pending_folder =>
+                    {
+                        Problem::new(
+                            "already-on-this-computer",
+                            "Choose the same folder and use the same setup code as when you first tried to open this register.",
+                        )
+                    }
+                    other => Problem::from(other),
+                })
         }
         .await
         .inspect_err(|_| {

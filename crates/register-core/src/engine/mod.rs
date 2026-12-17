@@ -174,6 +174,7 @@ pub fn register_in(folder: &Path) -> Result<RegisterId> {
 #[derive(Clone)]
 pub struct OwnedRegister {
     pub register: RegisterId,
+    pub needs_pending_folder: bool,
     pub register_name: String,
     pub storage: Storage,
     /// Who the owner can be on this computer, most recently shared first.
@@ -289,11 +290,33 @@ impl Engine {
     /// The register a setup code with owner access leads to, checked as
     /// [`Self::open_as_owner`] checks it. Changes nothing.
     pub async fn owned_register(&self, setup: &OwnerSetup) -> Result<OwnedRegister> {
+        self.owner_preview(setup, false).await
+    }
+
+    /// Before picking a folder, matching saved access allows a preview that can only
+    /// finish an interrupted opening in its pending folder.
+    pub async fn owned_register_before_choosing_folder(
+        &self,
+        setup: &OwnerSetup,
+    ) -> Result<OwnedRegister> {
+        self.owner_preview(setup, true).await
+    }
+
+    async fn owner_preview(
+        &self,
+        setup: &OwnerSetup,
+        before_choosing_folder: bool,
+    ) -> Result<OwnedRegister> {
         let provisioner = (self.provider).provisioner(&setup.location, &setup.credential)?;
         let store = self.provider.store(&setup.location, &setup.credential)?;
-        let owned = provision::owned_register(&*provisioner, &store, &*self.keychain).await?;
+        let owned = if before_choosing_folder {
+            provision::before_choosing_folder(setup, &*provisioner, &store, &*self.keychain).await?
+        } else {
+            provision::owned_register(&*provisioner, &store, &*self.keychain).await?
+        };
         Ok(OwnedRegister {
             register: owned.record.id,
+            needs_pending_folder: owned.needs_pending_folder,
             register_name: owned.record.name.clone(),
             storage: Storage::of(&setup.location),
             identities: owned.identities.iter().cloned().map(Into::into).collect(),

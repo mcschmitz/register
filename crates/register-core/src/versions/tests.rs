@@ -419,6 +419,47 @@ async fn history_lists_each_version_with_its_changes() {
 }
 
 #[tokio::test]
+async fn sharers_count_readable_versions_and_keep_the_latest_name_across_batches() {
+    let storage = TempDir::new().unwrap();
+    let store = RemoteStore::local(storage.path()).unwrap();
+    let (_dir, alex) = member("Alex", &store);
+    let project = ProjectId(Ulid::new());
+    let last = PARALLEL_TRANSFERS as u64 + 1;
+    let start = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for number in 1..=last + 2 {
+        let mut version = alex.new_version(project, number, "Song".into(), "", Vec::new());
+        if number == last {
+            version.author.name = "Alexandra".into();
+            version.created_at = Timestamp::default();
+        } else if number == last + 1 {
+            version.format = FORMAT_VERSION + 1;
+        } else if number == last + 2 {
+            version.deleted = true;
+            version.erased = true;
+        }
+        alex.create_version(&version).await.unwrap();
+        let key = keys::version(project, number);
+        File::options()
+            .write(true)
+            .open(storage.path().join(key.as_ref()))
+            .unwrap()
+            .set_modified(start + Duration::from_secs(number * 2))
+            .unwrap();
+    }
+
+    let found = sharers(&store).await.unwrap();
+    let [sharer] = found.as_slice() else {
+        panic!("expected one author")
+    };
+    assert_eq!(sharer.versions, last as usize);
+    assert_eq!(sharer.author.name, "Alexandra");
+    assert_eq!(
+        Some(sharer.last_shared),
+        Timestamp::from_system_time(start + Duration::from_secs(last * 2))
+    );
+}
+
+#[tokio::test]
 async fn history_marks_unreadable_versions_and_keeps_the_others() {
     let store = RemoteStore::in_memory();
     let (_dir, alex) = member("Alex", &store);

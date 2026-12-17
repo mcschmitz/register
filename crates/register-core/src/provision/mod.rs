@@ -138,6 +138,7 @@ pub enum OwnerAccessMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnedRegister {
     pub record: RegisterRecord,
+    pub(crate) needs_pending_folder: bool,
     /// Who the owner can be on this computer: everyone who shared versions there under a valid
     /// name, except the members the storage lists.
     pub identities: Vec<Sharer>,
@@ -296,7 +297,7 @@ pub async fn create_register(
     let resumed = pending.is_some();
     let config = match pending {
         Some(config) => {
-            leaves_other_access_alone(keychain, config.register, &setup.credential)?;
+            has_matching_access(keychain, config.register, &setup.credential)?;
             keychain.set(config.register, &KeychainEntry::of(&setup.credential))?;
             config
         }
@@ -421,7 +422,23 @@ pub async fn owned_register(
     store: &RemoteStore,
     keychain: &dyn Keychain,
 ) -> Result<OwnedRegister, ProvisionError> {
-    owned(provisioner, store, keychain, None, None).await
+    owned(provisioner, store, keychain, OwnerFolder::New, None).await
+}
+
+pub(crate) async fn before_choosing_folder(
+    setup: &OwnerSetup,
+    provisioner: &dyn Provisioner,
+    store: &RemoteStore,
+    keychain: &dyn Keychain,
+) -> Result<OwnedRegister, ProvisionError> {
+    owned(
+        provisioner,
+        store,
+        keychain,
+        OwnerFolder::NotChosen(&setup.credential),
+        None,
+    )
+    .await
 }
 
 /// Makes `root` a folder of the register the setup's storage holds, owned by this computer as
@@ -441,11 +458,19 @@ pub async fn open_as_owner(
     keychain: &dyn Keychain,
 ) -> Result<(RegisterConfig, OwnerAccessChecked), ProvisionError> {
     let pending = pending_in(root, &setup.location)?;
-    if let Some(pending) = &pending {
-        leaves_other_access_alone(keychain, pending.register, &setup.credential)?;
-    }
-    let resuming = pending.as_ref().map(|config| config.register);
-    let owned = owned(provisioner, store, keychain, resuming, earlier).await?;
+    let needs_pending = earlier.is_some_and(|check| check.needs_pending_folder);
+    let folder = match &pending {
+        Some(config) => {
+            let saved = has_matching_access(keychain, config.register, &setup.credential)?;
+            if needs_pending && !saved {
+                return Err(ProvisionError::AlreadyOnThisComputer);
+            }
+            OwnerFolder::Pending(config.register)
+        }
+        None if needs_pending => return Err(ProvisionError::AlreadyOnThisComputer),
+        None => OwnerFolder::New,
+    };
+    let owned = owned(provisioner, store, keychain, folder, earlier).await?;
     let member = match me {
         Identity::Known(id) => (owned.identities.iter())
             .find(|sharer| sharer.author.id == *id)
@@ -465,6 +490,17 @@ pub async fn open_as_owner(
         member,
         role: Role::Owner,
     };
+    if pending_in(root, &setup.location)? != pending
+        || RegisterConfig::path(root)
+            .try_exists()
+            .map_err(AccessError::from)?
+    {
+        return Err(AccessError::AlreadyARegister(root.to_owned()).into());
+    }
+    let saved = has_matching_access(keychain, config.register, &setup.credential)?;
+    if (needs_pending && !saved) || (pending.is_none() && saved) {
+        return Err(ProvisionError::AlreadyOnThisComputer);
+    }
     config.save_pending(root)?;
     if let Err(e) = keychain.set(config.register, &KeychainEntry::of(&setup.credential)) {
         if pending.is_none() {
@@ -479,26 +515,31 @@ pub async fn open_as_owner(
 /// Finishing a pending setup may save `credential` for its register only when nothing is saved
 /// for that register or exactly this, which the setup saved before it stopped. Anything else
 /// belongs to a folder that took the register meanwhile, as by joining it.
-fn leaves_other_access_alone(
+fn has_matching_access(
     keychain: &dyn Keychain,
     register: RegisterId,
     credential: &Credential,
-) -> Result<(), ProvisionError> {
+) -> Result<bool, ProvisionError> {
     match keychain.get(register)? {
         Some(saved) if saved != KeychainEntry::of(credential) => {
             Err(ProvisionError::AlreadyOnThisComputer)
         }
-        _ => Ok(()),
+        Some(_) => Ok(true),
+        None => Ok(false),
     }
 }
 
-/// `resuming` is the register of an attempt to open it that stopped part-way, whose access this
-/// computer may already hold. `earlier` saves reading the history again.
+enum OwnerFolder<'a> {
+    New,
+    NotChosen(&'a Credential),
+    Pending(RegisterId),
+}
+
 async fn owned(
     provisioner: &dyn Provisioner,
     store: &RemoteStore,
     keychain: &dyn Keychain,
-    resuming: Option<RegisterId>,
+    folder: OwnerFolder<'_>,
     earlier: Option<&OwnedRegister>,
 ) -> Result<OwnedRegister, ProvisionError> {
     let record = read_register(store).await?;
@@ -508,14 +549,14 @@ async fn owned(
     if record.format > FORMAT_VERSION {
         return Err(AccessError::NewerFormat.into());
     }
-    match resuming {
-        Some(register) if register != record.id => return Err(ProvisionError::OtherRegister),
-        Some(_) => {}
-        None if keychain.get(record.id)?.is_some() => {
+    let needs_pending_folder = match folder {
+        OwnerFolder::NotChosen(key) => has_matching_access(keychain, record.id, key)?,
+        OwnerFolder::Pending(id) if id != record.id => return Err(ProvisionError::OtherRegister),
+        OwnerFolder::New if keychain.get(record.id)?.is_some() => {
             return Err(ProvisionError::AlreadyOnThisComputer);
         }
-        None => {}
-    }
+        _ => false,
+    };
     let checked = check_owner_rights(provisioner).await?;
     let members: Vec<MemberId> = match provisioner.members().await {
         Ok(members) => members.into_iter().map(|access| access.member).collect(),
@@ -532,6 +573,7 @@ async fn owned(
     });
     Ok(OwnedRegister {
         record,
+        needs_pending_folder,
         identities,
         checked,
     })

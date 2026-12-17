@@ -668,7 +668,10 @@ the register meanwhile, as by joining it, and is refused like a register this co
 computer: everyone whose versions the storage holds, with how many and when they last shared,
 leaving out the members the provider lists (`Provisioner::members`; a kind of storage that
 cannot list them leaves no one out), names the app would not accept as a person's name, and
-records that erased a project, which any member's app writes. The owner chooses one of them, so that versions shared before stay theirs, or someone
+records that erased a project, which any member's app writes. The scan lists version keys and
+times, reads up to eight records at once and updates each author's count, latest name and
+sharing time as records arrive. It releases each file list after validation.
+The owner chooses one of them, so that versions shared before stay theirs, or someone
 new, who gets a new member id. Authors are self-declared, so this choice cannot be proven; it
 decides names and activity, never access. On opening, the choice is checked against the same
 list read again. The config (role owner, the register's id and name from the storage, the
@@ -921,6 +924,12 @@ another code, starting a new check and a successful open discard that check's co
 lookup cannot reinstate it, and discarding or finishing an earlier attempt cannot clear a
 newer one. A failed open keeps the result for retry only while that check is still current.
 Opening with a stale id asks the owner to check again before anything is written.
+Before the owner picks a folder, the desktop can show a preview when the keychain already
+holds exactly the access in the code. That preview can only finish an interrupted opening.
+After a restart the owner checks the same code and picks the original folder. It must still
+have a pending owner config for this location and register id, no confirmed config, and the
+same saved access. The engine checks the folder and saved access again after the storage
+checks, before writing. A different saved credential still blocks the preview.
 The app also refuses such a code for a register in its list,
 naming that folder, also one it cannot open for lack of access, which the engine alone cannot
 see since that folder's keychain entry is gone. An invite code the owner makes never reaches

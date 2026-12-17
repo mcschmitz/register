@@ -987,6 +987,26 @@ describe("App", () => {
     });
   });
 
+  it("asks for the original folder when finishing an interrupted owner opening", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    vi.spyOn(engine, "beginOwnedCheck").mockResolvedValue(71);
+    vi.spyOn(engine, "checkOwnedSetupCode").mockResolvedValue({
+      checkId: 71,
+      needsPendingFolder: true,
+      registerName: "Studio",
+      storage: { provider: "google", name: "Studio", host: "example.invalid" },
+      identities: [],
+      storageProblems: [],
+      membersConfirmed: true,
+    });
+    await user.type(await screen.findByLabelText("Setup code"), "example");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    expect(
+      await screen.findByText(/choose the same folder you chose last time/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Choose an empty folder/)).toBeNull();
+  });
+
   it("finds an owner’s register in a trial without a setup code", async () => {
     window.location.hash = "#/open-own";
     const app = {

@@ -4,7 +4,9 @@ import { useAppInfo, useEngine } from "../engine/context";
 import type { InviteMade, InvitePart } from "../engine/memberTypes";
 import type { RegisterInfo } from "../engine/registerTypes";
 import { splitPath } from "../format";
+import { NameField } from "../ui/NameField";
 import { Modal, Notice, errorMessage } from "../ui/ui";
+import { useSubmit } from "../ui/useSubmit";
 
 export function InviteDialog({
   register,
@@ -19,9 +21,8 @@ export function InviteDialog({
   const [name, setName] = useState("");
   const [withPassphrase, setWithPassphrase] = useState(true);
   const [made, setMade] = useState<InviteMade | null>(null);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const ids = { name: useId(), nameHint: useId(), pass: useId(), passHint: useId() };
+  const { working, error, submit } = useSubmit();
+  const ids = { pass: useId(), passHint: useId() };
 
   // The engine keeps the code until the dialog closes.
   useEffect(
@@ -74,38 +75,23 @@ export function InviteDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (!name.trim()) return;
-          setWorking(true);
-          setError(null);
-          engine.invite(register.id, name.trim(), withPassphrase).then(
+          submit(
+            () => engine.invite(register.id, name.trim(), withPassphrase),
             (invite) => {
               setMade(invite);
-              setWorking(false);
               onInvited();
             },
-            (caught: unknown) => {
-              setError(caught);
-              setWorking(false);
-            },
+            { idle: true },
           );
         }}
       >
-        <div className="field">
-          <label className="field-label" htmlFor={ids.name}>
-            Their name
-          </label>
-          <input
-            id={ids.name}
-            value={name}
-            disabled={working}
-            aria-describedby={ids.nameHint}
-            onChange={(event) => {
-              setName(event.target.value);
-            }}
-          />
-          <span id={ids.nameHint} className="muted small">
-            Others in {register.name} see this name next to what they share.
-          </span>
-        </div>
+        <NameField
+          label="Their name"
+          value={name}
+          disabled={working}
+          onChange={setName}
+          hint={<>Others in {register.name} see this name next to what they share.</>}
+        />
         <label className="check-option" htmlFor={ids.pass}>
           <input
             id={ids.pass}

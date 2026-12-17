@@ -70,7 +70,6 @@ export class MockBase {
       : [];
   }
 
-  /** "Ferry Documentary" was renamed "Ferry Documentary (my edit)" in the register folder. */
   private keepStudioAtAmazon() {
     const studio = this.registers[0];
     if (!studio) return;
@@ -81,6 +80,7 @@ export class MockBase {
     ];
   }
 
+  /** "Ferry Documentary" was renamed "Ferry Documentary (my edit)" in the register folder. */
   private renameAFolder() {
     const studio = this.registers[0];
     const p = studio?.projects.find((project) => project.name === "Ferry Documentary");

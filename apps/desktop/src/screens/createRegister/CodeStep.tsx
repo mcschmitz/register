@@ -1,9 +1,11 @@
 import { CircleAlert, ShieldCheck } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useAppInfo, useEngine } from "../../engine/context";
 import type { SetupDetails } from "../../engine/registerTypes";
 import { describeStorage } from "../../format";
 import { Notice, StorageText, errorMessage } from "../../ui/ui";
+import { useSubmit } from "../../ui/useSubmit";
+import { SetupCodeField } from "../SetupCodeField";
 import { type SetupProvider, setupWords } from "../setupProviders";
 import { Footer } from "./wizard";
 
@@ -23,9 +25,7 @@ export function CodeStep({
   const engine = useEngine();
   const { trial } = useAppInfo();
   const [code, setCode] = useState("");
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const ids = { code: useId(), hint: useId() };
+  const { working, error, submit } = useSubmit();
 
   if (checked) {
     return (
@@ -64,40 +64,23 @@ export function CodeStep({
       onSubmit={(event) => {
         event.preventDefault();
         if (!code.trim()) return;
-        setWorking(true);
-        setError(null);
-        engine.checkSetupCode(code).then(
+        submit(
+          () => engine.checkSetupCode(code),
           (details) => {
             setCode("");
-            setWorking(false);
             onChecked(details);
           },
-          (caught: unknown) => {
-            setError(caught);
-            setWorking(false);
-          },
+          { idle: true },
         );
       }}
     >
-      <div className="field">
-        <label className="field-label" htmlFor={ids.code}>
-          Setup code
-        </label>
-        <textarea
-          id={ids.code}
-          rows={4}
-          value={code}
-          spellCheck={false}
-          autoComplete="off"
-          aria-describedby={ids.hint}
-          onChange={(event) => {
-            setCode(event.target.value);
-          }}
-        />
-        <span id={ids.hint} className="muted small">
-          It starts with “{setupWords[provider].codeStart}”. Paste all of it.
-        </span>
-      </div>
+      <SetupCodeField
+        label="Setup code"
+        value={code}
+        onChange={setCode}
+        codeStart={setupWords[provider].codeStart}
+        advice="Paste all of it."
+      />
       {error !== null && (
         <Notice tone="problem" icon={CircleAlert}>
           {errorMessage(error)}

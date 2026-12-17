@@ -7,7 +7,7 @@ export type SetupProvider = Extract<StorageProvider, "google" | "amazon">;
 export const setupProviders: SetupProvider[] = ["google", "amazon"];
 
 /** How the steps at a provider are worded. */
-export interface SetupWords {
+interface SetupWords {
   name: string;
   account: string;
   /** Where the owner pastes the command. */

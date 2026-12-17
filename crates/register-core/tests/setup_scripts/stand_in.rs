@@ -6,11 +6,11 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
+use std::process::{Command, Output};
 
 use register_core::engine::OwnerSetup;
 
-use crate::run;
+use crate::run::{self, Child};
 
 /// The path of `setup/<name>`.
 pub fn script(name: &str) -> PathBuf {
@@ -87,12 +87,12 @@ for tool in aws gcloud gh pnpm; do
 done
 source ./script.sh
 "#;
-    run::start(
-        bash()
-            .args(["--noprofile", "--norc", "-c", launch, "script.sh"])
-            .args(args)
-            .current_dir(state),
-    )
+    let mut command = bash();
+    command
+        .args(["--noprofile", "--norc", "-c", launch, "script.sh"])
+        .args(args)
+        .current_dir(state);
+    run::start(command)
 }
 
 /// Runs `script` to its end with `typed` as its input.

@@ -35,6 +35,7 @@ unicode-normalization.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+process-wrap.workspace = true
 chrono.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

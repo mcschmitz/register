@@ -2,35 +2,39 @@
 //! instead of holding up the whole job.
 
 use std::io::{Read, Write};
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use process_wrap::std::{ChildWrapper, CommandWrap};
+
+pub type Child = Box<dyn ChildWrapper>;
+
 const LIMIT: Duration = Duration::from_secs(60);
 
-pub fn start(command: &mut Command) -> Child {
-    #[cfg(unix)]
-    command.process_group(0);
+pub fn start(mut command: Command) -> Child {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap()
+        .stderr(Stdio::piped());
+    let mut group = CommandWrap::from(command);
+    #[cfg(unix)]
+    group.wrap(process_wrap::std::ProcessGroup::leader());
+    #[cfg(windows)]
+    group.wrap(process_wrap::std::JobObject);
+    group.spawn().unwrap()
 }
 
 /// Types `typed`, closes the input and waits for the script to end.
 pub fn finish(mut child: Child, typed: &str) -> Output {
     child
-        .stdin
+        .stdin()
         .take()
         .unwrap()
         .write_all(typed.as_bytes())
         .unwrap();
-    let stdout = read_all(child.stdout.take());
-    let stderr = read_all(child.stderr.take());
+    let stdout = read_all(child.stdout().take());
+    let stderr = read_all(child.stderr().take());
     let status = wait(&mut child);
     Output {
         status,
@@ -55,20 +59,9 @@ pub fn wait(child: &mut Child) -> ExitStatus {
 
 /// Ends the script and everything it started.
 pub fn stop(child: &mut Child) {
-    #[cfg(unix)]
-    let result = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{}", child.id())])
-        .output();
-    #[cfg(windows)]
-    let result = Command::new("taskkill.exe")
-        .args(["/F", "/T", "/PID", &child.id().to_string()])
-        .output();
-    let _ = child.kill();
-    let _ = child.wait();
-    assert!(
-        result.unwrap().status.success(),
-        "could not stop the script's process tree"
-    );
+    child
+        .kill()
+        .expect("could not stop the script's process tree");
 }
 
 fn read_all(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
@@ -88,7 +81,7 @@ fn stopping_a_script_also_stops_the_child_holding_its_output_open() {
     let script = state.join("hang.sh");
     std::fs::write(&script, "bash -c 'touch ready; sleep 30' & wait\n").unwrap();
     let mut child = crate::stand_in::start(state, &script, &[]);
-    let output = read_all(child.stdout.take());
+    let output = read_all(child.stdout().take());
     let started = Instant::now();
     while !state.join("ready").exists() && started.elapsed() < Duration::from_secs(10) {
         thread::sleep(Duration::from_millis(20));

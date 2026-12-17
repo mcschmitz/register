@@ -74,8 +74,8 @@ export class TauriEngine implements Engine {
     return call<string | null>("choose_folder");
   }
 
-  checkSetupCode(setupCode: string) {
-    return call<SetupDetails>("check_setup_code", { setupCode });
+  checkSetupCode(setupCode: string, provider: StorageProvider) {
+    return call<SetupDetails>("check_setup_code", { setupCode, provider });
   }
 
   forgetSetupCode() {

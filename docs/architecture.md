@@ -903,7 +903,11 @@ it, and its backup and leftover-download folders. It selects the folder in its p
 opening it, so nothing is ever started and a project folder named like an application is only
 shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined
-(also when joining again), so the window can drop it. A setup code that replaces the owner's access is kept the same way, with
+(also when joining again), so the window can drop it. When creating a register, the app checks
+the provider in the setup code against the one chosen before keeping the code. Switching
+providers drops the command and checked destination in the window and the code in the app.
+Late replies cannot restore them, even after switching back. A setup code that replaces the
+owner's access is kept the same way, with
 the register folder it was checked for, until it is used or the window lets go of it; a failed
 attempt keeps it, so the owner can try again once Google applies a new key. A setup code for
 opening a register the owner has elsewhere is kept the same way, together with what checking it

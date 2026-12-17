@@ -38,8 +38,9 @@ pub struct SetupDetails {
 pub fn check_setup_code(
     registers: State<'_, Registers>,
     setup_code: String,
+    provider: StorageProvider,
 ) -> Answer<SetupDetails> {
-    let storage = registers.check_setup_code(&setup_code)?;
+    let storage = registers.check_setup_code(&setup_code, provider)?;
     Ok(SetupDetails { storage })
 }
 

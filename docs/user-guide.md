@@ -48,7 +48,9 @@ The installers are not signed yet, so your system asks once before the first sta
 ## Setting up a register
 
 The files can be kept with Google Cloud or with Amazon Web Services, in an account of your own.
-You choose in the first step.
+You choose in the first step. If you go back and change your choice, Register forgets the
+command and any code you checked. Follow the steps for the new provider and check its code
+before you continue. This leaves any storage you already set up in place.
 
 With **Google Cloud** you need a Google account and a payment method such as a card: Google asks
 for one even when you stay within its free allowance. Some company Google accounts are not

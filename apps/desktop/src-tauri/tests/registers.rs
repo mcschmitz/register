@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use register_core::engine::{
     ActivityUpdate, Author, BucketProblem, Credential, Ended, Engine, MemberAccess, MemberId,
-    MemberRights, Provider, Provisioner, RemoteLocation, RemoteStore, Secret, TrashRetention,
-    local,
+    MemberRights, Provider, Provisioner, RemoteLocation, RemoteStore, Secret, StorageProvider,
+    TrashRetention, local,
 };
 use register_core::provision::ProvisionError;
 use register_core::store::StoreError;
@@ -119,11 +119,15 @@ async fn creates_only_with_a_setup_code_it_checked_and_never_in_a_trial() {
         .await
         .unwrap_err();
     assert_eq!(unchecked.kind, "setup-code-invalid");
-    let damaged = app.check_setup_code("register-setup1-abc").unwrap_err();
+    let damaged = app
+        .check_setup_code("register-setup1-abc", StorageProvider::Google)
+        .unwrap_err();
     assert_eq!(damaged.kind, "setup-code-invalid");
 
     let trial = computer(storage.path(), home.path());
-    let refused = trial.check_setup_code("register-setup1-abc").unwrap_err();
+    let refused = trial
+        .check_setup_code("register-setup1-abc", StorageProvider::Google)
+        .unwrap_err();
     assert_eq!(refused.kind, "trial-mode");
 }
 

@@ -53,14 +53,25 @@ pub enum IdentityChoice {
 
 impl Registers {
     /// Where a setup code leads. The setup is kept for [`Self::create`] until the next check.
-    pub fn check_setup_code(&self, code: &str) -> Result<Storage, Problem> {
-        *lock(&self.setup) = None;
+    pub fn check_setup_code(
+        &self,
+        code: &str,
+        provider: StorageProvider,
+    ) -> Result<Storage, Problem> {
+        let mut checked = lock(&self.setup);
+        *checked = None;
         if self.trial {
             return Err(Problem::trial_only());
         }
         let setup = OwnerSetup::parse(code).map_err(Error::from)?;
         let storage = Storage::of(&setup.location);
-        *lock(&self.setup) = Some(setup);
+        if storage.provider != provider {
+            return Err(Problem::new(
+                "setup-code-invalid",
+                format!("Paste the setup code from {}.", provider.plain_name()),
+            ));
+        }
+        *checked = Some(setup);
         Ok(storage)
     }
 

@@ -165,9 +165,9 @@ export interface Engine {
   /** Native folder picker; `null` when cancelled. Only folders chosen here can become
    * registers. */
   chooseFolder(): Promise<string | null>;
-  /** Where a setup code leads. The engine keeps the code for `createRegister`, so the UI can
-   * let go of it. Refused with "trial-mode" in a trial, which needs no code. */
-  checkSetupCode(setupCode: string): Promise<SetupDetails>;
+  /** Checks the setup code against the chosen provider and keeps it for `createRegister`, so
+   * the UI can let go of it. Refused with "trial-mode" in a trial, which needs no code. */
+  checkSetupCode(setupCode: string, provider: StorageProvider): Promise<SetupDetails>;
   forgetSetupCode(): Promise<void>;
   /** Creates a register in the storage of the setup code last checked. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;

@@ -1,3 +1,4 @@
+import { providerName } from "../../format";
 import type {
   CreateRegisterInput,
   IdentityChoice,
@@ -42,8 +43,7 @@ export class MockRegisters extends MockBase {
     return this.settle("/Users/mia/Projects/Register");
   }
 
-  async checkSetupCode(setupCode: string): Promise<SetupDetails> {
-    await this.wait(300);
+  async checkSetupCode(setupCode: string, selected?: StorageProvider): Promise<SetupDetails> {
     this.setup = null;
     const code = setupCode.trim().toLowerCase();
     if (this.trial) {
@@ -69,8 +69,16 @@ export class MockRegisters extends MockBase {
         "The setup code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    this.setup = { storage: setupStorage[provider] };
-    return structuredClone(this.setup);
+    if (selected && provider !== selected) {
+      throw new EngineError(
+        "setup-code-invalid",
+        `Paste the setup code from ${providerName(selected)}.`,
+      );
+    }
+    const details = { storage: setupStorage[provider] };
+    if (selected) this.setup = details;
+    await this.wait(300);
+    return structuredClone(details);
   }
 
   forgetSetupCode(): Promise<void> {

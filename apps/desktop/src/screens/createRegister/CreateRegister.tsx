@@ -28,11 +28,17 @@ export function CreateRegister() {
   const { trial } = useAppInfo();
   const [step, setStep] = useState<StepId>(trial ? "details" : "start");
   const [provider, setProvider] = useState<SetupProvider>("google");
-  const [opened, setSetup] = useState<StorageSetup | null>(null);
-  const setup = opened?.provider === provider ? opened : null;
+  const [setup, setSetup] = useState<StorageSetup | null>(null);
   const steps = stepsFor(provider);
   const [checked, setChecked] = useState<SetupDetails | null>(null);
   const created = useRef(false);
+
+  function changeProvider(next: SetupProvider) {
+    setProvider(next);
+    setSetup(null);
+    setChecked(null);
+    void engine.forgetSetupCode();
+  }
 
   // The engine holds the checked setup code until the register exists; leaving lets go of it.
   useEffect(
@@ -50,7 +56,7 @@ export function CreateRegister() {
   let body: ReactNode;
   switch (step) {
     case "start":
-      body = <StartStep provider={provider} onProvider={setProvider} onNext={to("open")} />;
+      body = <StartStep provider={provider} onProvider={changeProvider} onNext={to("open")} />;
       break;
     case "open":
       body = (

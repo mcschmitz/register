@@ -1,3 +1,14 @@
+use std::collections::BTreeSet;
+
+use super::WorkingCopy;
+use super::scanning::scan_folder;
+use crate::model::Version;
+use crate::scan::{IgnoreRules, ScanCache};
+use crate::store::{Progress, StoreError, keys};
+use crate::versions::state::StateFile;
+use crate::versions::{PublishOutcome, Result, VersionsError};
+
+impl WorkingCopy {
     /// Publishes the folder as the version after the checked-out one, which must be the latest.
     /// `restored_from` marks a version that brings back an earlier one's content.
     pub async fn publish(
@@ -18,7 +29,7 @@
 
     /// Everything up to the create: checks, scan and upload. `None` when the checked-out
     /// version is not the latest.
-    pub(super) async fn prepare(
+    pub(in crate::versions) async fn prepare(
         &mut self,
         message: &str,
         restored_from: Option<u64>,
@@ -63,7 +74,7 @@
     }
 
     /// Creates `version`, whose content is uploaded, and records the outcome locally.
-    pub(super) async fn commit(&mut self, version: Version) -> Result<PublishOutcome> {
+    pub(in crate::versions) async fn commit(&mut self, version: Version) -> Result<PublishOutcome> {
         self.state_mut()?.publishing = Some(version.clone());
         self.save().await?;
         let created = self.register.create_version(&version).await?;
@@ -82,7 +93,7 @@
 
     /// Until the upload is done, `cancelled` stops the add: nothing on this computer has
     /// changed by then.
-    pub(super) async fn add(
+    pub(in crate::versions) async fn add(
         &mut self,
         folder: &str,
         name: String,
@@ -147,3 +158,4 @@
         }
         self.save().await
     }
+}

@@ -1,15 +1,28 @@
+pub(super) mod existing;
+mod operations;
+mod publishing;
+mod scanning;
+
+#[cfg(test)]
+mod existing_tests;
+#[cfg(test)]
+mod operation_tests;
+#[cfg(test)]
+mod returned_tests;
+
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use super::state::{self, StateFile};
-use super::{ProjectLock, PublishOutcome, Register, Result, VersionsError};
+use super::{ProjectLock, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
-use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
-use crate::scan::{self, Diff, Glance, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
-use crate::store::{Progress, StoreError, keys};
+use crate::model::{ProjectId, RelPath, Version};
+use crate::scan::{Diff, IgnoreRules, Problem, ScanCache};
+
+pub use existing::{Absent, AbsentAnswer, FolderComparison, FolderPlan};
+pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
+pub(super) use scanning::unpublished_changes;
 
 /// Exclusive use of one project's local copy, until dropped.
 #[derive(Debug)]

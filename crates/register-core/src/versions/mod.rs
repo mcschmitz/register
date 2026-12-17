@@ -3,23 +3,11 @@
 //! state the next operation can resolve.
 
 mod adding;
-mod apply;
-mod backups;
-mod existing;
-mod operations;
-mod plan;
+mod applying;
 mod remote;
 mod state;
 mod working_copy;
 
-#[cfg(test)]
-mod adding_tests;
-#[cfg(test)]
-mod existing_tests;
-#[cfg(test)]
-mod operation_tests;
-#[cfg(test)]
-mod returned_tests;
 #[cfg(test)]
 mod tests;
 
@@ -40,14 +28,15 @@ use crate::model::{
 use crate::scan::{LinkOnTheWay, Problem};
 use crate::store::{RemoteStore, StoreError};
 use crate::timestamp::Timestamp;
+use working_copy::existing;
 
 pub use adding::{AddTurn, Adding};
-pub use backups::{Backup, Staged};
-pub use existing::{Absent, AbsentAnswer, FolderComparison, FolderPlan};
-pub use operations::{Applied, RestoreOutcome, RestorePlan, Restored};
-pub use plan::{Choice, Choices, Conflict, UpdatePlan};
+pub use applying::{Backup, Choice, Choices, Conflict, Staged, UpdatePlan};
 pub use remote::{HistoryEntry, ProjectList, ProjectSummary, Sharer, UnreadableProject, sharers};
-pub use working_copy::{ProjectState, Status, WorkingCopy};
+pub use working_copy::{
+    Absent, AbsentAnswer, Applied, FolderComparison, FolderPlan, ProjectState, RestoreOutcome,
+    RestorePlan, Restored, Status, WorkingCopy,
+};
 
 const PARALLEL_TRANSFERS: usize = 8;
 

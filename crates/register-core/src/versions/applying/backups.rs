@@ -8,13 +8,13 @@ use futures::{StreamExt, stream};
 use jiff::civil;
 use ulid::Ulid;
 
-use super::apply::{STAGING, staging_dir, step};
-use super::{PARALLEL_TRANSFERS, Register, Result};
+use super::{STAGING, staging_dir, step};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, ProjectId, RelPath};
 use crate::scan::{self, IgnoreRules, Problem, ScanCache};
 use crate::store::keys;
 use crate::timestamp::Timestamp;
+use crate::versions::{PARALLEL_TRANSFERS, Register, Result};
 
 /// Files the app moved aside while they held content that is not stored in the register.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +127,7 @@ impl Register {
 
 /// The backup of one operation on one project folder, created when the first file is moved
 /// into it.
-pub(super) struct BackupDir {
+pub(in crate::versions) struct BackupDir {
     backups: PathBuf,
     folder: String,
     dir: Option<PathBuf>,
@@ -239,7 +239,7 @@ impl BackupDir {
     }
 }
 
-pub(super) async fn remove_staging(root: &Path, project: ProjectId) -> Result<()> {
+pub(in crate::versions) async fn remove_staging(root: &Path, project: ProjectId) -> Result<()> {
     match tokio::fs::remove_dir_all(staging_dir(root, project)).await {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),

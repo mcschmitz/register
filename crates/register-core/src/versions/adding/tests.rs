@@ -11,9 +11,9 @@ use object_store::{
     PutMultipartOptions, PutOptions, PutPayload, PutResult,
 };
 
-use super::tests::{member, no_progress, write};
-use super::*;
 use crate::scan::IgnoreRules;
+use crate::versions::tests::{member, no_progress, write};
+use crate::versions::*;
 
 /// Lets a number of creates through, then fails them as a lost connection would, or holds
 /// those under a prefix until they are released or the request is dropped.

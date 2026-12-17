@@ -6,14 +6,16 @@ use futures::FutureExt;
 use proptest::prelude::*;
 use ulid::Ulid;
 
-use super::apply::{AT_STEP, CRASH_AFTER};
-use super::tests::{add_song, check_out_song, entry, member, no_progress, publish, rel, write};
-use super::*;
 use crate::model::{ContentHash, TrashRetention};
 use crate::scan::Diff;
 use crate::scan::IgnoreRules;
 use crate::store::keys;
 use crate::timestamp::Timestamp;
+use crate::versions::applying::{AT_STEP, CRASH_AFTER, backups};
+use crate::versions::tests::{
+    add_song, check_out_song, entry, member, no_progress, publish, rel, write,
+};
+use crate::versions::*;
 
 /// Every file below `dir` with its content, by `/`-separated path.
 fn contents(dir: &Path) -> BTreeMap<String, String> {

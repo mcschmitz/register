@@ -1,3 +1,14 @@
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use super::WorkingCopy;
+use crate::model::{ContentHash, FileEntry, RelPath};
+use crate::scan::{self, Diff, Glance, IgnoreRules, Problem, Scan, ScanCache, Watch, diff};
+use crate::versions::{Result, VersionsError};
+
+impl WorkingCopy {
     /// Scans the project folder away from the async runtime and keeps the new scan cache. The
     /// tracked files are listed even where `rules` would ignore them.
     ///
@@ -97,6 +108,7 @@
         let _ = self.save().await;
         self.register.forget_compared(self.project);
     }
+}
 
 /// A digest of a folder's files: their paths, sizes and content.
 pub(super) fn listing(files: &[FileEntry]) -> ContentHash {
@@ -171,7 +183,7 @@ fn folder_scanned(scanned: io::Result<Scan>, folder: &str) -> Result<Scan> {
 }
 
 /// A file a scan could not read is unknown, not removed.
-pub(super) fn unpublished_changes(base: &[FileEntry], scan: &Scan) -> Diff {
+pub(in crate::versions) fn unpublished_changes(base: &[FileEntry], scan: &Scan) -> Diff {
     let unknown: Vec<&RelPath> = scan
         .problems
         .iter()

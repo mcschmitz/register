@@ -668,7 +668,10 @@ the register meanwhile, as by joining it, and is refused like a register this co
 computer: everyone whose versions the storage holds, with how many and when they last shared,
 leaving out the members the provider lists (`Provisioner::members`; a kind of storage that
 cannot list them leaves no one out), names the app would not accept as a person's name, and
-records that erased a project, which any member's app writes. The owner chooses one of them, so that versions shared before stay theirs, or someone
+records that erased a project, which any member's app writes. The scan lists version keys and
+times, reads up to eight records at once and updates each author's count, latest name and
+sharing time as records arrive. It releases each file list after validation.
+The owner chooses one of them, so that versions shared before stay theirs, or someone
 new, who gets a new member id. Authors are self-declared, so this choice cannot be proven; it
 decides names and activity, never access. On opening, the choice is checked against the same
 list read again. The config (role owner, the register's id and name from the storage, the

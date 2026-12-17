@@ -332,35 +332,28 @@ pub async fn sharers(store: &RemoteStore) -> Result<Vec<Sharer>, StoreError> {
         let listed = version_list(store, project).await?;
         records.extend((listed.into_iter()).map(|(number, stored)| (project, number, stored)));
     }
-    let read: Vec<_> = stream::iter(records)
+    let mut read = stream::iter(records)
         .map(|(project, number, stored)| async move {
-            match read_record(store, project, number).await {
-                Ok(version) => Ok(Some((version, stored))),
-                Err(VersionsError::Store(e)) => Err(e),
-                Err(_) => Ok(None),
-            }
+            (read_record(store, project, number).await, stored)
         })
-        .buffer_unordered(PARALLEL_TRANSFERS)
-        .try_collect()
-        .await?;
+        .buffer_unordered(PARALLEL_TRANSFERS);
     let mut sharers: Vec<Sharer> = Vec::new();
-    for (version, stored) in read.into_iter().flatten() {
-        if version.erased {
-            continue;
-        }
-        match sharers
-            .iter_mut()
-            .find(|s| s.author.id == version.author.id)
-        {
+    while let Some((record, stored)) = read.next().await {
+        let author = match record {
+            Ok(version) if !version.erased => version.author,
+            Err(VersionsError::Store(e)) => return Err(e),
+            _ => continue,
+        };
+        match sharers.iter_mut().find(|s| s.author.id == author.id) {
             Some(sharer) => {
                 sharer.versions += 1;
                 if stored > sharer.last_shared {
                     sharer.last_shared = stored;
-                    sharer.author.name = version.author.name;
+                    sharer.author.name = author.name;
                 }
             }
             None => sharers.push(Sharer {
-                author: version.author,
+                author,
                 versions: 1,
                 last_shared: stored,
             }),

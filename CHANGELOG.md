@@ -14,6 +14,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   Settings and command-line help explain when other computers keep owner access.
 - Switching between Google Cloud and Amazon Web Services in **Create a register** now clears
   the previous setup and asks you to check a code from the provider you chose.
+- Checking a register you own uses less memory when its projects have a long history of large
+  file lists.
 - **Open a register you own** opens only the register shown before you choose a folder.
   If you go back and start again, a check that finishes late can no longer switch registers.
 - The command for **Open a register you own** no longer stops without a word when your account

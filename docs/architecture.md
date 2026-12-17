@@ -722,7 +722,11 @@ put shell text into it. Without a bucket, as on a computer that does not have th
 script looks for the signed-in account's projects named `register-…` that hold
 `register-admin`, shows each with the register's name from its `register.json` (control
 characters removed, since a member can write that file), and asks which one when there are
-several. Since the script chose the storage there, it then shows the register's name and storage,
+several. Storage whose `register.json` is missing from its listing is named as holding no
+register yet and not offered, since a code for it would only be refused; one whose
+`register.json` is there but cannot be read is offered with its name shown as unreadable. A
+storage that cannot be read never ends the script, and no answer to the question changes
+nothing. Since the script chose the storage there, it then shows the register's name and storage,
 says that going on ends the owner's access on every other computer, and deletes nothing until
 the person types `yes`. The owner does by hand: sign in, accept Google Cloud's terms if they never used it, add a
 payment method if the account has none, and paste the command and the code. Storage costs about
@@ -841,7 +845,8 @@ printed, including when CloudShell's window closes (it ignores SIGPIPE and turns
 TERM into an exit), removes what it made, so no key is left that nobody holds.
 `--add-device [BUCKET]` makes owner access for one more computer; `--replace-owner-access
 [BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
-`register-…` with an owners group) and ask, and replacing asks to confirm. Every mode takes
+`register-…` with an owners group) and ask, and replacing asks to confirm; storage without a
+register is named but not offered, as on Google Cloud. Every mode takes
 `--name NAME`, the computer's name for the owner's other computers: the app checks it as it
 checks member names and passes it base64url-encoded, the script accepts only that exact
 encoding of such a name and stores it unchanged as the user's `register-name` tag, so nothing of

@@ -47,9 +47,11 @@ case "$op" in
   "s3api create-bucket") echo "$bucket" >>"$state/buckets" ;;
   "s3api delete-bucket") grep -vx "$bucket" "$state/buckets" >"$state/b" || true; mv "$state/b" "$state/buckets" ;;
   "s3api get-bucket-location") echo eu-central-1 ;;
+  "s3api list-objects-v2") [[ "$bucket" == register-new4c3d4e5 ]] && echo None || echo register.json ;;
   "s3 cp")
     case "$3" in
       "s3://$BUCKET/register.json") echo '{"format":1,"id":"x","name":"Band"}' ;;
+      "s3://register-new4c3d4e5/register.json") echo "fatal error: Key \"register.json\" does not exist" >&2; exit 1 ;;
       *) printf '{"format":1,"id":"y","name":"Duo\\u001b[2J"}' ;;
     esac ;;
   "s3api "*) ;;
@@ -366,4 +368,47 @@ fn without_a_bucket_the_owner_chooses_among_the_registers_of_the_account_and_con
     assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
     assert!(!menu.contains("unrelated"), "{menu}");
     assert!(!menu.contains('\u{1b}'), "{menu}");
+}
+
+#[test]
+fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_chooses() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    let (duo, new) = ("register-duo4a1b2c3", "register-new4c3d4e5");
+    fs::write(state.join("buckets"), format!("{duo}\n{new}\n{BUCKET}\n")).unwrap();
+    for bucket in [duo, new] {
+        fs::write(state.join("groups").join(format!("{bucket}-owners")), "").unwrap();
+    }
+
+    let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
+
+    let (_, device) = printed(&chosen, state);
+    assert_eq!(users(state), ["m-member".to_owned(), device]);
+    let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(
+        menu.contains(&format!("{new} holds no register yet")),
+        "{menu}"
+    );
+    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
+    assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
+    assert!(!menu.contains("\n3) "), "{menu}");
+}
+
+#[test]
+fn no_answer_to_which_register_changes_nothing() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+    let duo = "register-duo4a1b2c3";
+    fs::write(state.join("buckets"), format!("{duo}\n{BUCKET}\n")).unwrap();
+    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
+
+    let output = run(state, &["--replace-owner-access"], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("No register was chosen."), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
 }

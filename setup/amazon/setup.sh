@@ -89,39 +89,53 @@ check_plan() {
 
 valid_bucket() { [[ "$1" =~ ^register-[a-z0-9]{6,40}$ ]]; }
 
-# The register's name in its storage, without anything a terminal would act on.
+# The name of the register in storage $1, without anything a terminal would act on, or nothing when
+# it cannot be read. Fails when the storage holds no register: register.json is not in it.
 register_name() {
-  aws s3 cp "s3://$1/register.json" - 2>/dev/null | python3 -c '
+  local json="" listed
+  if ! json=$(aws s3 cp "s3://$1/register.json" - 2>/dev/null); then
+    if listed=$(aws s3api list-objects-v2 --bucket "$1" --prefix register.json \
+        --query "Contents[?Key=='register.json'].Key" --output text 2>/dev/null) && [[ "$listed" != register.json ]]; then
+      return 1
+    fi
+  fi
+  python3 -c '
 import json, sys
 try:
     name = str(json.load(sys.stdin)["name"])
 except Exception:
-    name = "(name unreadable)"
+    name = ""
 print("".join(c for c in name if c.isprintable())[:60])
-'
+' <<<"$json"
 }
 
-# One of this account's registers: buckets the setup made, recognised by their owners group. Asks
-# which one when there are several.
+# One of this account's registers, and its name: buckets the setup made, recognised by their owners
+# group, that hold a register. Asks which one when there are several.
 find_storage() {
-  local names name
-  local found=()
-  names=$(aws s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null) ||
+  local buckets bucket name
+  local found=() names=()
+  buckets=$(aws s3api list-buckets --query 'Buckets[].Name' --output text 2>/dev/null) ||
     fail "The buckets of this account could not be listed. Reload the page and try again."
-  for name in $names; do
-    valid_bucket "$name" || continue
-    aws iam get-group --group-name "$name-owners" >/dev/null 2>&1 && found+=("$name")
+  for bucket in $buckets; do
+    valid_bucket "$bucket" || continue
+    aws iam get-group --group-name "$bucket-owners" >/dev/null 2>&1 || continue
+    if name=$(register_name "$bucket"); then
+      found+=("$bucket")
+      names+=("$name")
+    else
+      say "Register storage $bucket holds no register yet, so there is nothing in it to open." >&2
+    fi
   done
   case ${#found[@]} in
-    0) fail "No Register storage was found in this Amazon account. Check that you are signed in to the account that set up the register." ;;
-    1) storage="${found[0]}" ;;
+    0) fail "No register was found in this Amazon account. Check that you are signed in to the account that set up the register." ;;
+    1) storage="${found[0]}" storage_name="${names[0]}" ;;
     *)
       say "Which register? Type its number:" >&2
-      local choices=() choice
-      for name in "${found[@]}"; do choices+=("$(register_name "$name") ($name)"); done
+      local choices=() choice="" i
+      for i in "${!found[@]}"; do choices+=("${names[$i]:-(name unreadable)} (${found[$i]})"); done
       select choice in "${choices[@]}"; do [[ -n "$choice" ]] && break; done
-      [[ -n "$choice" ]] || fail "No register was chosen."
-      storage="${found[$((REPLY - 1))]}" ;;
+      [[ -n "$choice" ]] || fail "No register was chosen. Nothing was changed."
+      storage="${found[$((REPLY - 1))]}" storage_name="${names[$((REPLY - 1))]}" ;;
   esac
 }
 
@@ -173,11 +187,15 @@ owner_storage() { # owner_storage BUCKET-OR-EMPTY CONFIRMATION
   bucket="$1"
   signed_in
   if [[ -z "$bucket" ]]; then
-    local storage
+    local storage storage_name
     find_storage
     bucket="$storage"
     if [[ -n "$2" ]]; then
-      say "Register storage $bucket holds the register \"$(register_name "$bucket")\"."
+      if [[ -n "$storage_name" ]]; then
+        say "Register storage $bucket holds the register \"$storage_name\"."
+      else
+        say "Register storage $bucket holds a register whose name cannot be read."
+      fi
       echo "$2"
       local answer=""
       read -r -p "Type yes to go on: " answer || true

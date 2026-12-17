@@ -25,8 +25,10 @@ case "$1 $2 $3" in
   "projects list --filter=projectId:register-*") cat "$state/projects" ;;
   "storage cat gs://register-band-k3x9/register.json") echo '{"format":1,"id":"x","name":"Band"}' ;;
   "storage cat gs://register-duo-a1b2/register.json") printf '{"format":1,"id":"y","name":"Duo\\u001b[2J"}' ;;
+  "storage cat gs://register-new-c3d4/register.json") exit 1 ;;
+  "storage ls gs://register-new-c3d4") ;;
   "iam service-accounts describe")
-    [[ "$4" == "$admin" || "$4" == "register-admin@register-duo-a1b2.iam.gserviceaccount.com" ]] || exit 1
+    [[ "$4" =~ ^register-admin@register-(band-k3x9|duo-a1b2|new-c3d4)\.iam\.gserviceaccount\.com$ ]] || exit 1
     [[ -e "$state/disabled" ]] && echo True || true ;;
   "iam service-accounts enable") rm -f "$state/disabled" ;;
   "iam service-accounts keys")
@@ -156,4 +158,47 @@ fn without_a_bucket_the_owner_chooses_among_the_registers_of_their_account_and_c
     assert!(menu.contains("2) Band (register-band-k3x9)"), "{menu}");
     assert!(!menu.contains("register-unrelated"), "{menu}");
     assert!(!menu.contains('\u{1b}'), "{menu}");
+}
+
+#[test]
+fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_chooses() {
+    let state = fake_gcloud();
+    let state = state.path();
+    fs::write(
+        state.join("projects"),
+        "register-duo-a1b2\nregister-new-c3d4\nregister-band-k3x9\n",
+    )
+    .unwrap();
+
+    let chosen = run_with(state, &["--replace-owner-key"], "2\nyes\n");
+
+    assert_eq!(printed(&chosen), (BUCKET.to_owned(), "key0".to_owned()));
+    let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(
+        menu.contains("register-new-c3d4 holds no register yet"),
+        "{menu}"
+    );
+    assert!(menu.contains("1) Duo[2J (register-duo-a1b2)"), "{menu}");
+    assert!(menu.contains("2) Band (register-band-k3x9)"), "{menu}");
+    assert!(!menu.contains("\n3) "), "{menu}");
+}
+
+#[test]
+fn no_answer_to_which_register_changes_nothing() {
+    let state = fake_gcloud();
+    let state = state.path();
+    fs::write(
+        state.join("projects"),
+        "register-duo-a1b2\nregister-band-k3x9\n",
+    )
+    .unwrap();
+    fs::write(state.join("keys/older"), "").unwrap();
+
+    let output = run_with(state, &["--replace-owner-key"], "");
+
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("No register was chosen."), "{said}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup1-"));
+    assert_eq!(keys(state), ["older"]);
 }

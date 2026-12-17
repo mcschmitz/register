@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Fixed
+
+- The command for **Open a register you own** no longer stops without a word when your account
+  has storage that was set up but never got a register. It says that storage holds no register
+  yet and lets you choose among your registers. Closing the question without an answer now says
+  that no register was chosen and changes nothing. This applies to Google Cloud and Amazon Web
+  Services.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

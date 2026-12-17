@@ -64,7 +64,7 @@ export interface StorageSetup {
 
 /** Someone who shared versions in a register, whom its owner can be on this computer. Names are
  * self-declared, as every author's is. */
-export interface KnownIdentity {
+interface KnownIdentity {
   /** With the name of their latest version. */
   member: Member;
   versions: number;

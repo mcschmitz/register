@@ -144,8 +144,9 @@ that person and see everything in the register, until you remove their access. A
 contains the same access code. Keep it outside shared folders, including the register itself.
 
 To take someone's access away, choose **Remove access** next to their name in **People**.
-This takes effect within a few minutes on Google Cloud and within a minute on Amazon Web
-Services. Files they already have stay on their computer.
+It can take time for the change to reach every connection. On Amazon Web Services an open
+connection can still read files for more than a minute. Files they already have stay on
+their computer.
 
 ## Joining a register
 

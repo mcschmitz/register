@@ -1,4 +1,7 @@
 mod args;
+#[cfg(test)]
+#[path = "../tests/cloud/mod.rs"]
+mod cloud;
 mod commands;
 mod out;
 mod text;

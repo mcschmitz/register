@@ -27,20 +27,30 @@ pub(super) async fn run(cli: &Cli) -> Outcome {
         ),
         _ => Engine::system(),
     };
-    let out = Out { json: cli.json };
+    let out = if cli.json { Out::Json } else { Out::Text };
+    run_with(cli, &engine, &out, read_input, passphrase).await
+}
+
+pub(super) async fn run_with(
+    cli: &Cli,
+    engine: &Engine,
+    out: &Out,
+    input: impl FnOnce(&str) -> Result<String, Failure>,
+    passphrase: fn() -> Option<Secret>,
+) -> Outcome {
     let progress = |progress: engine::Progress| out.progress(progress);
     let progress = Reported::new(&progress);
     let progress = &|p| progress.report(p);
     match &cli.command {
-        Command::SetupStorage(args) => args.run(&out)?,
-        Command::Create(args) => args.run(cli, &engine, &out).await?,
-        Command::Join(args) => args.run(&engine, &out).await?,
-        Command::JoinAgain => setup::join_again(cli, &engine, &out).await?,
-        Command::ReplaceOwnerAccess(args) => args.run(cli, &engine, &out).await?,
-        Command::OpenAsOwner(args) => args.run(cli, &engine, &out).await?,
+        Command::SetupStorage(args) => args.run(out)?,
+        Command::Create(args) => args.run(cli, engine, out, input).await?,
+        Command::Join(args) => args.run(engine, out, input, passphrase().as_ref()).await?,
+        Command::JoinAgain => setup::join_again(cli, engine, out, passphrase().as_ref()).await?,
+        Command::ReplaceOwnerAccess(args) => args.run(cli, engine, out).await?,
+        Command::OpenAsOwner(args) => args.run(cli, engine, out).await?,
         command => {
             let register = engine.open(&cli.register)?;
-            on_register(&register, command, &out, progress).await?;
+            on_register(&register, command, out, progress, passphrase).await?;
         }
     }
     Ok(())
@@ -51,6 +61,7 @@ async fn on_register(
     command: &Command,
     out: &Out,
     progress: engine::OnProgress<'_>,
+    passphrase: fn() -> Option<Secret>,
 ) -> Outcome {
     match command {
         Command::SetupStorage { .. }
@@ -82,7 +93,7 @@ async fn on_register(
         Command::RemoveStaged { project } => {
             leftovers::remove_staged(register, project, out).await?;
         }
-        Command::Invite(args) => args.run(register, out).await?,
+        Command::Invite(args) => args.run(register, out, passphrase().as_ref()).await?,
         Command::Members => owner::members(register, out).await?,
         Command::Revoke { member } => owner::revoke(register, member, out).await?,
         Command::Devices => owner::devices(register, out).await?,

@@ -1,0 +1,88 @@
+# Testing real storage
+
+[Cloud storage](../.github/workflows/cloud-storage.yml) runs after each push to `main`,
+including merges. You can also choose a trusted revision under **Actions → Cloud storage →
+Run workflow**. Pull requests, pushes to `development` and release tags never start the tests.
+
+Each provider whose secret is unavailable gets a notice and skips its checks. Check both jobs
+for skips before tagging a release. When at least one provider is configured, **Desktop app**
+requires a successful Cloud storage run on `main` for the tagged commit, with a passing test
+step for each provider configured at release time. If you added a secret after a skipped test,
+run **Cloud storage** again on that commit. Wait for the latest run to pass and rerun **Desktop app**.
+
+## Set up once
+
+Use a separate test account at each provider. Never use storage that holds anyone's work,
+the public update bucket or credentials that administer the whole account. Requests,
+downloads and retained files can cost money. Each run uploads and downloads about 80 MiB
+per provider.
+
+1. From a trusted build, run `register setup-storage google` or `register setup-storage amazon`.
+   Follow the [Google Cloud](../setup/google/README.md) or
+   [Amazon](../setup/amazon/README.md) instructions in the test account's own terminal.
+   Amazon requires a paid plan. Keep the bucket name for recovery.
+2. In GitHub, open **Settings → Secrets and variables → Actions**. Paste the complete setup
+   code straight into the matching repository secret below. Close the provider terminal and
+   clear the clipboard. The workflow creates the register itself.
+3. Start **Cloud storage** by hand. Check that the last step ran for each configured provider.
+   There is no permanent test member. Adding owner computers, replacing owner access and
+   checking the setup scripts still require the account holder's sign-in.
+
+| Provider | Actions secret | Replace in the provider terminal with the matching setup script |
+| --- | --- | --- |
+| Google Cloud | `REGISTER_TEST_GOOGLE_SETUP` | `bash setup.sh --replace-owner-key BUCKET` |
+| Amazon S3 | `REGISTER_TEST_AMAZON_SETUP` | `bash setup.sh --replace-owner-access BUCKET` |
+
+If migrating from the three-secret Google workflow, finish its last manual check using
+the [previous setup instructions](https://github.com/mcschmitz/register/blob/a2891292efe6c709e596dfe0db376ae07ff0d8ff9c5c195a2a8992851850dde6/setup/google/README.md#testing-against-a-real-bucket)
+before switching workflows. In the test project remove the old `m-ci-member` account and its bucket
+grant. Replace the owner key as above and remove the old `REGISTER_TEST_GCS_BUCKET`,
+`REGISTER_TEST_GCS_OWNER_KEY` and `REGISTER_TEST_GCS_MEMBER_KEY` secrets. The old tests left
+objects under random names outside the new test folder. Review those separately.
+
+## If a code leaks
+
+Cancel running tests, remove the affected GitHub secret and sign in to the test account.
+Changing the GitHub secret alone leaves the leaked key usable.
+
+- **Google Cloud** — Immediately disable `register-admin` in the test project. Deleting its key
+  [leaves issued tokens valid](https://docs.cloud.google.com/iam/docs/keys-create-delete).
+  Follow [Replace the owner key](threat-model.md#replace-the-owner-key) to investigate and
+  undo changes before running the replacement command above. It re-enables the account.
+- **Amazon S3** — Run the replacement command above with the exact bucket name to end access
+  for all previous owner computers. Check for unexpected users under `/BUCKET/members/`,
+  including users outside the members group.
+
+Check member accounts, grants, stored files, provider logs and billing. Revoke
+unexpected access separately. Once the account is safe, put the new code in the matching
+secret and run **Cloud storage** by hand.
+
+## What runs
+
+Jobs for one provider take turns across all triggers. The build receives no setup code.
+Only the prebuilt test executable gets the selected provider's code. It runs the CLI parser
+and commands in one process with two temporary folders and separate in-memory keychains.
+It creates a register, invites one member, joins, shares in both directions, checks that
+the second share loses a race and that updating keeps both edits. Both people run the same
+storage contract as the emulators, including a 40 MiB multipart transfer. The member also
+deletes an object the owner wrote and must be denied access to member lists and bucket settings.
+
+Amazon must list this owner computer. Within a minute of removal, a new CLI listing must
+fail and a fresh connection must be denied a read of the register. This checks what happens
+on the next command. An existing connection can continue to read for longer.
+On Google, an existing token can outlive removal. The test checks that the account disappears
+from the service account list and Google stops publishing that key's
+[public certificate](https://docs.cloud.google.com/iam/docs/keys-create-delete).
+It checks both were present before removal.
+
+The test refuses a bucket with a register at its root. It clears `register-ci/` before
+starting and again on exit. It saves the member ID there before creating the member,
+so the next run can finish revoking access after an interrupted invitation or removal.
+Recovery repeats removal over 70 seconds because a newly created account can take time
+to appear. Amazon can refuse to list a deleted user's keys. In that case recovery also
+requires the owner to pass the member management checks and the member to be absent
+from the group. The bucket's retention and lifecycle rules still apply to deleted objects
+and unfinished multipart uploads.
+
+To exercise the command sequence and interrupted-run cleanup offline, run
+`cargo test --locked -p register-cli --bin register`. The two live tests are ignored by default.

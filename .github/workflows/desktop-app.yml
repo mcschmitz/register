@@ -27,6 +27,9 @@ permissions:
 
 jobs:
   version:
+    permissions:
+      contents: read
+      actions: read
     # Deleting a tag is a push too.
     if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: ubuntu-latest
@@ -65,6 +68,35 @@ jobs:
               exit 1
               ;;
           esac
+
+      - name: Check the cloud tests for the tagged commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOOGLE: ${{ secrets.REGISTER_TEST_GOOGLE_SETUP != '' }}
+          AMAZON: ${{ secrets.REGISTER_TEST_AMAZON_SETUP != '' }}
+        run: |
+          if [ "$GOOGLE" != true ] && [ "$AMAZON" != true ]; then
+            echo "::notice::Skipping the cloud check because neither provider has test storage configured."
+            exit 0
+          fi
+          actions="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$actions/workflows/cloud-storage.yml/runs?branch=main&head_sha=$GITHUB_SHA&per_page=1" \
+            --jq '.workflow_runs[0] | select(.conclusion == "success") | .id')
+          if [ -z "$run" ]; then
+            echo "::error::Cloud storage must pass on main for $GITHUB_SHA before release."
+            exit 1
+          fi
+          passed=$(gh api "$actions/runs/$run/jobs" \
+            --jq '.jobs[].steps[]? | select(.conclusion == "success") | .name')
+          require_test() {
+            if ! grep -Fxq "Test $1 storage" <<< "$passed"; then
+              echo "::error::Missing a successful $1 test. Run Cloud storage on main for $GITHUB_SHA and retry."
+              exit 1
+            fi
+          }
+          if [ "$GOOGLE" = true ]; then require_test google_cloud; fi
+          if [ "$AMAZON" = true ]; then require_test amazon; fi
 
       # Stops before the long builds when the settings are incomplete. Nothing here is a secret
       # except the update key, of which this step only learns whether it exists.

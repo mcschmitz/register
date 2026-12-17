@@ -207,10 +207,10 @@ impl WorkingCopy {
     }
 
     /// Scans the project folder away from the async runtime and keeps the new scan cache. The
-    /// [tracked](Self::tracked) files are listed even where `rules` would ignore them.
+    /// tracked files are listed even where `rules` would ignore them.
     ///
     /// A folder that came back after it was missing is used only when its metadata alone shows
-    /// it as it was (see [`as_it_was`](Self::as_it_was)); otherwise this fails with
+    /// it as it was (see `as_it_was`); otherwise this fails with
     /// [`VersionsError::FolderReturned`] without reading any file.
     pub async fn scan(&mut self, rules: &IgnoreRules) -> Result<Scan> {
         let rules = rules.keeping(&self.tracked()?);

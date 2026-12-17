@@ -3,8 +3,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Child, Command, Output};
-use std::time::{Duration, Instant};
+use std::process::Output;
 
 use data_encoding::BASE64URL_NOPAD;
 use register_core::engine::{Credential, RemoteLocation};
@@ -101,7 +100,7 @@ fn fake_aws() -> tempfile::TempDir {
     ])
 }
 
-fn start(state: &Path, args: &[&str]) -> Child {
+fn start(state: &Path, args: &[&str]) -> crate::run::Child {
     stand_in::start(state, &stand_in::script("amazon/setup.sh"), args)
 }
 
@@ -260,13 +259,17 @@ fn a_setup_that_stops_part_way_removes_what_it_made() {
     assert_nothing_left(state);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
     let state = fake_aws();
     let state = state.path();
     fs::write(state.join("hang"), "create-access-key").unwrap();
     let mut child = start(state, &["eu-central-1"]);
-    drop(child.stdin.take());
+    drop(child.stdin().take());
     let waiting = Instant::now();
     while !state.join("reached").exists() {
         if waiting.elapsed() > Duration::from_secs(30) {
@@ -276,8 +279,8 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    drop(child.stdout.take());
-    drop(child.stderr.take());
+    drop(child.stdout().take());
+    drop(child.stderr().take());
     let hang_up = Command::new("kill")
         .args(["-HUP", &child.id().to_string()])
         .status()

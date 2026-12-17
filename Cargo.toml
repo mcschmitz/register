@@ -25,6 +25,7 @@ keyring = "4"
 miniz_oxide = "0.9"
 notify = "9"
 object_store = { version = "0.14", features = ["aws", "azure", "gcp"] }
+process-wrap = { version = "10.0.2", default-features = false, features = ["std", "job-object", "process-group"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 quick-xml = { version = "0.42", features = ["serialize"] }
 rayon = "1"

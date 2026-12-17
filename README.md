@@ -96,7 +96,8 @@ Register checks whether you can invite, list and remove people.
 If opening was interrupted, use the same setup code and choose the same folder to finish.
 
 With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
-computers have owner access. Choose **End…** next to one you no longer use.
+computers have owner access. Give each computer a short name during setup to tell them apart.
+Choose **End…** next to one you no longer use.
 
 ### If you were invited
 

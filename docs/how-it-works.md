@@ -190,6 +190,8 @@ app shows it, as it does for Google Cloud.
 - Each of the owner's computers can have its own owner key. An owner key works with the files,
   adds and removes members, lists the owner's computers and can end any of them, itself
   included; it cannot make owner keys, change the bucket's settings or give anyone wider access.
+  The name shown on the other computers is optional. If it takes more than 100 bytes,
+  Register asks for a shorter name so the full name appears in the list.
 - Listing the owner's computers never deletes keys. If Amazon reports twice that another
   computer has no keys, Register can clean up its unfinished setup or removal once the
   computer has been on the account for more than ten minutes.

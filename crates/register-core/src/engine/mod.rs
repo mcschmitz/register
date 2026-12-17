@@ -103,13 +103,15 @@ pub fn storage_setup(provider: StorageProvider, computer: Option<&str>) -> Resul
 
 /// An Amazon setup command that also names the computer it makes owner access for.
 fn named(command: String, computer: Option<&str>) -> Result<String> {
-    match computer {
-        None => Ok(command),
-        Some(name) => Ok(format!(
-            "{command} {}",
-            amazon::name_option(name).ok_or(Error::InvalidName)?
-        )),
+    // JavaScript trim() includes the byte order mark and excludes NEXT LINE.
+    let name = computer
+        .unwrap_or_default()
+        .trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+    if name.is_empty() {
+        return Ok(command);
     }
+    let option = amazon::name_option(name).ok_or(Error::InvalidComputerName)?;
+    Ok(format!("{command} {option}"))
 }
 
 /// The ways the owner can get fresh owner access to storage at `provider`, for this computer

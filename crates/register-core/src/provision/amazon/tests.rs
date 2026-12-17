@@ -468,4 +468,13 @@ fn a_computer_name_reaches_the_setup_command_only_encoded() {
         hostile.as_bytes()
     );
     assert_eq!(name_option("line\nbreak"), None);
+
+    let limit = "é".repeat(50);
+    let option = name_option(&limit).unwrap();
+    let encoded = option.strip_prefix("--name ").unwrap();
+    assert_eq!(
+        BASE64URL_NOPAD.decode(encoded.as_bytes()).unwrap(),
+        limit.as_bytes()
+    );
+    assert!(name_option(&"é".repeat(51)).is_none());
 }

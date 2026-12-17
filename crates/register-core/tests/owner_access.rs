@@ -219,10 +219,10 @@ async fn an_ended_amazon_computer_is_offered_its_owner_access_back_without_endin
         .unwrap();
 
     let again = engine
-        .owner_access_setup(&folder, OwnerAccessMode::AddOne, Some("Kim's laptop"))
+        .owner_access_setup(&folder, OwnerAccessMode::AddOne, Some("  Kim's laptop  "))
         .unwrap();
     let all = engine
-        .owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, None)
+        .owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, Some(" \u{feff} "))
         .unwrap();
     let replaced = engine
         .replace_owner_access(&folder, &amazon_setup("o-second"))
@@ -232,9 +232,7 @@ async fn an_ended_amazon_computer_is_offered_its_owner_access_back_without_endin
     assert!(
         again
             .command
-            .ends_with(" --add-device register-k3x9q2mzab --name S2ltJ3MgbGFwdG9w"),
-        "{}",
-        again.command
+            .ends_with(" --add-device register-k3x9q2mzab --name S2ltJ3MgbGFwdG9w")
     );
     assert!(
         all.command

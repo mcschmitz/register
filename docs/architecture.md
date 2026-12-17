@@ -861,9 +861,10 @@ key made after it looked.
 [BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
 `register-…` with an owners group) and ask, and replacing asks to confirm; storage without a
 register is named but not offered, as on Google Cloud. Every mode takes
-`--name NAME`, the computer's name for the owner's other computers: the app checks it as it
-checks member names and passes it base64url-encoded, the script accepts only that exact
-encoding of such a name and stores it unchanged as the user's `register-name` tag, so nothing of
+`--name NAME`, the computer's name for the owner's other computers. The app and command line
+trim surrounding whitespace and omit a blank name. They reject control characters and names
+longer than 100 UTF-8 bytes before encoding the name as base64url. The script accepts only
+that exact encoding and stores it unchanged as the user's `register-name` tag, so nothing of
 the name reaches the shell. The app builds these commands from the bucket in the register's
 config and refuses a name the setup could not have made.
 

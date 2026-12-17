@@ -56,7 +56,8 @@ pub fn owner_access_command(mode: OwnerAccessMode, bucket: Option<&str>) -> Opti
 /// The option that names the computer the setup command gives owner access, encoded so that
 /// nothing of the name reaches the shell. `None` for a name Register would not accept.
 pub fn name_option(name: &str) -> Option<String> {
-    is_valid_name(name).then(|| format!("--name {}", name_tag(name)))
+    (name.len() <= NAME_MAX_BYTES && is_valid_name(name))
+        .then(|| format!("--name {}", BASE64URL_NOPAD.encode(name.as_bytes())))
 }
 
 /// The bucket names the setup makes: `register-` and lowercase letters and digits.

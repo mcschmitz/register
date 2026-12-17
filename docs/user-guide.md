@@ -104,7 +104,11 @@ Amazon storage keeps no record of who changed which file: Register shows who sha
 but if files are changed outside Register, nothing tells you by whom.
 
 On the command line, `register setup-storage amazon` shows the command and `register create`
-takes the setup code.
+takes the setup code. To name this computer, add `--computer "Studio laptop"` to
+`register setup-storage amazon`, `register open-as-owner --steps --provider amazon` or
+`register replace-owner-access --steps`. Register trims spaces at both ends and leaves the
+computer unnamed if the name is blank. The name can take up to 100 bytes. Letters with
+accents can take more than one byte.
 
 ## What it costs
 

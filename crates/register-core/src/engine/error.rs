@@ -60,6 +60,8 @@ pub enum Error {
     WrongRegister,
     #[error("the name is empty, too long or contains control characters")]
     InvalidName,
+    #[error("shorten the computer name to at most 100 bytes or remove any control characters")]
+    InvalidComputerName,
     #[error("only the owner of the register can do this")]
     NotOwner,
     #[error("members cannot be managed from the app for this kind of storage yet")]

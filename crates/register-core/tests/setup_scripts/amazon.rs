@@ -13,9 +13,9 @@ use crate::stand_in;
 
 const BUCKET: &str = "register-band4k3x9q2m";
 
-/// Logs each call, with the content of any file it passes, to `calls`. Fails the operation named
-/// in `fail`, waits at the one named in `hang` until `go` exists, and answers the plan question
-/// from `plan` (no file: no plan record).
+/// Logs each call, with the content of any file it passes, and its end with its exit status to
+/// `calls`. Fails the operation named in `fail`, waits at the one named in `hang` until `go`
+/// exists, and answers the plan question from `plan` (no file: no plan record).
 const FAKE_AWS: &str = r#"#!/usr/bin/env bash
 set -uo pipefail
 state="$FAKE_STATE"
@@ -25,6 +25,7 @@ for a in "$@"; do
 done
 arg() { local want=$1; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
 op="$1 $2"
+trap 'echo "end $op: $?" >>"$state/calls"' EXIT
 if [[ -e "$state/hang" && "$(cat "$state/hang")" == "$2" ]]; then
   rm "$state/hang"; touch "$state/reached"
   until [[ -e "$state/go" ]]; do sleep 0.05; done
@@ -141,6 +142,45 @@ fn calls(state: &Path) -> String {
     fs::read_to_string(state.join("calls")).unwrap_or_default()
 }
 
+/// Every call the stand-in got, in order, and each user that is left with its keys and group.
+fn what_happened(state: &Path) -> String {
+    let mut left = String::new();
+    for user in users(state) {
+        let dir = state.join("users").join(&user);
+        let keys: Vec<String> = fs::read_dir(dir.join("keys"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let group = fs::read_to_string(dir.join("group")).unwrap_or_default();
+        left += &format!("{user}: keys {keys:?}, group {:?}\n", group.trim());
+    }
+    format!("calls:\n{}\nusers left:\n{left}", calls(state))
+}
+
+/// Nothing of a setup that stopped part-way is left.
+fn assert_nothing_left(state: &Path) {
+    let report = what_happened(state);
+    assert_eq!(
+        fs::read_to_string(state.join("buckets")).unwrap(),
+        "",
+        "{report}"
+    );
+    assert_eq!(
+        fs::read_dir(state.join("groups")).unwrap().count(),
+        0,
+        "{report}"
+    );
+    assert_eq!(
+        fs::read_dir(state.join("policies")).unwrap().count(),
+        0,
+        "{report}"
+    );
+    assert!(users(state).is_empty(), "{report}");
+}
+
 /// The setup code the run printed, and the owner computer its key belongs to.
 fn printed(output: &Output, state: &Path) -> (RemoteLocation, String) {
     let setup = stand_in::setup_code(output, "register-setup2-");
@@ -215,12 +255,9 @@ fn a_setup_that_stops_part_way_removes_what_it_made() {
 
     let output = run(state, &["eu-central-1"], "");
 
-    assert!(!output.status.success());
+    assert!(!output.status.success(), "{}", what_happened(state));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup"));
-    assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
-    assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
-    assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
-    assert!(users(state).is_empty());
+    assert_nothing_left(state);
 }
 
 #[test]
@@ -248,11 +285,12 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     assert!(hang_up.success());
     fs::write(state.join("go"), "").unwrap();
 
-    assert!(!crate::run::wait(&mut child).success());
-    assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
-    assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
-    assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
-    assert!(users(state).is_empty());
+    assert!(
+        !crate::run::wait(&mut child).success(),
+        "{}",
+        what_happened(state)
+    );
+    assert_nothing_left(state);
 }
 
 #[test]

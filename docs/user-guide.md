@@ -98,7 +98,6 @@ Choose **Amazon Web Services** in the first step. The steps are the same, at Ama
 Keep the window open until you have copied the code. If it closes before the code appears,
 the command tries to remove what it just made. Run the setup again to get a new code.
 
-
 **What is different.** Files deleted or replaced in the storage can be brought back for 7 days.
 Amazon storage keeps no record of who changed which file: Register shows who shared each version,
 but if files are changed outside Register, nothing tells you by whom.
@@ -449,7 +448,8 @@ and opens the register.
 **Using a register as its owner on more than one computer.** With Google Cloud this isn't
 possible yet: getting a setup code for one computer ends the owner access of the others.
 
-With Amazon Web Services each of your computers has its own owner access. To add one, choose
+With Amazon Web Services each of your computers has its own owner access. Give each a
+short name during setup so you can tell them apart. To add one, choose
 **Open a register you own** on it and keep your other computers' owner access. The register's
 **Settings** list them under **Your computers as owner**, with their names and when they were
 added, and mark this one. Opening the list never deletes a computer's key.

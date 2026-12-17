@@ -9,8 +9,8 @@ import type {
   ConflictChoice,
   FolderComparison,
   ProjectSummary,
-  RegisterInfo,
-} from "../engine/types";
+} from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatSize, plural } from "../format";
 import { FileList, Modal, Notice, PathList, errorMessage, folderNameOf } from "../ui/ui";
 import { ConflictChoices, type TheirSide } from "./UpdateDialog";

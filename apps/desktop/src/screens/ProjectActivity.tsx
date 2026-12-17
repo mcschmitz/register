@@ -1,5 +1,5 @@
 import { who } from "../app/noticeState";
-import type { ProjectSummary } from "../engine/types";
+import type { ProjectSummary } from "../engine/projectTypes";
 import { formatClock } from "../format";
 
 export function ProjectActivity({

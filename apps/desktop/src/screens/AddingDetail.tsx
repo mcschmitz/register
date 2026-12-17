@@ -1,7 +1,8 @@
 import { FolderOpen, RotateCw, Send, X } from "lucide-react";
 import { href } from "../app/route";
 import { useTasks, type FailedTask, type RunningTask } from "../app/tasks";
-import type { AddingProject, RegisterInfo } from "../engine/types";
+import type { AddingProject } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { fileManagerName } from "../format";
 import { ProgressBar, StatusSymbol, addingText, errorMessage, type AddingStatus } from "../ui/ui";
 import type { Actions } from "./useRegisterActions";

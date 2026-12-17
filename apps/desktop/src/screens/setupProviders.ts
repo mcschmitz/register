@@ -1,4 +1,4 @@
-import type { StorageProvider } from "../engine/types";
+import type { StorageProvider } from "../engine/registerTypes";
 import { providerName } from "../format";
 
 /** The providers whose storage Register sets up. */

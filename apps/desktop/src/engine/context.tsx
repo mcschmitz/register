@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import type { AppInfo, Engine, EngineEvent, RegisterId } from "./types";
+import type { RegisterId } from "./registerTypes";
+import type { AppInfo, Engine, EngineEvent } from "./types";
 
 const EngineContext = createContext<{ engine: Engine; app: AppInfo } | null>(null);
 

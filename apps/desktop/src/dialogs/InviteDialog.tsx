@@ -1,7 +1,8 @@
 import { Check, CircleAlert, Copy, FileDown, KeyRound, UserPlus } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useAppInfo, useEngine } from "../engine/context";
-import type { InviteMade, InvitePart, RegisterInfo } from "../engine/types";
+import type { InviteMade, InvitePart } from "../engine/memberTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { splitPath } from "../format";
 import { Modal, Notice, errorMessage } from "../ui/ui";
 

@@ -4,18 +4,19 @@ import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine } from "../engine/context";
-import {
-  type IdentityChoice,
-  type OwnedDetails,
-  type OwnerAccessMode,
-  type OwnerAccessReplaced,
-  type StorageProvider,
-  type StorageSetup,
-} from "../engine/types";
+import type {
+  IdentityChoice,
+  OwnedDetails,
+  OwnerAccessMode,
+  OwnerAccessReplaced,
+  StorageProvider,
+  StorageSetup,
+} from "../engine/registerTypes";
 import { describeStorage, formatDay, plural, providerName } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
-import { FolderPicker, SetupCommand } from "./CreateRegister";
+import { FolderPicker } from "./FolderPicker";
+import { SetupCommand } from "./SetupCommand";
 import { type SetupProvider, setupProviders, setupWords } from "./setupProviders";
 
 /** For an owner whose register is not on this computer, as after losing the one that had it. */

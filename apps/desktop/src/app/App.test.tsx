@@ -2,8 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
-import { MockEngine } from "../engine/mock";
-import { EngineError, type FolderComparison } from "../engine/types";
+import { MockEngine } from "../engine/mock/MockEngine";
+import type { FolderComparison } from "../engine/projectTypes";
+import { EngineError } from "../engine/types";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 

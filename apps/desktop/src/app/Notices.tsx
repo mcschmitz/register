@@ -1,7 +1,8 @@
 import { FileUp, Users, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useEngine } from "../engine/context";
-import type { RegisterId, SharedVersion } from "../engine/types";
+import type { RegisterId } from "../engine/registerTypes";
+import type { SharedVersion } from "../engine/types";
 import { bothChangingText, nextNotices, withoutProject, type ShownNotice } from "./noticeState";
 import { href, navigate } from "./route";
 

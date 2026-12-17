@@ -4,17 +4,17 @@ import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine } from "../engine/context";
-import {
-  EngineError,
-  type OwnerAccessMode,
-  type OwnerAccessReplaced,
-  type RegisterInfo,
-  type StorageSetup,
-} from "../engine/types";
+import type {
+  OwnerAccessMode,
+  OwnerAccessReplaced,
+  RegisterInfo,
+  StorageSetup,
+} from "../engine/registerTypes";
+import { EngineError } from "../engine/types";
 import { providerName } from "../format";
 import { Notice, errorMessage } from "../ui/ui";
 import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
-import { SetupCommand } from "./CreateRegister";
+import { SetupCommand } from "./SetupCommand";
 import { Choices } from "./OpenOwnRegister";
 import { wordsFor } from "./setupProviders";
 

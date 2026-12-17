@@ -3,10 +3,11 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useAppInfo, useEngine } from "../engine/context";
-import { EngineError, type InviteDetails } from "../engine/types";
+import type { InviteDetails } from "../engine/registerTypes";
+import { EngineError } from "../engine/types";
 import { describeStorage } from "../format";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
-import { FolderPicker } from "./CreateRegister";
+import { FolderPicker } from "./FolderPicker";
 
 export function JoinRegister() {
   const engine = useEngine();

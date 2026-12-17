@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Activity, ActivityUpdate, EngineEvent, Notice, SharedVersion } from "../engine/types";
+import type { Activity } from "../engine/projectTypes";
+import type { ActivityUpdate, EngineEvent, Notice, SharedVersion } from "../engine/types";
 import { bothChangingText, nextNotices, withoutProject, type ShownNotice } from "./noticeState";
 
 const register = "reg-band";

@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, FlaskConical, X } from "lucide-react";
 import { useAppInfo, useLive } from "../engine/context";
-import { CreateRegister } from "../screens/CreateRegister";
+import { CreateRegister } from "../screens/createRegister/CreateRegister";
 import { JoinAgainScreen } from "../screens/JoinAgain";
 import { JoinRegister } from "../screens/JoinRegister";
 import { OpenOwnRegister } from "../screens/OpenOwnRegister";

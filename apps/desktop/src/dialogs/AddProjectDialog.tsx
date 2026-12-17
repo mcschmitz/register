@@ -2,13 +2,8 @@ import { CircleAlert, Folder, FolderOpen, FolderSearch, Send } from "lucide-reac
 import { useEffect, useId, useRef, useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useEngine, useLive, type Live } from "../engine/context";
-import type {
-  AddingProject,
-  LiveSetInfo,
-  NewFolder,
-  RegisterInfo,
-  SharePreview,
-} from "../engine/types";
+import type { AddingProject, LiveSetInfo, NewFolder, SharePreview } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { fileManagerName, formatSize, plural } from "../format";
 import { Modal, Notice, Skeleton, errorMessage } from "../ui/ui";
 import { ProblemList } from "./ProblemList";

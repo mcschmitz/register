@@ -4,7 +4,8 @@ import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useEngine } from "../engine/context";
-import { EngineError, type InviteDetails, type RegisterInfo } from "../engine/types";
+import type { InviteDetails, RegisterInfo } from "../engine/registerTypes";
+import { EngineError } from "../engine/types";
 import { Notice, errorMessage } from "../ui/ui";
 import { InviteCodeForm, InviteDetailsCard, UseAnotherCode, useKeptInvite } from "./JoinRegister";
 

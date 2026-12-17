@@ -1,10 +1,12 @@
 import { Check } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { TopBar } from "../../app/TopBar";
 import { href, navigate } from "../../app/route";
 import { useAppInfo, useEngine } from "../../engine/context";
 import type { SetupDetails, StorageSetup } from "../../engine/registerTypes";
+import { errorMessage } from "../../ui/ui";
 import { type SetupProvider, setupWords } from "../setupProviders";
+import { useSetupAttempt } from "../useSetupAttempt";
 import { CodeStep } from "./CodeStep";
 import { DetailsStep } from "./DetailsStep";
 import { OpenStep } from "./OpenStep";
@@ -30,23 +32,18 @@ export function CreateRegister() {
   const [provider, setProvider] = useState<SetupProvider>("google");
   const [setup, setSetup] = useState<StorageSetup | null>(null);
   const steps = stepsFor(provider);
-  const [checked, setChecked] = useState<SetupDetails | null>(null);
-  const created = useRef(false);
+  const { checked, check, discard, finish } = useSetupAttempt<SetupDetails>();
+  const [trialError, setTrialError] = useState<unknown>(null);
+
+  useEffect(() => {
+    if (trial) void check(() => engine.checkSetupCode("", null)).catch(setTrialError);
+  }, [trial, check, engine]);
 
   function changeProvider(next: SetupProvider) {
     setProvider(next);
     setSetup(null);
-    setChecked(null);
-    void engine.forgetSetupCode();
+    discard();
   }
-
-  // The engine holds the checked setup code until the register exists; leaving lets go of it.
-  useEffect(
-    () => () => {
-      if (!created.current && !trial) void engine.forgetSetupCode();
-    },
-    [engine, trial],
-  );
 
   const index = steps.findIndex((s) => s.id === step);
   const to = (id: StepId) => () => {
@@ -77,31 +74,37 @@ export function CreateRegister() {
         <CodeStep
           provider={provider}
           checked={checked}
-          onChecked={setChecked}
-          onBack={to("run")}
+          check={(code) => check(() => engine.checkSetupCode(code, provider))}
+          discard={discard}
+          onBack={() => {
+            discard();
+            setStep("run");
+          }}
           onNext={to("details")}
         />
       );
       break;
     case "details":
-      body = (
+      body = checked ? (
         <DetailsStep
-          checked={checked}
+          attemptId={checked.attemptId}
           onBack={trial ? undefined : to("code")}
           onCreated={(registerId) => {
-            created.current = true;
+            if (!finish(checked.attemptId)) return;
             navigate({ screen: "register", registerId });
           }}
           onSetupAgain={() => {
-            setChecked(null);
+            discard();
             setStep(setup ? "run" : "open");
           }}
           onCodeAgain={() => {
-            setChecked(null);
+            discard();
             setStep("code");
           }}
         />
-      );
+      ) : trialError ? (
+        <p role="alert">{errorMessage(trialError)}</p>
+      ) : null;
       break;
   }
 

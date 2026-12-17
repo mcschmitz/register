@@ -1,7 +1,7 @@
 import { CircleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { useAppInfo, useEngine } from "../../engine/context";
-import type { SetupDetails, TrashRetention } from "../../engine/registerTypes";
+import type { TrashRetention } from "../../engine/registerTypes";
 import { EngineError } from "../../engine/types";
 import { NameField } from "../../ui/NameField";
 import { Notice, errorMessage } from "../../ui/ui";
@@ -11,13 +11,13 @@ import { RetentionSelect, defaultRetention } from "../trashRetention";
 import { Footer } from "./wizard";
 
 export function DetailsStep({
-  checked,
+  attemptId,
   onBack,
   onCreated,
   onSetupAgain,
   onCodeAgain,
 }: {
-  checked: SetupDetails | null;
+  attemptId: number;
   onBack?: () => void;
   onCreated: (registerId: string) => void;
   onSetupAgain: () => void;
@@ -30,7 +30,7 @@ export function DetailsStep({
   const [folder, setFolder] = useState<string | null>(null);
   const [retention, setRetention] = useState<TrashRetention>(defaultRetention);
   const { working, error, submit } = useSubmit();
-  const complete = name.trim() && myName.trim() && folder && (trial || checked);
+  const complete = name.trim() && myName.trim() && folder;
 
   return (
     <form
@@ -40,6 +40,7 @@ export function DetailsStep({
         submit(
           () =>
             engine.createRegister({
+              attemptId,
               name: name.trim(),
               myName: myName.trim(),
               folder,
@@ -64,7 +65,7 @@ export function DetailsStep({
         onChange={setMyName}
         hint="Others see this next to your versions."
       />
-      <FolderField folder={folder} onChange={setFolder} />
+      <FolderField attemptId={attemptId} disabled={working} folder={folder} onChange={setFolder} />
       <TrashField retention={retention} onChange={setRetention} />
       {working && <Creating trial={trial} />}
       {error !== null && (
@@ -80,9 +81,13 @@ export function DetailsStep({
 }
 
 function FolderField({
+  attemptId,
+  disabled,
   folder,
   onChange,
 }: {
+  attemptId: number;
+  disabled: boolean;
   folder: string | null;
   onChange: (folder: string) => void;
 }) {
@@ -92,7 +97,12 @@ function FolderField({
       <span className="muted small">
         Your projects will live in this folder. Choose an empty one or make a new one.
       </span>
-      <FolderPicker folder={folder} onChange={onChange} />
+      <FolderPicker
+        target={{ create: attemptId }}
+        disabled={disabled}
+        folder={folder}
+        onChange={onChange}
+      />
     </div>
   );
 }

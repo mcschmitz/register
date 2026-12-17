@@ -31,6 +31,7 @@ import type {
 } from "./projectTypes";
 import type {
   CreateRegisterInput,
+  FolderFor,
   IdentityChoice,
   InviteDetails,
   OwnedDetails,
@@ -178,12 +179,12 @@ export interface Engine {
   openStorageSetup(provider: SetupProvider, computer: string | null): Promise<StorageSetup>;
   /** Native folder picker; `null` when cancelled. Only folders chosen here can become
    * registers. */
-  chooseFolder(): Promise<string | null>;
+  chooseFolder(target: FolderFor): Promise<string | null>;
   /** Checks the setup code against the chosen provider and keeps it for `createRegister`, so
-   * the UI can let go of it. Refused with "trial-mode" in a trial, which needs no code. */
-  checkSetupCode(setupCode: string, provider: SetupProvider): Promise<SetupDetails>;
-  forgetSetupCode(): Promise<void>;
-  /** Creates a register in the storage of the setup code last checked. */
+   * the UI can let go of it. A trial uses an empty code and no provider. */
+  checkSetupCode(setupCode: string, provider: SetupProvider | null): Promise<SetupDetails>;
+  forgetSetupCode(attemptId: number): Promise<void>;
+  /** Creates a register with the setup and folder checked for this attempt. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
   /** For the owner of the register in `folder`, open or not: the provider's page and the
    * command that makes a new setup code there, without opening it. */
@@ -194,12 +195,11 @@ export interface Engine {
     mode: OwnerAccessMode,
     computer: string | null,
   ): Promise<StorageSetup>;
-  /** The engine keeps the code for `replaceOwnerAccess`, so the UI can let go of it. Refused
-   * with "trial-mode" in a trial, which needs no code. `forgetSetupCode` lets go of it. */
-  checkOwnerSetupCode(folder: string, setupCode: string): Promise<void>;
-  /** Makes the setup code last checked this computer's owner access to the register in
+  /** Returns the attempt ID for replacing access to this folder. Trials use an empty code. */
+  checkOwnerSetupCode(folder: string, setupCode: string): Promise<number>;
+  /** Makes the checked setup code this computer's owner access to the register in
    * `folder`, and opens the register with it. The code stays kept when this fails. */
-  replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced>;
+  replaceOwnerAccess(attemptId: number, folder: string): Promise<OwnerAccessReplaced>;
   /** For an owner opening a register they own on this computer: opens the provider's page and
    * returns the command that makes a setup code there. With "replace-all", making it ends the
    * owner's access on every other computer; "add-one", offered by Amazon, keeps it. */

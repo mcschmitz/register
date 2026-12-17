@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- If you go back while Register is creating a register or replacing owner access, finishing
+  that step no longer takes you away from the next screen or clears its setup code or folder.
 - **Join** and **Join again** now use the invitation you checked. If you go back and check
   another code, a failed attempt can no longer make you join as the wrong person.
 

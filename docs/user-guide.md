@@ -54,6 +54,10 @@ If you go back and change your choice, Register forgets the
 command and any code you checked. Follow the steps for the new provider and check its code
 before you continue. This leaves any storage you already set up in place.
 
+If you go back while Register is creating a register, it can still finish. When it does,
+the register appears in your list. You can keep working on the next setup with the code
+and folder you chose for it.
+
 ### With Google Cloud
 
 You need a Google account and a payment method such as a card. Google asks
@@ -397,6 +401,10 @@ them** after a loss or leak. Choose **Keep their owner access** to add this comp
 you still trust all the others. Run the command Register shows in your provider's window.
 Only paste a setup code you made yourself in your own account. Your projects and members
 stay as they are.
+
+If you see **Try again**, Register still has the code for this register. Choose **Use another
+code** to replace it. Going back while Register is saving access lets it finish without
+taking you away from the next screen.
 
 When you replace owner access or open a register you own, Register checks that you can invite
 people, see their names and remove their access. If Amazon explicitly denies permission for

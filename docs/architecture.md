@@ -927,16 +927,24 @@ their writes cannot overlap. Leaving the screen does not cancel a join already u
 its reply cannot navigate the window or change a later preview. Success discards only its own
 check. A failure leaves the invitation available for retry only while that check is current.
 
-When creating a register, the app checks
-the provider in the setup code against the one chosen before keeping the code. Switching
-providers drops the command and checked destination in the window and the code in the app.
-Late replies cannot restore them, even after switching back. A setup code that replaces the
-owner's access is kept the same way, with
-the register folder it was checked for, until it is used or the window lets go of it; a failed
-attempt keeps it, so the owner can try again once Google applies a new key. A setup code for
-opening a register the owner has elsewhere is kept the same way, together with what checking it
-found (the register and who the owner can be), so that opening does not read the register's
-history a second time. Opening checks everything else again. The app assigns a check id before
+For creation and replacement the app checks the code in Rust and gives the window an
+attempt id. Creation checks the provider against the one chosen before keeping the code.
+Replacement binds the code to a listed folder and register id and checks both again before
+use. A trial gets an id the same way, without a code. A new check supersedes only the
+previous check of that kind. Leaving the form, using another code and success discard only
+the matching attempt. Switching providers also drops the command and checked destination.
+Late replies cannot restore them, even after switching back. A failed operation can retry
+with the same code while its attempt is current.
+
+The native picker keeps only the last folder chosen for each creation, join or owner opening,
+with that attempt. Locating a moved register uses a separate choice. Creating, joining,
+opening as owner and replacing access take turns writing to folders and saving access.
+Leaving a form does not cancel a write already underway. A register added after leaving
+appears in the list without taking the window away from the next screen.
+
+When opening a register the owner has elsewhere, the app keeps the setup code together with
+what checking it found (the register and who the owner can be). This saves reading the history
+a second time. Opening checks everything else again. The app assigns a check id before
 the lookup starts. The window uses it to request the preview (name, storage, identities and
 warnings), to open only the register shown even for someone new, or to discard it. Back, using
 another code, starting a new check and a successful open discard that check's code and result. A late

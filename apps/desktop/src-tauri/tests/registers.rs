@@ -13,7 +13,7 @@ use register_core::engine::{
 use register_core::provision::ProvisionError;
 use register_core::store::StoreError;
 use register_desktop::{
-    Event, IdentityChoice, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable,
+    Event, FolderFor, IdentityChoice, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable,
 };
 use tempfile::TempDir;
 use tokio::sync::{Barrier, mpsc};
@@ -31,9 +31,14 @@ fn started(storage: &Path, home: &Path, trial: bool) -> Registers {
     Registers::start(engine, trial, &home.join("app")).unwrap()
 }
 
-fn picked(registers: &Registers, folder: PathBuf) -> PathBuf {
+fn trial_folder(registers: &Registers, folder: PathBuf) -> (u64, PathBuf) {
+    let id = registers.check_setup_code("", None).unwrap().attempt_id;
+    (id, picked(registers, FolderFor::Create(id), folder))
+}
+
+fn picked(registers: &Registers, target: FolderFor, folder: PathBuf) -> PathBuf {
     std::fs::create_dir_all(&folder).unwrap();
-    registers.remember_pick(folder.clone());
+    registers.remember_pick(target, folder.clone()).unwrap();
     folder
 }
 
@@ -47,15 +52,16 @@ async fn reopens_its_registers_and_copes_with_a_moved_folder() {
     let app = computer(storage.path(), home.path());
     let not_picked = files.path().join("Elsewhere");
     std::fs::create_dir_all(&not_picked).unwrap();
+    let attempt = app.check_setup_code("", None).unwrap().attempt_id;
     let refused = app
-        .create("Band", "Mia", &not_picked, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &not_picked, TrashRetention::DEFAULT)
         .await
         .unwrap_err();
     assert_eq!(refused.kind, "choose-folder");
 
-    let folder = picked(&app, files.path().join("Band"));
+    let folder = picked(&app, FolderFor::Create(attempt), files.path().join("Band"));
     let created = app
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
     drop(app);
@@ -71,7 +77,7 @@ async fn reopens_its_registers_and_copes_with_a_moved_folder() {
     };
     assert_eq!(*reason, Unavailable::FolderMissing);
 
-    app.remember_pick(moved.clone());
+    app.remember_pick(FolderFor::Locate, moved.clone()).unwrap();
     let located = app.locate(&folder, &moved).unwrap();
     assert_eq!(located.id, created.id);
     let again = computer(storage.path(), home.path());
@@ -85,9 +91,9 @@ async fn joins_with_the_invite_it_showed_and_then_lets_go_of_it() {
     let storage = TempDir::new().unwrap();
     let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let owner = computer(storage.path(), owner_home.path());
-    let folder = picked(&owner, owner_home.path().join("Band"));
+    let (attempt, folder) = trial_folder(&owner, owner_home.path().join("Band"));
     let band = owner
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
     owner.invite(band.id, "Alex", false).await.unwrap();
@@ -100,15 +106,56 @@ async fn joins_with_the_invite_it_showed_and_then_lets_go_of_it() {
         (details.register_name.as_str(), details.member.name.as_str()),
         ("Band", "Alex")
     );
-    let folder = picked(&member, member_home.path().join("Band"));
+    let folder = picked(
+        &member,
+        FolderFor::Join(check),
+        member_home.path().join("Band"),
+    );
     let joined = member.join(check, &folder).await.unwrap();
     assert_eq!((joined.id, joined.me.name.as_str()), (band.id, "Alex"));
 
-    let other = picked(&member, member_home.path().join("Again"));
+    let other = member_home.path().join("Again");
     assert_eq!(
         member.join(check, &other).await.unwrap_err().kind,
         "invite-code-invalid"
     );
+}
+
+#[tokio::test]
+async fn finishing_a_join_preserves_a_folder_chosen_for_creation() {
+    let home = TempDir::new().unwrap();
+    let storage = home.path().join("shared");
+    let owner = computer(&storage, &home.path().join("owner"));
+    let (id, folder) = trial_folder(&owner, home.path().join("Band"));
+    let band = owner
+        .create(id, "Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    owner.invite(band.id, "Alex", false).await.unwrap();
+    let code = owner.created_invite(InvitePart::Code).unwrap();
+
+    let provider = Arc::new(LocalProvider::new(&storage));
+    let engine = Engine::new(
+        Arc::new(local::Keys(home.path().join("keys"))),
+        provider.clone(),
+    );
+    let app = Registers::start(engine, true, &home.path().join("app")).unwrap();
+    let check = app.begin_invite_check(code.expose(), None, None);
+    app.check_invite(check).unwrap();
+    let joined = picked(&app, FolderFor::Join(check), home.path().join("joined"));
+    let (creation, chosen) = trial_folder(&app, home.path().join("chosen"));
+    assert_eq!(
+        app.join(check, &chosen).await.unwrap_err().kind,
+        "choose-folder"
+    );
+    app.join(check, &joined).await.unwrap();
+
+    *provider.folder.lock().unwrap() = local::Folder(home.path().join("new-storage"));
+    let created = app
+        .create(creation, "Studio", "Alex", &chosen, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    assert_eq!(created.folder, chosen);
 }
 
 struct DelayFirstSave {
@@ -141,9 +188,9 @@ async fn a_late_failure_cannot_replace_the_invite_shown_after_going_back() {
     let storage = TempDir::new().unwrap();
     let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let owner = computer(storage.path(), owner_home.path());
-    let folder = picked(&owner, owner_home.path().join("Band"));
+    let (attempt, folder) = trial_folder(&owner, owner_home.path().join("Band"));
     let band = owner
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
     owner.invite(band.id, "First", false).await.unwrap();
@@ -162,10 +209,11 @@ async fn a_late_failure_cannot_replace_the_invite_shown_after_going_back() {
         Arc::new(local::Folder(storage.path().to_owned())),
     );
     let app = Arc::new(Registers::start(engine, true, &member_home.path().join("app")).unwrap());
-    let one = picked(&app, member_home.path().join("one"));
-    let two = picked(&app, member_home.path().join("two"));
+
     let first = app.begin_invite_check(old.expose(), None, None);
     assert_eq!(app.check_invite(first).unwrap().member.name, "First");
+    let one = picked(&app, FolderFor::Join(first), member_home.path().join("one"));
+    let two = member_home.path().join("two");
     let other = app.clone();
     let task = std::thread::spawn(move || {
         wait.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -173,14 +221,15 @@ async fn a_late_failure_cannot_replace_the_invite_shown_after_going_back() {
         let second = other.begin_invite_check(new.expose(), None, None);
         let displayed = other.check_invite(second).unwrap();
         assert_eq!(displayed.member.name, "Second");
+        let two = picked(&other, FolderFor::Join(second), two);
         finish.send(()).unwrap();
-        (second, displayed.member)
+        (second, displayed.member, two)
     });
     assert_eq!(
         app.join(first, &one).await.unwrap_err().kind,
         "password-storage"
     );
-    let (second, shown) = task.join().unwrap();
+    let (second, shown, two) = task.join().unwrap();
     app.forget_invite(first);
     assert_eq!(
         app.join(first, &one).await.unwrap_err().kind,
@@ -195,9 +244,9 @@ async fn a_late_failure_cannot_replace_the_invite_shown_after_going_back() {
 async fn a_failed_join_can_retry_the_checked_invite_in_another_folder() {
     let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let owner = computer(storage.path(), &home.path().join("owner"));
-    let taken = picked(&owner, home.path().join("Band"));
+    let (attempt, taken) = trial_folder(&owner, home.path().join("Band"));
     let band = owner
-        .create("Band", "Mia", &taken, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &taken, TrashRetention::DEFAULT)
         .await
         .unwrap();
     owner.invite(band.id, "Alex", false).await.unwrap();
@@ -206,12 +255,14 @@ async fn a_failed_join_can_retry_the_checked_invite_in_another_folder() {
     let member = computer(storage.path(), &home.path().join("member"));
     let check = member.begin_invite_check(code.expose(), None, None);
     let shown = member.check_invite(check).unwrap();
-    member.remember_pick(taken.clone());
+    member
+        .remember_pick(FolderFor::Join(check), taken.clone())
+        .unwrap();
     assert_eq!(
         member.join(check, &taken).await.unwrap_err().kind,
         "folder-in-use"
     );
-    let folder = picked(&member, home.path().join("Here"));
+    let folder = picked(&member, FolderFor::Join(check), home.path().join("Here"));
     assert_eq!(member.join(check, &folder).await.unwrap().me, shown.member);
 }
 
@@ -219,30 +270,148 @@ async fn a_failed_join_can_retry_the_checked_invite_in_another_folder() {
 async fn creates_only_with_a_setup_code_it_checked_and_never_in_a_trial() {
     let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let app = started(storage.path(), home.path(), false);
-    let folder = picked(&app, home.path().join("Band"));
+    let attempt = 0;
+    let folder = home.path().join("Band");
     let unchecked = app
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap_err();
     assert_eq!(unchecked.kind, "setup-code-invalid");
     let damaged = app
-        .check_setup_code("register-setup1-abc", StorageProvider::Google)
+        .check_setup_code("register-setup1-abc", Some(StorageProvider::Google))
         .unwrap_err();
     assert_eq!(damaged.kind, "setup-code-invalid");
 
     let trial = computer(storage.path(), home.path());
     let refused = trial
-        .check_setup_code("register-setup1-abc", StorageProvider::Google)
+        .check_setup_code("register-setup1-abc", Some(StorageProvider::Google))
         .unwrap_err();
     assert_eq!(refused.kind, "trial-mode");
+}
+
+#[tokio::test]
+async fn a_late_creation_keeps_the_next_setup_and_its_folder() {
+    let home = TempDir::new().unwrap();
+    let provider = Arc::new(LocalProvider::new(&home.path().join("first-storage")));
+    let engine = Engine::new(
+        Arc::new(local::Keys(home.path().join("keys"))),
+        provider.clone(),
+    );
+    let app = Registers::start(engine, true, &home.path().join("app")).unwrap();
+    let (a, first) = trial_folder(&app, home.path().join("first"));
+    let (created, (b, second)) = provider
+        .during_check(
+            app.create(a, "One", "Mia", &first, TrashRetention::DEFAULT),
+            async {
+                app.forget_setup_code(a);
+                *provider.folder.lock().unwrap() =
+                    local::Folder(home.path().join("second-storage"));
+                trial_folder(&app, home.path().join("second"))
+            },
+        )
+        .await;
+    assert_eq!(created.unwrap().folder, first);
+    app.forget_setup_code(a);
+    assert_eq!(
+        app.create(a, "Two", "Mia", &second, TrashRetention::DEFAULT)
+            .await
+            .unwrap_err()
+            .kind,
+        "setup-code-invalid"
+    );
+    let created = app
+        .create(b, "Two", "Mia", &second, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+    assert_eq!(created.folder, second);
+    assert_eq!(app.list().len(), 2);
+}
+
+#[tokio::test]
+async fn only_the_current_setup_can_retry_with_its_own_folder() {
+    let home = TempDir::new().unwrap();
+    let app = computer(&home.path().join("storage"), home.path());
+    let (old, first) = trial_folder(&app, home.path().join("first"));
+    let (current, second) = trial_folder(&app, home.path().join("second"));
+    assert!(
+        app.remember_pick(FolderFor::Create(old), first.clone())
+            .is_err()
+    );
+    assert_eq!(
+        app.create(current, "Band", "Mia", &first, TrashRetention::DEFAULT)
+            .await
+            .unwrap_err()
+            .kind,
+        "choose-folder"
+    );
+    assert_eq!(
+        app.create(current, "", "Mia", &second, TrashRetention::DEFAULT)
+            .await
+            .unwrap_err()
+            .kind,
+        "invalid-name"
+    );
+    app.create(current, "Band", "Mia", &second, TrashRetention::DEFAULT)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_late_replacement_leaves_the_new_code_for_its_register() {
+    let home = TempDir::new().unwrap();
+    let (app, provider) = owner_on_another_computer(home.path()).await;
+    let mut folders = Vec::new();
+    for name in ["Band", "Studio"] {
+        *provider.folder.lock().unwrap() = local::Folder(home.path().join(name));
+        let check = app.begin_owned_check("").unwrap();
+        app.check_owned_setup_code(check).await.unwrap();
+        let folder = picked(
+            &app,
+            FolderFor::Open(check),
+            home.path().join(format!("here-{name}")),
+        );
+        app.open_as_owner(check, someone_new(), &folder)
+            .await
+            .unwrap();
+        folders.push(folder);
+    }
+    let (first, second) = (&folders[1], &folders[0]);
+    let a = app.check_owner_setup_code(first, "").unwrap();
+    let (replaced, b) = provider
+        .during_check(app.replace_owner_access(a, first), async {
+            app.forget_setup_code(a);
+            let b = app.check_owner_setup_code(second, "").unwrap();
+            let creation = app.check_setup_code("", None).unwrap();
+            app.forget_setup_code(creation.attempt_id);
+            b
+        })
+        .await;
+    assert_eq!(replaced.unwrap().register.folder, *first);
+    assert_eq!(
+        app.replace_owner_access(b, first).await.unwrap_err().kind,
+        "setup-code-invalid"
+    );
+    assert_eq!(
+        app.replace_owner_access(a, second).await.unwrap_err().kind,
+        "setup-code-invalid"
+    );
+    *provider.folder.lock().unwrap() = local::Folder(home.path().join("Band"));
+    assert_eq!(
+        app.replace_owner_access(b, second)
+            .await
+            .unwrap()
+            .register
+            .folder,
+        *second
+    );
 }
 
 #[tokio::test]
 async fn keeps_the_trash_setting_chosen_when_creating() {
     let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let app = computer(storage.path(), home.path());
-    let folder = picked(&app, home.path().join("Band"));
-    let band = (app.create("Band", "Mia", &folder, TrashRetention::Never))
+    let (attempt, folder) = trial_folder(&app, home.path().join("Band"));
+    let band = (app.create(attempt, "Band", "Mia", &folder, TrashRetention::Never))
         .await
         .unwrap();
     let retention = app.get(band.id).unwrap().trash_retention().await.unwrap();
@@ -254,9 +423,9 @@ async fn saves_an_invite_that_opens_only_with_its_generated_passphrase() {
     let storage = TempDir::new().unwrap();
     let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let owner = computer(storage.path(), owner_home.path());
-    let folder = picked(&owner, owner_home.path().join("Band"));
+    let (attempt, folder) = trial_folder(&owner, owner_home.path().join("Band"));
     let band = owner
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
 
@@ -294,9 +463,9 @@ async fn lets_only_the_owner_see_and_remove_members() {
     let storage = TempDir::new().unwrap();
     let (owner_home, member_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let owner = computer(storage.path(), owner_home.path());
-    let folder = picked(&owner, owner_home.path().join("Band"));
+    let (attempt, folder) = trial_folder(&owner, owner_home.path().join("Band"));
     let band = owner
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
     owner.invite(band.id, "Alex", false).await.unwrap();
@@ -304,7 +473,11 @@ async fn lets_only_the_owner_see_and_remove_members() {
     let member = computer(storage.path(), member_home.path());
     let check = member.begin_invite_check(code.expose(), None, None);
     member.check_invite(check).unwrap();
-    let folder = picked(&member, member_home.path().join("Band"));
+    let folder = picked(
+        &member,
+        FolderFor::Join(check),
+        member_home.path().join("Band"),
+    );
     member.join(check, &folder).await.unwrap();
 
     assert_eq!(member.members(band.id).await.unwrap_err().kind, "not-owner");
@@ -324,8 +497,8 @@ async fn shows_only_the_folders_it_hands_out() {
         TempDir::new().unwrap(),
     );
     let app = computer(storage.path(), home.path());
-    let folder = picked(&app, home.path().join("Band"));
-    app.create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+    let (attempt, folder) = trial_folder(&app, home.path().join("Band"));
+    app.create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
     let project = folder.join("Song.app");
@@ -375,9 +548,9 @@ async fn saves_an_invite_over_an_existing_file_for_its_owner_only() {
 
     let (storage, home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let app = computer(storage.path(), home.path());
-    let folder = picked(&app, home.path().join("Band"));
+    let (attempt, folder) = trial_folder(&app, home.path().join("Band"));
     let band = app
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
     app.invite(band.id, "Alex", false).await.unwrap();
@@ -406,9 +579,9 @@ async fn passes_monitor_updates_on_with_their_register() {
     app.subscribe(Box::new(move |event| {
         let _ = sender.send(event);
     }));
-    let folder = picked(&app, home.path().join("Band"));
+    let (attempt, folder) = trial_folder(&app, home.path().join("Band"));
     let band = app
-        .create("Band", "Mia", &folder, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT)
         .await
         .unwrap();
 
@@ -449,8 +622,8 @@ async fn an_owner_who_lost_access_gets_the_register_back_from_the_list() {
         TempDir::new().unwrap(),
     );
     let app = computer(storage.path(), home.path());
-    let folder = picked(&app, files.path().join("Band"));
-    let band = (app.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+    let (attempt, folder) = trial_folder(&app, files.path().join("Band"));
+    let band = (app.create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT))
         .await
         .unwrap();
     drop(app);
@@ -461,8 +634,12 @@ async fn an_owner_who_lost_access_gets_the_register_back_from_the_list() {
     };
     assert_eq!(*reason, Unavailable::OwnerAccessLost);
 
-    let elsewhere = app.replace_owner_access(files.path()).await.unwrap_err();
-    let replaced = app.replace_owner_access(&folder).await.unwrap();
+    let id = app.check_owner_setup_code(&folder, "").unwrap();
+    let elsewhere = app
+        .replace_owner_access(id, files.path())
+        .await
+        .unwrap_err();
+    let replaced = app.replace_owner_access(id, &folder).await.unwrap();
 
     assert_eq!(elsewhere.kind, "register-not-open");
     assert_eq!(replaced.register.id, band.id);
@@ -477,16 +654,22 @@ async fn joined_member(
     member_home: &Path,
 ) -> (Registers, PathBuf, RegisterId) {
     let owner = computer(storage, owner_home);
-    let owners_folder = picked(&owner, owner_home.join("Band"));
-    let band = (owner.create("Band", "Mia", &owners_folder, TrashRetention::DEFAULT))
-        .await
-        .unwrap();
+    let (attempt, owners_folder) = trial_folder(&owner, owner_home.join("Band"));
+    let band = (owner.create(
+        attempt,
+        "Band",
+        "Mia",
+        &owners_folder,
+        TrashRetention::DEFAULT,
+    ))
+    .await
+    .unwrap();
     owner.invite(band.id, "Alex", false).await.unwrap();
     let first = owner.created_invite(InvitePart::Code).unwrap();
     let member = computer(storage, member_home);
     let check = member.begin_invite_check(first.expose(), None, None);
     member.check_invite(check).unwrap();
-    let folder = picked(&member, member_home.join("Band"));
+    let folder = picked(&member, FolderFor::Join(check), member_home.join("Band"));
     member.join(check, &folder).await.unwrap();
     drop(member);
     (owner, folder, band.id)
@@ -553,7 +736,7 @@ async fn join_again_finishes_only_in_the_pending_folder_it_was_checked_for() {
     let check = member.begin_invite_check(code.expose(), None, Some(&folder));
     let shown = member.check_invite(check).unwrap();
 
-    let other = picked(&member, member_home.path().join("Other"));
+    let other = member_home.path().join("Other");
     assert_eq!(
         member.join_again(check, &other).await.unwrap_err().kind,
         "invite-code-invalid"
@@ -572,8 +755,8 @@ async fn opens_a_register_its_owner_has_elsewhere_as_the_person_they_chose() {
     let storage = TempDir::new().unwrap();
     let (lost_home, new_home) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let lost = computer(storage.path(), lost_home.path());
-    let folder = picked(&lost, lost_home.path().join("Band"));
-    let band = (lost.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+    let (attempt, folder) = trial_folder(&lost, lost_home.path().join("Band"));
+    let band = (lost.create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT))
         .await
         .unwrap();
     std::fs::create_dir_all(folder.join("Song")).unwrap();
@@ -584,7 +767,7 @@ async fn opens_a_register_its_owner_has_elsewhere_as_the_person_they_chose() {
         .await
         .unwrap();
     let app = computer(storage.path(), new_home.path());
-    let folder = picked(&app, new_home.path().join("Band"));
+    let folder = new_home.path().join("Band");
 
     let unchecked = app
         .open_as_owner(0, IdentityChoice::New { name: "Mia".into() }, &folder)
@@ -592,6 +775,7 @@ async fn opens_a_register_its_owner_has_elsewhere_as_the_person_they_chose() {
         .unwrap_err();
     let check = app.begin_owned_check("").unwrap();
     let details = app.check_owned_setup_code(check).await.unwrap();
+    picked(&app, FolderFor::Open(check), folder.clone());
     let mia = details.identities[0].member.clone();
     let opened = app
         .open_as_owner(
@@ -601,7 +785,7 @@ async fn opens_a_register_its_owner_has_elsewhere_as_the_person_they_chose() {
         )
         .await
         .unwrap();
-    let other = picked(&app, new_home.path().join("Other"));
+    let other = new_home.path().join("Other");
     let again = app
         .open_as_owner(
             details.check_id,
@@ -628,9 +812,9 @@ async fn restarting_after_owner_access_was_saved_finishes_only_in_the_pending_fo
     let home = TempDir::new().unwrap();
     let storage = home.path().join("Band");
     let old = computer(&storage, &home.path().join("old"));
-    let previous = picked(&old, home.path().join("previous"));
+    let (attempt, previous) = trial_folder(&old, home.path().join("previous"));
     let band = old
-        .create("Band", "Mia", &previous, TrashRetention::DEFAULT)
+        .create(attempt, "Band", "Mia", &previous, TrashRetention::DEFAULT)
         .await
         .unwrap();
     std::fs::create_dir(previous.join("Song")).unwrap();
@@ -653,7 +837,7 @@ async fn restarting_after_owner_access_was_saved_finishes_only_in_the_pending_fo
     let details = first.check_owned_setup_code(check).await.unwrap();
     assert!(!details.needs_pending_folder);
     let mia = IdentityChoice::Known { member: band.me.id };
-    picked(&first, folder.clone());
+    picked(&first, FolderFor::Open(check), folder.clone());
     first
         .open_as_owner(check, mia.clone(), &folder)
         .await
@@ -668,14 +852,18 @@ async fn restarting_after_owner_access_was_saved_finishes_only_in_the_pending_fo
     let shown = restarted.check_owned_setup_code(check).await.unwrap();
     assert!(shown.needs_pending_folder);
     assert_eq!(shown.identities[0].member, band.me);
-    let other = picked(&restarted, home.path().join("Other"));
+    let other = picked(
+        &restarted,
+        FolderFor::Open(check),
+        home.path().join("Other"),
+    );
     let refused = restarted
         .open_as_owner(check, mia.clone(), &other)
         .await
         .unwrap_err();
     assert_eq!(refused.kind, "already-on-this-computer");
     assert!(!RegisterConfig::exists_in(&other).unwrap());
-    picked(&restarted, folder.clone());
+    picked(&restarted, FolderFor::Open(check), folder.clone());
     let opened = restarted
         .open_as_owner(shown.check_id, mia, &folder)
         .await
@@ -720,8 +908,8 @@ async fn refuses_to_open_a_register_it_lists_even_without_its_access() {
         TempDir::new().unwrap(),
     );
     let app = computer(storage.path(), home.path());
-    let folder = picked(&app, files.path().join("Band"));
-    let band = (app.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+    let (attempt, folder) = trial_folder(&app, files.path().join("Band"));
+    let band = (app.create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT))
         .await
         .unwrap();
     drop(app);
@@ -746,8 +934,8 @@ async fn refuses_to_open_a_register_it_lists_even_without_its_access() {
 async fn owner_on_another_computer(home: &Path) -> (Registers, Arc<LocalProvider>) {
     for name in ["Band", "Studio"] {
         let old = computer(&home.join(name), &home.join(format!("old-{name}")));
-        let folder = picked(&old, home.join(format!("files-{name}")));
-        old.create(name, "Mia", &folder, TrashRetention::DEFAULT)
+        let (attempt, folder) = trial_folder(&old, home.join(format!("files-{name}")));
+        old.create(attempt, name, "Mia", &folder, TrashRetention::DEFAULT)
             .await
             .unwrap();
     }
@@ -769,7 +957,7 @@ fn someone_new() -> IdentityChoice {
 async fn a_late_check_cannot_replace_the_register_shown_to_someone_new() {
     let home = TempDir::new().unwrap();
     let (app, provider) = owner_on_another_computer(home.path()).await;
-    let folder = picked(&app, home.path().join("Here"));
+
     let band = app.begin_owned_check("").unwrap();
     let (late, shown) = provider
         .during_check(app.check_owned_setup_code(band), async {
@@ -782,6 +970,11 @@ async fn a_late_check_cannot_replace_the_register_shown_to_someone_new() {
     assert_eq!(late.unwrap_err().kind, "setup-code-invalid");
     assert_eq!(shown.register_name, "Studio");
     app.forget_owned_check(band);
+    let folder = picked(
+        &app,
+        FolderFor::Open(shown.check_id),
+        home.path().join("Here"),
+    );
     let stale = app
         .open_as_owner(band, someone_new(), &folder)
         .await
@@ -807,7 +1000,7 @@ async fn back_discards_even_a_check_that_has_not_finished() {
         })
         .await;
     assert_eq!(late.unwrap_err().kind, "setup-code-invalid");
-    let folder = picked(&app, home.path().join("Here"));
+    let folder = home.path().join("Here");
     let stale = app
         .open_as_owner(check, someone_new(), &folder)
         .await
@@ -819,18 +1012,22 @@ async fn back_discards_even_a_check_that_has_not_finished() {
 async fn a_late_open_does_not_clear_a_newer_preview() {
     let home = TempDir::new().unwrap();
     let (app, provider) = owner_on_another_computer(home.path()).await;
-    let folder = picked(&app, home.path().join("Here"));
+
     let band = app.begin_owned_check("").unwrap();
     app.check_owned_setup_code(band).await.unwrap();
+    let folder = picked(&app, FolderFor::Open(band), home.path().join("Here"));
+    let other = home.path().join("Other");
     let (opened, shown) = provider
         .during_check(app.open_as_owner(band, someone_new(), &folder), async {
             *provider.folder.lock().unwrap() = local::Folder(home.path().join("Studio"));
             let studio = app.begin_owned_check("").unwrap();
-            app.check_owned_setup_code(studio).await.unwrap()
+            let shown = app.check_owned_setup_code(studio).await.unwrap();
+            picked(&app, FolderFor::Open(studio), other.clone());
+            shown
         })
         .await;
     assert_eq!(opened.unwrap().register.name, "Band");
-    let other = picked(&app, home.path().join("Other"));
+
     let opened = app
         .open_as_owner(shown.check_id, someone_new(), &other)
         .await
@@ -842,9 +1039,10 @@ async fn a_late_open_does_not_clear_a_newer_preview() {
 async fn a_discarded_open_that_fails_cannot_restore_its_preview() {
     let home = TempDir::new().unwrap();
     let (app, provider) = owner_on_another_computer(home.path()).await;
-    let folder = picked(&app, home.path().join("Here"));
+
     let id = app.begin_owned_check("").unwrap();
     app.check_owned_setup_code(id).await.unwrap();
+    let folder = picked(&app, FolderFor::Open(id), home.path().join("Here"));
     let invalid = IdentityChoice::New {
         name: String::new(),
     };
@@ -865,9 +1063,10 @@ async fn a_discarded_open_that_fails_cannot_restore_its_preview() {
 async fn a_failed_open_can_retry_the_same_preview() {
     let home = TempDir::new().unwrap();
     let (app, _) = owner_on_another_computer(home.path()).await;
-    let folder = picked(&app, home.path().join("Here"));
+
     let id = app.begin_owned_check("").unwrap();
     app.check_owned_setup_code(id).await.unwrap();
+    let folder = picked(&app, FolderFor::Open(id), home.path().join("Here"));
     let invalid = IdentityChoice::New {
         name: String::new(),
     };
@@ -974,8 +1173,8 @@ async fn a_computer_that_ends_its_own_owner_access_keeps_the_register_listed_wit
         Arc::new(LocalProvider::new(storage.path())),
     );
     let app = Registers::start(engine, true, &home.path().join("app")).unwrap();
-    let folder = picked(&app, files.path().join("Band"));
-    let band = (app.create("Band", "Mia", &folder, TrashRetention::DEFAULT))
+    let (attempt, folder) = trial_folder(&app, files.path().join("Band"));
+    let band = (app.create(attempt, "Band", "Mia", &folder, TrashRetention::DEFAULT))
         .await
         .unwrap();
 

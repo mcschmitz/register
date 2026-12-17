@@ -24,6 +24,7 @@ import type {
 } from "./projectTypes";
 import type {
   CreateRegisterInput,
+  FolderFor,
   IdentityChoice,
   InviteDetails,
   OwnerAccessMode,
@@ -72,16 +73,16 @@ export class TauriEngine implements Engine {
     return setupSteps("open_storage_setup", { provider, computer });
   }
 
-  chooseFolder() {
-    return call<string | null>("choose_folder");
+  chooseFolder(target: FolderFor) {
+    return call<string | null>("choose_folder", { target });
   }
 
-  checkSetupCode(setupCode: string, provider: SetupProvider) {
+  checkSetupCode(setupCode: string, provider: SetupProvider | null) {
     return call<SetupDetails>("check_setup_code", { setupCode, provider });
   }
 
-  forgetSetupCode() {
-    return call<undefined>("forget_setup_code");
+  forgetSetupCode(attemptId: number) {
+    return call<undefined>("forget_setup_code", { attemptId });
   }
 
   createRegister(input: CreateRegisterInput) {
@@ -97,11 +98,11 @@ export class TauriEngine implements Engine {
   }
 
   checkOwnerSetupCode(folder: string, setupCode: string) {
-    return call<undefined>("check_owner_setup_code", { folder, setupCode });
+    return call<number>("check_owner_setup_code", { folder, setupCode });
   }
 
-  replaceOwnerAccess(folder: string) {
-    return call<OwnerAccessReplaced>("replace_owner_access", { folder });
+  replaceOwnerAccess(attemptId: number, folder: string) {
+    return call<OwnerAccessReplaced>("replace_owner_access", { attemptId, folder });
   }
 
   openOwnedRegisterSetup(provider: SetupProvider, mode: OwnerAccessMode, computer: string | null) {

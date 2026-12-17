@@ -30,8 +30,9 @@ export class MockRegisters extends MockBase {
     rejoinFolder: string | null;
     checked: boolean;
   } | null = null;
+  private nextAttempt = 0;
   private setup: SetupDetails | null = null;
-  private ownerSetup: string | null = null;
+  private ownerSetup: { attemptId: number; folder: string } | null = null;
   private ownerCheckId = 0;
   private pendingOwned: Storage | null = null;
   private checkedOwned: OwnedDetails | null = null;
@@ -79,24 +80,27 @@ export class MockRegisters extends MockBase {
     return setupStorage[provider];
   }
 
-  async checkSetupCode(setupCode: string, selected: SetupProvider): Promise<SetupDetails> {
+  async checkSetupCode(setupCode: string, selected: SetupProvider | null): Promise<SetupDetails> {
     this.setup = null;
-    const storage = this.storageForCode(setupCode);
-    if (storage.provider !== selected) {
+    const storage =
+      this.trial && !setupCode
+        ? { provider: "amazon" as const, name: "local-folder", host: "local-folder.invalid" }
+        : this.storageForCode(setupCode);
+    if (!this.trial && storage.provider !== selected) {
       throw new EngineError(
         "setup-code-invalid",
-        `Paste the setup code from ${providerName(selected)}.`,
+        `Paste the setup code from ${providerName(selected ?? storage.provider)}.`,
       );
     }
-    const details = { storage };
+    const details = { attemptId: ++this.nextAttempt, storage };
     this.setup = details;
     await this.wait(300);
     return structuredClone(details);
   }
 
-  forgetSetupCode(): Promise<void> {
-    this.setup = null;
-    this.ownerSetup = null;
+  forgetSetupCode(attemptId: number): Promise<void> {
+    if (this.setup?.attemptId === attemptId) this.setup = null;
+    if (this.ownerSetup?.attemptId === attemptId) this.ownerSetup = null;
     return this.settle(undefined);
   }
 
@@ -207,19 +211,21 @@ export class MockRegisters extends MockBase {
     return this.settle(setupSteps(provider, `${option} ${storage.name}`, computer));
   }
 
-  async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
+  async checkOwnerSetupCode(folder: string, setupCode: string): Promise<number> {
     this.ownerSetup = null;
-    this.storageForCode(setupCode);
-    this.ownerSetup = folder;
-    await this.wait(300);
+    if (!this.trial || setupCode) this.storageForCode(setupCode);
+    const attemptId = ++this.nextAttempt;
+    this.ownerSetup = { attemptId, folder };
+    return this.settle(attemptId);
   }
 
-  async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {
-    await this.wait(600);
-    if (!this.trial && this.ownerSetup !== folder) {
+  async replaceOwnerAccess(attemptId: number, folder: string): Promise<OwnerAccessReplaced> {
+    if (this.ownerSetup?.attemptId !== attemptId || this.ownerSetup.folder !== folder) {
       throw new EngineError("setup-code-invalid", "Paste the new setup code again.");
     }
-    this.ownerSetup = null;
+    const replacing = this.ownerSetup;
+    await this.wait(600);
+    if (this.ownerSetup === replacing) this.ownerSetup = null;
     const open = this.registers.find((r) => r.info.folder === folder);
     if (open)
       return structuredClone({ register: open.info, storageProblems: [], membersConfirmed: true });
@@ -242,19 +248,11 @@ export class MockRegisters extends MockBase {
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
-    await this.wait(900);
-    const setup = this.trial
-      ? {
-          storage: {
-            provider: "amazon" as const,
-            name: "local-folder",
-            host: "local-folder.invalid",
-          },
-        }
-      : this.setup;
-    if (!setup) {
+    const setup = this.setup;
+    if (!setup || setup.attemptId !== input.attemptId) {
       throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
     }
+    await this.wait(900);
     const register = emptyRegister({
       id: this.id("reg"),
       name: input.name,
@@ -264,7 +262,7 @@ export class MockRegisters extends MockBase {
       storage: setup.storage,
     });
     register.trashDays = input.trashRetention === "never" ? null : input.trashRetention.days;
-    this.setup = null;
+    if (this.setup === setup) this.setup = null;
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
     return register.info;

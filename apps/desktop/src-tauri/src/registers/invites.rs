@@ -6,20 +6,21 @@ use std::sync::Arc;
 use register_core::engine::{InviteCode, InviteDetails, RegisterId, RegisterInfo, Secret, local};
 use serde::{Deserialize, Serialize};
 
-use super::{Registers, lock};
+use super::{PickedFolder, Registers, lock};
 use crate::passphrase;
 use crate::problem::Problem;
 
 #[derive(Default)]
 pub(super) struct InviteCheck {
     id: u64,
+    pub(super) picked: PickedFolder,
     pending: Option<PendingInvite>,
     checked: Option<Arc<PendingInvite>>,
 }
 
 impl InviteCheck {
-    fn require(&mut self, id: u64) -> Result<&mut Self, Problem> {
-        if self.id != id {
+    pub(super) fn require(&mut self, id: u64) -> Result<&mut Self, Problem> {
+        if id == 0 || self.id != id {
             return Err(check_again());
         }
         Ok(self)
@@ -27,6 +28,7 @@ impl InviteCheck {
 
     fn reset(&mut self) {
         self.id += 1;
+        self.picked = PickedFolder::default();
         self.pending = None;
         self.checked = None;
     }
@@ -198,9 +200,13 @@ impl Registers {
     }
 
     pub async fn join(&self, check_id: u64, folder: &Path) -> Result<RegisterInfo, Problem> {
-        let _joining = self.joining.lock().await;
+        let _saving = self.saving.lock().await;
         let invite = self.checked_invite(check_id, None)?;
-        let folder = self.new_register_folder(folder)?;
+        let picked = lock(&self.invite)
+            .require(check_id)?
+            .picked
+            .require(folder)?;
+        let folder = self.new_register_folder(picked)?;
         let register = self
             .engine
             .join_register(invite.code.expose(), invite.passphrase.as_ref(), &folder)
@@ -210,7 +216,7 @@ impl Registers {
     }
 
     pub async fn join_again(&self, check_id: u64, folder: &Path) -> Result<RegisterInfo, Problem> {
-        let _joining = self.joining.lock().await;
+        let _saving = self.saving.lock().await;
         let invite = self.checked_invite(check_id, Some(folder))?;
         let folder = self.listed(folder)?;
         let register = self

@@ -1,5 +1,5 @@
 //! What the engine hands to an application. The JSON form follows the field names of the
-//! desktop app's `src/engine/types.ts`.
+//! desktop app's types in `src/engine/`.
 
 mod changes;
 mod projects;

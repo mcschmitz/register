@@ -863,8 +863,12 @@ member does: its keys, its place in the owners group, then its user. A computer 
 deletes only its own keys, the one in use last, since nothing works after that; the engine then
 deletes the access saved on that computer. A user in the owners group without a key is never
 listed: it is a computer whose ending or adding stopped part way, or one the terminal is adding
-right now, so it is removed only once it is more than 10 minutes old. Ending takes effect within
-a minute. None of this can make owner access. There is no audit trail of file writes: what was deleted can be brought back from the
+right now. Listing never deletes keys or cleans up the caller. For another user more than
+10 minutes old, listing checks again before removing it from the group and deleting it. Both
+reads must succeed and show no keys. A missing user does not count as an empty key list.
+The check and group removal are separate requests, so a key made after the last check would
+prevent user deletion but could still lose group access. Ending takes effect within a minute.
+None of this can make owner access. There is no audit trail of file writes: what was deleted can be brought back from the
 older versions, but not who deleted it; changes to users, keys and the bucket's settings are in
 CloudTrail's event history for 90 days.
 

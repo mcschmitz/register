@@ -413,7 +413,7 @@ possible yet: getting a setup code for one computer ends the owner access of the
 With Amazon Web Services each of your computers has its own owner access. To add one, choose
 **Open a register you own** on it and keep your other computers' owner access. The register's
 **Settings** list them under **Your computers as owner**, with their names and when they were
-added, and mark this one.
+added, and mark this one. Opening the list never deletes a computer's key.
 
 <img src="images/computers.png" width="560" alt="Your computers as owner: Mia's MacBook Pro, this computer, and Studio iMac, each with the date it was added">
 
@@ -425,7 +425,8 @@ added, and mark this one.
   this computer as owner again, choose **Replace owner access…** next to it and keep your other
   computers' owner access.
 
-On the command line, `register devices` and `register end-device ID` do the same, and
+On the command line, `register devices` lists the computers and `register end-device ID`
+ends the selected computer's access. Using
 `--keep-others` on `register open-as-owner --steps` and `register replace-owner-access --steps`
 keeps your other computers' owner access.
 

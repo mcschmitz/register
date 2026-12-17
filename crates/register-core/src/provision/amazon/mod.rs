@@ -161,6 +161,17 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
         Ok(users.into_iter().filter(|user| user.path == path).collect())
     }
 
+    async fn clean_up_keyless_owner(&self, user: &str) -> Result<(), ApiError> {
+        // Recheck before touching the group. Listing must never revoke a key.
+        if self.api.access_keys(user).await?.is_empty() {
+            self.api
+                .remove_user_from_group(&self.owners_group(), user)
+                .await?;
+            self.api.delete_user(user).await?;
+        }
+        Ok(())
+    }
+
     fn member_policy(&self, account: &str) -> String {
         format!(
             "arn:aws:iam::{account}:policy/{bucket}/{bucket}-member-files",
@@ -361,26 +372,26 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
             .await?)
     }
 
-    /// Identities without a key are left over from a computer whose ending or adding stopped
-    /// part-way; they reach nothing, are never listed, and once old enough are removed.
     async fn owner_devices(&self) -> Result<OwnerDevices, ProvisionError> {
         let this = self.this_device(&self.api.caller().await?);
         let now = Timestamp::now();
         let mut devices = Vec::new();
         for user in self.owner_users().await? {
-            if absent_as_empty(self.api.access_keys(&user.name).await)?.is_empty() {
-                let old = (user.created).is_some_and(|created| {
-                    now.since(created).is_some_and(|age| age > LEFTOVER_AGE)
-                });
-                if old {
-                    // Best effort: it reaches nothing whether or not it goes now.
-                    let _ = self.remove_user(&user.name, &self.owners_group()).await;
+            let this_computer = this.as_deref() == Some(user.name.as_str());
+            let keys = match self.api.access_keys(&user.name).await {
+                Err(ApiError::NotFound) => continue,
+                result => result?,
+            };
+            if keys.is_empty() {
+                let age = user.created.and_then(|created| now.since(created));
+                if !this_computer && age.is_some_and(|age| age > LEFTOVER_AGE) {
+                    let _ = self.clean_up_keyless_owner(&user.name).await;
                 }
                 continue;
             }
             let tags = absent_as_empty(self.api.user_tags(&user.name).await)?;
             devices.push(OwnerDevice {
-                this_computer: this.as_deref() == Some(user.name.as_str()),
+                this_computer,
                 name: name_of(&tags),
                 added: user.created,
                 id: user.name,

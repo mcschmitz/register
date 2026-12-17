@@ -90,6 +90,9 @@ You are the owner: the projects are kept in your own account and you invite the 
 If the computer with your register is lost, choose **Open a register you own** on another one:
 a new setup code from your account is all it needs.
 
+With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
+computers have owner access. Choose **End…** next to one you no longer use.
+
 ### If you were invited
 
 1. Install Register.

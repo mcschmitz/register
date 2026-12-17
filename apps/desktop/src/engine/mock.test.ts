@@ -21,13 +21,13 @@ it("refuses to add a Google owner computer while keeping the others", async () =
   });
 });
 
-it("does not save a setup again when a forgotten check finishes", async () => {
+it("refuses to create with a forgotten setup", async () => {
   const engine = new MockEngine({ delayScale: 0 });
-  const checking = engine.checkSetupCode("register-setup1-" + "x".repeat(20), "google");
-  await engine.forgetSetupCode();
-  await checking;
+  const { attemptId } = await engine.checkSetupCode("register-setup1-" + "x".repeat(20), "google");
+  await engine.forgetSetupCode(attemptId);
   await expect(
     engine.createRegister({
+      attemptId,
       name: "Band",
       myName: "Mia",
       folder: "/Band",

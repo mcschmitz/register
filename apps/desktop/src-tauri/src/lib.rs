@@ -20,8 +20,8 @@ use tauri_plugin_notification::NotificationExt;
 pub use notices::{Announcement, Notice, Target};
 pub use problem::Problem;
 pub use registers::{
-    Announcer, Event, IdentityChoice, InviteMade, InvitePart, OwnedDetails, OwnerAccessReplaced,
-    RegisterEntry, Registers, Unavailable,
+    Announcer, Event, FolderFor, IdentityChoice, InviteMade, InvitePart, OwnedDetails,
+    OwnerAccessReplaced, RegisterEntry, Registers, Unavailable,
 };
 
 /// How the app was started.

@@ -1,11 +1,14 @@
 import { Folder } from "lucide-react";
 import { useEngine } from "../engine/context";
+import type { FolderFor } from "../engine/registerTypes";
 
 export function FolderPicker({
+  target,
   folder,
   onChange,
   disabled = false,
 }: {
+  target: FolderFor;
   folder: string | null;
   disabled?: boolean;
   onChange: (folder: string) => void;
@@ -24,7 +27,7 @@ export function FolderPicker({
         disabled={disabled}
         className="button"
         onClick={() => {
-          void engine.chooseFolder().then((chosen) => {
+          void engine.chooseFolder(target).then((chosen) => {
             if (chosen) onChange(chosen);
           });
         }}

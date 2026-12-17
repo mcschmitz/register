@@ -116,7 +116,7 @@ function UnavailableCard({ entry }: { entry: Extract<RegisterEntry, { state: "un
   const locate = async () => {
     setError(null);
     try {
-      const folder = await engine.chooseFolder();
+      const folder = await engine.chooseFolder("locate");
       if (!folder) return;
       const register = await engine.locateRegister(entry.folder, folder);
       navigate({ screen: "register", registerId: register.id });

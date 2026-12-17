@@ -11,6 +11,8 @@ import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { useSubmit } from "../ui/useSubmit";
 import { FolderPicker } from "./FolderPicker";
 
+type CheckedInvite = InviteDetails & { checkId: number };
+
 export function JoinRegister() {
   const { details, check, discard, joining, join } = useInvite(null);
   const [folder, setFolder] = useState<string | null>(null);
@@ -51,7 +53,12 @@ export function JoinRegister() {
           <div className="step plain">
             <h2>Choose a folder on this computer</h2>
             <p className="muted">Shared projects will be downloaded into this folder.</p>
-            <FolderPicker folder={folder} onChange={setFolder} disabled={joining.working} />
+            <FolderPicker
+              target={{ join: checked.checkId }}
+              folder={folder}
+              onChange={setFolder}
+              disabled={joining.working}
+            />
           </div>
         </JoinStep>
       )}
@@ -70,9 +77,9 @@ export function JoinFrame({
 }: {
   title: string;
   lead: ReactNode;
-  details: InviteDetails | null;
+  details: CheckedInvite | null;
   check: CheckInvite;
-  children: (details: InviteDetails) => ReactNode;
+  children: (details: CheckedInvite) => ReactNode;
 }) {
   return (
     <>
@@ -149,7 +156,7 @@ export function useInvite(rejoinFolder: string | null) {
   const engine = useEngine();
   const tasks = useTasks();
   const joining = useSubmit();
-  const [details, setDetails] = useState<(InviteDetails & { checkId: number }) | null>(null);
+  const [details, setDetails] = useState<CheckedInvite | null>(null);
   const active = useRef<{ id?: number } | null>(null);
 
   const forget = useCallback(() => {

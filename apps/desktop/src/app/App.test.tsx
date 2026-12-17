@@ -657,6 +657,7 @@ describe("App", () => {
     const { engine, user } = renderApp("#/create");
     const checkSetupCode = vi.spyOn(engine, "checkSetupCode");
     const createRegister = vi.spyOn(engine, "createRegister");
+    const choose = vi.spyOn(engine, "chooseFolder");
     await user.click(await screen.findByRole("button", { name: "Start" }));
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Open Google Cloud" }));
@@ -679,7 +680,9 @@ describe("App", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Create register" }));
     expect(await screen.findByRole("heading", { name: "Tide Pool" })).toBeInTheDocument();
-    expect(createRegister).toHaveBeenCalledWith({
+    const input = createRegister.mock.calls[0]?.[0];
+    expect(choose).toHaveBeenCalledWith({ create: input?.attemptId });
+    expect(input).toMatchObject({
       name: "Tide Pool",
       myName: "Mia",
       folder: "/Users/mia/Projects/Register",
@@ -689,14 +692,18 @@ describe("App", () => {
 
   it("drops the command and checked storage when switching providers", async () => {
     const { user, engine } = renderApp("#/create");
+    const forget = vi.spyOn(engine, "forgetSetupCode");
     await setupStep(user, "Google Cloud");
     await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
     await user.click(screen.getByRole("button", { name: "Check the code" }));
     await screen.findByText("The setup code works.");
     await backToProviders(user);
     await user.click(screen.getByRole("radio", { name: /Amazon Web Services/ }));
+    const attemptId = forget.mock.calls[0]?.[0];
+    if (attemptId === undefined) throw new Error("The setup check was kept");
     await expect(
       engine.createRegister({
+        attemptId,
         name: "Band",
         myName: "Mia",
         folder: "/Band",
@@ -754,6 +761,37 @@ describe("App", () => {
     await response.release();
     expect(screen.getByLabelText("Setup code")).toHaveValue("");
     expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  });
+
+  it("lists a register created after Back without leaving the next setup", async () => {
+    const { user, engine } = renderApp("#/create");
+    const response = delayReply();
+    const create = engine.createRegister.bind(engine);
+    vi.spyOn(engine, "createRegister").mockImplementationOnce(async (input) => {
+      const result = await create(input);
+      await response.pending;
+      return result;
+    });
+
+    await setupStep(user, "Google Cloud");
+    await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.type(screen.getByLabelText("Register name"), "Tide Pool");
+    await user.type(screen.getByLabelText("Your name"), "Mia");
+    await user.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await user.click(await screen.findByRole("button", { name: "Create register" }));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    await screen.findByRole("link", { name: "Tide Pool" });
+    await user.click(screen.getByRole("link", { name: /Create a register/ }));
+    await setupStep(user, "Google Cloud");
+    await user.type(screen.getByLabelText("Setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await screen.findByText("The setup code works.");
+    await response.release();
+
+    expect(screen.getByText("The setup code works.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/create");
   });
 
   it("creates a trial register without checking a setup code", async () => {
@@ -920,9 +958,43 @@ describe("App", () => {
 
     const folder = "/Users/mia/Registers/Tour Mixes";
     expect(check).toHaveBeenCalledWith(folder, "register-setup1-abcdefghijklmnopqrstuvwxyz");
-    expect(replace).toHaveBeenCalledWith(folder);
+    expect(replace).toHaveBeenCalledWith(expect.any(Number), folder);
     expect(await screen.findByRole("heading", { name: "Tour Mixes" })).toBeInTheDocument();
     expect(screen.queryByLabelText("New setup code")).not.toBeInTheDocument();
+  });
+
+  it("retries saving owner access with the same checked code", async () => {
+    const { user, engine } = renderApp("#/");
+    const check = vi.spyOn(engine, "checkOwnerSetupCode");
+    const replace = vi
+      .spyOn(engine, "replaceOwnerAccess")
+      .mockRejectedValueOnce(new EngineError("offline", "Try later."));
+    await user.click(await screen.findByRole("link", { name: "Replace owner access…" }));
+    await user.type(await screen.findByLabelText("New setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Replace owner access" }));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByRole("heading", { name: "Tour Mixes" });
+    expect(check).toHaveBeenCalledOnce();
+    expect(replace.mock.calls[1]).toEqual(replace.mock.calls[0]);
+  });
+
+  it("drops a replacement check returned after Back before saving access", async () => {
+    const { user, engine } = renderApp("#/");
+    const response = delayReply();
+    vi.spyOn(engine, "checkOwnerSetupCode").mockImplementationOnce(async () => {
+      await response.pending;
+      return 42;
+    });
+    const forget = vi.spyOn(engine, "forgetSetupCode");
+    const replace = vi.spyOn(engine, "replaceOwnerAccess");
+    await user.click(await screen.findByRole("link", { name: "Replace owner access…" }));
+    await user.type(await screen.findByLabelText("New setup code"), previewGoogleCode);
+    await user.click(screen.getByRole("button", { name: "Replace owner access" }));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    await screen.findByRole("link", { name: "Harbour Lane Studio" });
+    await response.release();
+    expect(forget).toHaveBeenCalledWith(42);
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("replaces owner access with the steps of the register’s own provider", async () => {

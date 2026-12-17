@@ -13,10 +13,11 @@ import type {
 import { EngineError } from "../engine/types";
 import { providerName } from "../format";
 import { Notice, errorMessage } from "../ui/ui";
-import { Choices } from "./OpenOwnRegister";
+import { Choices } from "./Choices";
 import { NoCodeInTrial, OwnerAccessSteps } from "./OwnerAccessSteps";
 import { SetupCodeField } from "./SetupCodeField";
 import { setupWords } from "./setupProviders";
+import { useSetupAttempt } from "./useSetupAttempt";
 
 export function WhenToReplace() {
   return (
@@ -44,7 +45,7 @@ export function ReplaceOwnerAccess({
   const { trial } = useAppInfo();
   const [steps, setSteps] = useState<StorageSetup | null>(null);
   const [chosen, setChosen] = useState<OwnerAccessMode | null>(null);
-  const replacing = useReplace(folder, trial, onReplaced);
+  const replacing = useReplace(folder, onReplaced);
   const { setError } = replacing;
   const amazon = steps?.provider === "amazon";
   const mode = amazon ? chosen : "replace-all";
@@ -99,53 +100,55 @@ export function ReplaceOwnerAccess({
 
 function useReplace(
   folder: string,
-  trial: boolean,
   onReplaced: ((replaced: OwnerAccessReplaced) => void) | undefined,
 ) {
   const engine = useEngine();
   const [code, setCode] = useState("");
-  const [kept, setKept] = useState(false);
+  const { check, checked, discard, finish } = useSetupAttempt<{ attemptId: number }>();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<OwnerAccessReplaced | null>(null);
-
-  // The engine holds a checked code until the access is replaced; leaving lets go of it.
-  useEffect(
-    () => () => {
-      if (!trial) void engine.forgetSetupCode();
-    },
-    [engine, trial],
-  );
 
   const replace = async () => {
     setWorking(true);
     setError(null);
     try {
-      if (!trial && !kept) {
-        await engine.checkOwnerSetupCode(folder, code);
-        setCode("");
-        setKept(true);
-      }
-      const replaced = await engine.replaceOwnerAccess(folder);
+      const attempt =
+        checked ??
+        (await check(async () => ({
+          attemptId: await engine.checkOwnerSetupCode(folder, code),
+        })));
+      if (!attempt) return;
+      setCode("");
+      const replaced = await engine.replaceOwnerAccess(attempt.attemptId, folder);
+      if (!finish(attempt.attemptId)) return;
       setDone(replaced);
       onReplaced?.(replaced);
     } catch (caught) {
       setError(caught);
-      if (!(caught instanceof EngineError && tryAgain.has(caught.kind))) {
-        setKept(false);
-      }
+      if (!(caught instanceof EngineError && tryAgain.has(caught.kind))) discard();
     } finally {
       setWorking(false);
     }
   };
 
   const anotherCode = () => {
-    void engine.forgetSetupCode();
-    setKept(false);
+    discard();
+    setCode("");
     setError(null);
   };
 
-  return { code, setCode, kept, working, error, setError, done, replace, anotherCode };
+  return {
+    code,
+    setCode,
+    kept: checked !== null,
+    working,
+    error,
+    setError,
+    done,
+    replace,
+    anotherCode,
+  };
 }
 
 function Replaced({ done }: { done: OwnerAccessReplaced }) {

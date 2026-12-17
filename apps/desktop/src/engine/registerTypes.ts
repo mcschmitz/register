@@ -52,6 +52,7 @@ export interface InviteDetails {
 
 /** Where a checked setup code leads. The engine keeps the code for `createRegister`. */
 export interface SetupDetails {
+  attemptId: number;
   storage: Storage & { provider: SetupProvider };
 }
 
@@ -101,7 +102,10 @@ export interface OwnerAccessReplaced {
   membersConfirmed: boolean;
 }
 
+export type FolderFor = { create: number } | { join: number } | { open: number } | "locate";
+
 export interface CreateRegisterInput {
+  attemptId: number;
   name: string;
   myName: string;
   folder: string;

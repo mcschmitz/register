@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use register_core::engine::{
     self, Ended, Error, Identity, KnownIdentity, Member, MemberId, MemberRights, OwnedRegister,
@@ -7,7 +7,7 @@ use register_core::engine::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Registers, State, lock};
+use super::{PickedFolder, Registers, State, lock};
 use crate::problem::Problem;
 
 /// After the owner's access was replaced.
@@ -56,6 +56,7 @@ pub enum IdentityChoice {
 #[derive(Default)]
 pub(super) struct OwnerCheck {
     id: u64,
+    pub(super) picked: PickedFolder,
     pending: Option<OwnerSetup>,
     checked: Option<(OwnerSetup, OwnedRegister)>,
 }
@@ -63,12 +64,13 @@ pub(super) struct OwnerCheck {
 impl OwnerCheck {
     fn reset(&mut self) {
         self.id += 1;
+        self.picked = PickedFolder::default();
         self.pending = None;
         self.checked = None;
     }
 
-    fn require(&mut self, id: u64) -> Result<&mut Self, Problem> {
-        if self.id != id {
+    pub(super) fn require(&mut self, id: u64) -> Result<&mut Self, Problem> {
+        if id == 0 || self.id != id {
             return Err(check_again());
         }
         Ok(self)
@@ -82,33 +84,91 @@ fn check_again() -> Problem {
     )
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupDetails {
+    pub attempt_id: u64,
+    pub storage: Storage,
+}
+
+#[derive(Default)]
+pub(super) struct Setups {
+    next_id: u64,
+    creation: Option<Creation>,
+    replacement: Option<Replacement>,
+}
+
+pub(super) struct Creation {
+    id: u64,
+    setup: OwnerSetup,
+    pub(super) picked: PickedFolder,
+}
+
+struct Replacement {
+    id: u64,
+    setup: OwnerSetup,
+    folder: PathBuf,
+    register: RegisterId,
+}
+
+impl Setups {
+    pub(super) fn creation(&mut self, id: u64) -> Result<&mut Creation, Problem> {
+        self.creation
+            .as_mut()
+            .filter(|attempt| attempt.id == id)
+            .ok_or_else(|| {
+                Problem::new(
+                    "setup-code-invalid",
+                    "Paste the setup code again, then check it.",
+                )
+            })
+    }
+}
+
 impl Registers {
-    /// Where a setup code leads. The setup is kept for [`Self::create`] until the next check.
+    fn setup(&self, code: &str) -> Result<OwnerSetup, Problem> {
+        match (self.trial, code.is_empty()) {
+            (true, true) => Ok(local::setup()),
+            (true, false) => Err(Problem::trial_only()),
+            (false, _) => Ok(OwnerSetup::parse(code).map_err(Error::from)?),
+        }
+    }
+
     pub fn check_setup_code(
         &self,
         code: &str,
-        provider: StorageProvider,
-    ) -> Result<Storage, Problem> {
-        let mut checked = lock(&self.setup);
-        *checked = None;
-        if self.trial {
-            return Err(Problem::trial_only());
-        }
-        let setup = OwnerSetup::parse(code).map_err(Error::from)?;
+        provider: Option<StorageProvider>,
+    ) -> Result<SetupDetails, Problem> {
+        let mut attempts = lock(&self.setups);
+        attempts.creation = None;
+        let setup = self.setup(code)?;
         let storage = Storage::of(&setup.location);
-        if storage.provider != provider {
-            return Err(Problem::new(
-                "setup-code-invalid",
-                format!("Paste the setup code from {}.", provider.plain_name()),
-            ));
+        if !self.trial {
+            let provider = provider.ok_or_else(check_again)?;
+            if storage.provider != provider {
+                return Err(Problem::new(
+                    "setup-code-invalid",
+                    format!("Paste the setup code from {}.", provider.plain_name()),
+                ));
+            }
         }
-        *checked = Some(setup);
-        Ok(storage)
+        attempts.next_id += 1;
+        let attempt_id = attempts.next_id;
+        attempts.creation = Some(Creation {
+            id: attempt_id,
+            setup,
+            picked: PickedFolder::default(),
+        });
+        Ok(SetupDetails {
+            attempt_id,
+            storage,
+        })
     }
 
-    pub fn forget_setup_code(&self) {
-        *lock(&self.setup) = None;
-        *lock(&self.replacement) = None;
+    pub fn forget_setup_code(&self, id: u64) {
+        let mut attempts = lock(&self.setups);
+        attempts.creation.take_if(|attempt| attempt.id == id);
+        attempts.replacement.take_if(|attempt| attempt.id == id);
     }
 
     /// How to get a setup code for a register the owner has on another computer, or had on a
@@ -177,7 +237,12 @@ impl Registers {
         me: IdentityChoice,
         folder: &Path,
     ) -> Result<OwnerAccessReplaced, Problem> {
-        let folder = self.new_register_folder(folder)?;
+        let _saving = self.saving.lock().await;
+        let picked = lock(&self.owned)
+            .require(check_id)?
+            .picked
+            .require(folder)?;
+        let folder = self.new_register_folder(picked)?;
         let (setup, owned) = lock(&self.owned)
             .require(check_id)?
             .checked
@@ -234,40 +299,41 @@ impl Registers {
         Ok(self.engine.owner_access_setup(&folder, mode, computer)?)
     }
 
-    /// Keeps a setup code for [`Self::replace_owner_access`] in `folder` until the next check.
-    pub fn check_owner_setup_code(&self, folder: &Path, code: &str) -> Result<(), Problem> {
-        *lock(&self.replacement) = None;
+    pub fn check_owner_setup_code(&self, folder: &Path, code: &str) -> Result<u64, Problem> {
+        let mut attempts = lock(&self.setups);
+        attempts.replacement = None;
         let folder = self.listed(folder)?;
-        if self.trial {
-            return Err(Problem::trial_only());
-        }
-        let setup = OwnerSetup::parse(code).map_err(Error::from)?;
-        *lock(&self.replacement) = Some((folder, setup));
-        Ok(())
+        let register = engine::register_in(&folder)?;
+        let setup = self.setup(code)?;
+        attempts.next_id += 1;
+        let id = attempts.next_id;
+        attempts.replacement = Some(Replacement {
+            id,
+            setup,
+            folder,
+            register,
+        });
+        Ok(id)
     }
 
-    /// Makes the setup code last checked for `folder` this computer's owner access to its
-    /// register, and opens the register with it; a trial needs no code. The code is kept when
-    /// this fails, to try again.
     pub async fn replace_owner_access(
         &self,
+        id: u64,
         folder: &Path,
     ) -> Result<OwnerAccessReplaced, Problem> {
+        let _saving = self.saving.lock().await;
         let folder = self.listed(folder)?;
-        let setup = match self.trial {
-            true => local::setup(),
-            false => match &*lock(&self.replacement) {
-                Some((checked, setup)) if *checked == folder => setup.clone(),
-                _ => {
-                    return Err(Problem::new(
-                        "setup-code-invalid",
-                        "Paste the new setup code again.",
-                    ));
-                }
-            },
-        };
+        let register = engine::register_in(&folder)?;
+        let setup = lock(&self.setups)
+            .replacement
+            .as_ref()
+            .filter(|attempt| {
+                attempt.id == id && attempt.folder == folder && attempt.register == register
+            })
+            .map(|attempt| attempt.setup.clone())
+            .ok_or_else(|| Problem::new("setup-code-invalid", "Paste the new setup code again."))?;
         let replaced = self.engine.replace_owner_access(&folder, &setup).await?;
-        *lock(&self.replacement) = None;
+        self.forget_setup_code(id);
         let members_confirmed = replaced.member_rights == MemberRights::Confirmed;
         let info = self.reopened(&folder, replaced.register);
         Ok(OwnerAccessReplaced {
@@ -279,28 +345,25 @@ impl Registers {
         })
     }
 
-    /// Creates a register in the storage of the setup code last checked; a trial needs none.
     pub async fn create(
         &self,
+        id: u64,
         name: &str,
         my_name: &str,
         folder: &Path,
         trash_retention: TrashRetention,
     ) -> Result<RegisterInfo, Problem> {
-        let folder = self.new_register_folder(folder)?;
-        let setup = match self.trial {
-            true => local::setup(),
-            false => lock(&self.setup).clone().ok_or_else(|| {
-                Problem::new(
-                    "setup-code-invalid",
-                    "Paste the setup code again, then check it.",
-                )
-            })?,
+        let _saving = self.saving.lock().await;
+        let (setup, picked) = {
+            let mut attempts = lock(&self.setups);
+            let attempt = attempts.creation(id)?;
+            (attempt.setup.clone(), attempt.picked.require(folder)?)
         };
+        let folder = self.new_register_folder(picked)?;
         let register = (self.engine)
             .create_register(&setup, name, my_name, &folder)
             .await?;
-        *lock(&self.setup) = None;
+        self.forget_setup_code(id);
         // The register exists either way; if this fails it keeps the default, which the owner
         // sees and can change in its settings.
         if trash_retention != TrashRetention::DEFAULT {

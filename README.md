@@ -85,7 +85,8 @@ You are the owner: the projects are kept in your own account and you invite the 
    Web Services. Setup takes about ten minutes. You need an account with a payment method
    (on the paid plan at Amazon). Follow the prompts and keep the setup window open until
    you copy the code. If you switch providers, check a new code from the one you chose.
-2. Name the register and choose a folder on your computer for it.
+2. Name the register and choose a folder on your computer for it. If you leave while Register
+   is creating it, look for it in your list of registers when it finishes.
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 

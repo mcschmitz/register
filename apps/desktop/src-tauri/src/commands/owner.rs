@@ -46,16 +46,17 @@ pub fn check_owner_setup_code(
     registers: State<'_, Registers>,
     folder: PathBuf,
     setup_code: String,
-) -> Answer<()> {
+) -> Answer<u64> {
     registers.check_owner_setup_code(&folder, &setup_code)
 }
 
 #[tauri::command]
 pub async fn replace_owner_access(
     registers: State<'_, Registers>,
+    attempt_id: u64,
     folder: PathBuf,
 ) -> Answer<OwnerAccessReplaced> {
-    registers.replace_owner_access(&folder).await
+    registers.replace_owner_access(attempt_id, &folder).await
 }
 
 /// For an owner opening a register they own on this computer: opens the provider's page and

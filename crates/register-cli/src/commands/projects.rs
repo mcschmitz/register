@@ -99,11 +99,10 @@ pub(super) async fn download(
         .await
     {
         Err(Error::FolderNotEmpty(folder)) => {
-            return Err(Failure(format!(
-                "there is already a folder {folder:?} with other files in it; compare \
-                 it with the shared version with `register compare {project:?}`, or \
-                 rename it"
-            )));
+            return Err(Failure::FolderNotEmpty {
+                folder,
+                project: project.to_owned(),
+            });
         }
         applied => applied?,
     };

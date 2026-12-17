@@ -18,21 +18,37 @@ use crate::args::{Cli, Command};
 use crate::out::Out;
 use crate::text::problem_text;
 
-struct Failure(String);
+enum Failure {
+    Engine(Error),
+    Input(std::io::Error),
+    FolderNotEmpty { folder: String, project: String },
+    Command(String),
+}
 
-impl From<Error> for Failure {
-    fn from(error: Error) -> Self {
-        let mut lines = vec![error.to_string()];
-        if let Error::BlockedByFiles(problems) = &error {
-            lines.extend(problems.iter().map(problem_text));
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Self::Engine(error) => {
+                let mut lines = vec![error.to_string()];
+                if let Error::BlockedByFiles(problems) = &error {
+                    lines.extend(problems.iter().map(problem_text));
+                }
+                lines.join("\n")
+            }
+            Self::Input(error) => format!("could not read the input: {error}"),
+            Self::FolderNotEmpty { folder, project } => format!(
+                "there is already a folder {folder:?} with other files in it; compare \
+                 it with the shared version with `register compare {project:?}`, or \
+                 rename it"
+            ),
+            Self::Command(message) => message,
         }
-        Self(lines.join("\n"))
     }
 }
 
-impl From<std::io::Error> for Failure {
-    fn from(error: std::io::Error) -> Self {
-        Self(format!("could not read the input: {error}"))
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::Engine(error)
     }
 }
 
@@ -50,7 +66,9 @@ impl Input<'_> {
             eprintln!("Paste the {what}, then press Ctrl-D:");
         }
         let mut text = String::new();
-        self.stdin.read_to_string(&mut text)?;
+        self.stdin
+            .read_to_string(&mut text)
+            .map_err(Failure::Input)?;
         Ok(Secret::new(text))
     }
 }
@@ -84,7 +102,8 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(&cli).await {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Failure(message)) => {
+        Err(error) => {
+            let message = error.message();
             if cli.json {
                 println!("{}", json!({ "error": message }));
             } else {

@@ -3,21 +3,23 @@ mod bucket;
 #[path = "../../../register-core/tests/contract/mod.rs"]
 mod contract;
 mod google;
+mod poll;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use clap::Parser;
 use register_core::engine::{
     Cloud, Credential, Engine, Error, InviteError, Keychain, MemoryKeychain, OwnerSetup, Provider,
     Secret, SetupCodeError, Storage, StorageProvider, local, register_in,
 };
+use register_core::model::RegisterRecord;
 use register_core::provision::ProvisionError;
 use register_core::store::{StoreError, keys};
 use serde_json::Value;
 
+use self::poll::{Check, eventually};
 use crate::args::Cli;
 use crate::out::Out;
 use crate::{Failure, Input, commands};
@@ -79,10 +81,19 @@ impl Computer {
         Ok(out.into_result())
     }
 
+    async fn check(&self, what: &'static str, seconds: u64, mut check: impl AsyncFnMut() -> Check) {
+        let seconds = if self.local { 10 } else { seconds };
+        eventually(what, seconds, async || match check().await {
+            Check::Retry(reason) if self.local => Check::Failed(reason),
+            result => result,
+        })
+        .await;
+    }
+
     async fn ok(&self, args: &[&str]) -> Value {
-        self.run(args, "").await.unwrap_or_else(|Failure(message)| {
+        self.run(args, "").await.unwrap_or_else(|error| {
             eprintln!("Command failed: {}", args[0]);
-            if message == Error::AccessDenied.to_string() {
+            if matches!(error, Failure::Engine(Error::AccessDenied)) {
                 eprintln!("Storage refused access");
             }
             panic!()
@@ -102,7 +113,9 @@ async fn owner_commands_read_the_supplied_setup_code() {
         let result = owner.run(args, "register-setup999-").await;
         assert!(matches!(
             result,
-            Err(Failure(message)) if message == SetupCodeError::NewerVersion.to_string()
+            Err(Failure::Engine(Error::SetupCode(
+                SetupCodeError::NewerVersion
+            )))
         ));
     }
 }
@@ -136,22 +149,13 @@ async fn join_again_takes_a_passphrase_per_invocation() {
     assert!(result.is_ok_and(|info| info["me"]["name"] == "Sam"));
     assert!(matches!(
         member.run(&["join-again"], next.expose()).await,
-        Err(Failure(message)) if message == InviteError::PassphraseRequired.to_string()
+        Err(Failure::Engine(Error::InviteCode(
+            InviteError::PassphraseRequired
+        )))
     ));
 }
 
-async fn eventually(what: &str, seconds: u64, mut check: impl AsyncFnMut() -> bool) {
-    eprintln!("Checking {what}");
-    tokio::time::timeout(Duration::from_secs(seconds), async {
-        while !check().await {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out checking {what}"));
-}
-
-async fn share(owner: &Computer, member: &Computer) {
+async fn share(owner: &Computer, member: &Computer, amazon: bool) {
     let song = owner.folder.join("Song");
     fs::create_dir(&song).unwrap();
     let mine = song.join("take.wav");
@@ -159,17 +163,13 @@ async fn share(owner: &Computer, member: &Computer) {
     fs::write(&mine, b"first").unwrap();
     owner.ok(&["add", "Song", "-m", "First take"]).await;
     // Joining reads one object. Listing the owner's project needs a separate permission.
-    eventually(
-        "the shared project in the new member's list",
-        if member.local { 10 } else { 600 },
-        async || {
-            member
-                .run(&["list"], "")
-                .await
-                .is_ok_and(|list| list["projects"][0]["name"] == "Song")
-        },
-    )
-    .await;
+    member
+        .check(
+            "the shared project in the new member's list",
+            600,
+            async || poll::projects(member.run(&["list"], "").await, amazon),
+        )
+        .await;
     member.ok(&["download", "Song"]).await;
     assert_eq!(fs::read(&theirs).unwrap(), b"first");
 
@@ -178,7 +178,7 @@ async fn share(owner: &Computer, member: &Computer) {
     member.ok(&["share", "Song", "-m", "Second take"]).await;
     assert!(matches!(
         owner.run(&["share", "Song", "-m", "My take"], "").await,
-        Err(Failure(message)) if message == Error::NewerVersionExists.to_string()
+        Err(Failure::Engine(Error::NewerVersionExists))
     ));
     let preview = owner.ok(&["update", "Song", "--preview"]).await;
     let clash = &preview["conflicts"][0];
@@ -223,34 +223,24 @@ async fn scenario(home: &Path, provider: Arc<dyn Provider>, cloud: Option<(&Owne
         .await;
     let input = Secret::new(fs::read_to_string(&file).unwrap());
     fs::remove_file(file).unwrap();
-    eventually(
-        "the new member's access",
-        if cloud.is_some() { 600 } else { 10 },
-        async || {
-            member
-                .run(&["join", member.path()], input.expose())
-                .await
-                .is_ok()
-        },
-    )
-    .await;
+    member
+        .check("the new member's access", 600, async || {
+            poll::join(member.run(&["join", member.path()], input.expose()).await)
+        })
+        .await;
     let joined = member.ok(&["info"]).await;
     assert_eq!(joined["isOwner"], false);
-    let id = joined["me"]["id"].as_str().unwrap();
+    let id = serde_json::from_value(joined["me"]["id"].clone()).unwrap();
     let credential = member.credential();
-    eventually("the invited member's name and ID", 60, async || {
-        owner
-            .ok(&["members"])
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["id"] == id && m["name"] == "Alex")
-    })
-    .await;
+    owner
+        .check("the invited member's name and ID", 60, async || {
+            poll::members(owner.run(&["members"], "").await, id, true)
+        })
+        .await;
 
     eprintln!("Sharing and resolving two edits to the same file");
-    share(&owner, &member).await;
+    let amazon = cloud.is_some() && matches!(credential, Credential::S3AccessKey { .. });
+    share(&owner, &member, amazon).await;
     if let Some((setup, _)) = cloud {
         eprintln!("Checking that members cannot read settings or manage access");
         let as_member = Cloud.provisioner(&setup.location, &credential).unwrap();
@@ -284,31 +274,36 @@ async fn scenario(home: &Path, provider: Arc<dyn Provider>, cloud: Option<(&Owne
     }
 
     eprintln!("Revoking the member");
-    owner.ok(&["revoke", id]).await;
+    owner.ok(&["revoke", &id.to_string()]).await;
     if let Some((setup, _)) = cloud
-        && matches!(credential, Credential::S3AccessKey { .. })
+        && amazon
     {
         // A new CLI invocation opens a fresh connection. S3 list errors lose their HTTP
         // status in object_store, so require a specific refusal when reading the register too.
         eventually("Amazon refusing the removed member", 60, async || {
             let files = bucket::store(setup, &credential, "band");
-            matches!(
-                files.read_json::<Value>(&keys::register()).await,
-                Err(StoreError::PermissionDenied(_))
-            ) && member.run(&["list"], "").await.is_err()
+            match files.read_json::<RegisterRecord>(&keys::register()).await {
+                Err(StoreError::PermissionDenied(_)) => {}
+                Ok(_) => return Check::Retry("read still allowed"),
+                Err(StoreError::Unreachable(_)) => return Check::Retry("offline"),
+                Err(_) => return Check::Failed("unexpected read failure"),
+            }
+            match member.run(&["list"], "").await {
+                Err(Failure::Engine(Error::AccessDenied | Error::StorageFailed)) => Check::Ready,
+                Ok(list) if list["projects"][0]["name"] == "Song" => {
+                    Check::Retry("list still allowed")
+                }
+                Ok(_) => Check::Failed("unexpected project list"),
+                Err(error) => Check::command_error(error),
+            }
         })
         .await;
     }
-    eventually("removal from the provider's member list", 120, async || {
-        owner
-            .ok(&["members"])
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|m| m["id"] != id)
-    })
-    .await;
+    owner
+        .check("removal from the provider's member list", 120, async || {
+            poll::members(owner.run(&["members"], "").await, id, false)
+        })
+        .await;
     if let Credential::GcsServiceAccountKey(key) = &credential {
         google::certificate(key, false).await;
     }

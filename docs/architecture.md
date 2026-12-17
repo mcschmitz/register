@@ -848,7 +848,12 @@ without a plan record, and warns and goes ahead when the plan cannot be read. It
 region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
 one owner computer with its key, and prints a setup code. A run that stops before its code is
 printed, including when CloudShell's window closes (it ignores SIGPIPE and turns HUP, INT and
-TERM into an exit), removes what it made, so no key is left that nobody holds. It makes the key in
+TERM into an exit), tries to remove what it made. While creating a bucket, policy, group or
+owner user, the script defers that exit until it has recorded a successful creation. Cleanup
+uses only those records, never every identity under the same path. A failed or unanswered
+creation is left alone. In Northern Virginia, where S3 can report success for a bucket the
+account already owns, the script checks the account's bucket names first and skips any match.
+That check and creation are separate requests. It makes the key in
 a plain command rather than inside `$(...)`, since the shell holds a trap until a plain command
 ends but may run it while reading a command substitution, and the clean-up would then miss a
 key made after it looked.
@@ -1031,8 +1036,8 @@ for pushes to `development` and `main`. Every pull request and every push to tho
 the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
 The full checks on Linux, macOS and Windows count passing offline setup tests for Amazon,
 Google and releases and fail if any group has none. The scripts run in temporary folders
-against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup test,
-which sends SIGHUP.
+against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup tests,
+which send SIGHUP during bucket, user and key creation.
 The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
 It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).

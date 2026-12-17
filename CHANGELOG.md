@@ -32,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   computers no longer deletes keys.
 - When you open a register you own or replace owner access, Register now catches missing
   permission to save or read people's names or find their keys on Amazon Web Services.
+- Closing the Amazon setup window during creation could leave empty storage or an unfinished
+  computer behind. Setup now tries to remove only what it made before the window closed.
 
 ## [0.3.0] - 2026-12-17
 

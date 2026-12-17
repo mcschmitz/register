@@ -83,7 +83,7 @@ You are the owner: the projects are kept in your own account and you invite the 
    Web Services. It walks you through setting up storage there: you copy one command into a page
    of theirs and paste one code back. It takes about ten minutes and needs an account with a
    payment method (at Amazon, on the paid plan). If you switch providers during setup, check
-   the code from the provider you chose last.
+   the code from the provider you chose last. Keep the window open until you copy the code.
 2. Name the register and choose a folder on your computer for it.
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.

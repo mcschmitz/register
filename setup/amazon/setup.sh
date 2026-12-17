@@ -153,8 +153,7 @@ add_device() { # add_device BUCKET REGION
   local bucket=$1 region=$2 device key_id secret tags=()
   device=$(random_name 10)
   [[ -n "$name" ]] && tags=(--tags "Key=register-name,Value=$name")
-  aws iam create-user --user-name "o-$device" --path "/$bucket/owners/" "${tags[@]+"${tags[@]}"}" >/dev/null
-  made_user="o-$device"
+  create made_user "o-$device" iam create-user --user-name "o-$device" --path "/$bucket/owners/" "${tags[@]+"${tags[@]}"}"
   aws iam add-user-to-group --user-name "o-$device" --group-name "$bucket-owners"
   [[ -n "$work" ]] || work=$(mktemp -d)
   # Not in $(...): the shell runs a trap only after a plain command ends, so a run stopped here
@@ -232,40 +231,61 @@ owner_storage() { # owner_storage BUCKET-OR-EMPTY CONFIRMATION
 work=""
 made_bucket=""
 made_user=""
+member_policy=""
+owner_policy=""
+member_group=""
+owner_group=""
 finished=false
+creating=false
+pending=""
+
+interrupt() {
+  if $creating; then pending=$1; else exit "$1"; fi
+}
+
+# Bash can run a pending trap as soon as aws returns, before the next assignment.
+create() { # create VARIABLE NAME SERVICE OPERATION ...
+  local variable=$1 resource=$2 status=0
+  shift 2
+  creating=true
+  aws "$@" >/dev/null || status=$?
+  if [[ $status == 0 ]]; then printf -v "$variable" '%s' "$resource"; fi
+  creating=false
+  [[ -z "$pending" ]] || exit "$pending"
+  return "$status"
+}
+
+remove_group_and_policy() {
+  if [[ -n "$1" ]]; then
+    aws iam detach-group-policy --group-name "$1" --policy-arn "$2"
+    aws iam delete-group --group-name "$1"
+  fi
+  if [[ -n "$2" ]]; then aws iam delete-policy --policy-arn "$2"; fi
+}
+
 # A run that stops before its setup code is printed removes what it made, so no key is left that
 # nobody holds.
 undo() {
-  local status=$? user group policy
+  local status=$?
   set +e
   trap - EXIT
+  trap '' HUP INT TERM
   if ! $finished && [[ -n "$made_bucket$made_user" ]]; then
     printf '\n%s\n' "Stopped before the end. Removing what it made ..." >&2
+    if [[ -n "$made_user" ]]; then remove_user "$made_user" >/dev/null 2>&1; fi
     if [[ -n "$made_bucket" ]]; then
-      for user in $(aws iam list-users --path-prefix "/$made_bucket/" --query 'Users[].UserName' --output text 2>/dev/null); do
-        remove_user "$user" >/dev/null 2>&1
-      done
-      for group in "$made_bucket-members" "$made_bucket-owners"; do
-        for policy in $(aws iam list-attached-group-policies --group-name "$group" --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
-          aws iam detach-group-policy --group-name "$group" --policy-arn "$policy" >/dev/null 2>&1
-        done
-        aws iam delete-group --group-name "$group" >/dev/null 2>&1
-      done
-      for policy in $(aws iam list-policies --scope Local --path-prefix "/$made_bucket/" --query 'Policies[].Arn' --output text 2>/dev/null); do
-        aws iam delete-policy --policy-arn "$policy" >/dev/null 2>&1
-      done
+      remove_group_and_policy "$member_group" "$member_policy" >/dev/null 2>&1
+      remove_group_and_policy "$owner_group" "$owner_policy" >/dev/null 2>&1
       aws s3api delete-bucket --bucket "$made_bucket" --region "$region" >/dev/null 2>&1
-    else
-      remove_user "$made_user" >/dev/null 2>&1
     fi
   fi
   [[ -z "$work" ]] || rm -rf "$work"
   exit "$status"
 }
 trap undo EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'interrupt 129' HUP
+trap 'interrupt 130' INT
+trap 'interrupt 143' TERM
 
 if [[ "${1:-}" == --add-device ]]; then
   owner_storage "${2:-}" ""
@@ -322,15 +342,21 @@ work=$(mktemp -d)
 bucket=""
 
 say "Creating storage in $region ..."
-for attempt in 1 2 3; do
+for _ in 1 2 3; do
   bucket="register-$(random_name 12)"
   location=()
-  [[ "$region" != us-east-1 ]] && location=(--create-bucket-configuration "LocationConstraint=$region")
-  aws s3api create-bucket --bucket "$bucket" --region "$region" "${location[@]}" >/dev/null 2>&1 &&
-    { made_bucket=$bucket; break; }
-  bucket=""
-  [[ $attempt -lt 3 ]] || fail "The storage could not be made in $region. Run this again."
+  if [[ "$region" == us-east-1 ]]; then
+    # Here S3 also reports success for a bucket this account already owns.
+    owned=$(aws s3api list-buckets --query "Buckets[?Name=='$bucket'].Name" --output text) ||
+      fail "Could not check which storage you already own. Nothing was changed."
+    [[ -z "$owned" ]] || continue
+  else
+    location=(--create-bucket-configuration "LocationConstraint=$region")
+  fi
+  create made_bucket "$bucket" s3api create-bucket --bucket "$bucket" --region "$region" \
+    "${location[@]+"${location[@]}"}" 2>/dev/null && break
 done
+[[ -n "$made_bucket" ]] || fail "The storage could not be made in $region. Run this again."
 aws s3api put-public-access-block --bucket "$bucket" --region "$region" --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-ownership-controls --bucket "$bucket" --region "$region" \
@@ -404,12 +430,13 @@ for name, doc in [("member", member), ("owner", owner), ("bucket-policy", bucket
     with open(os.path.join(work, name + ".json"), "w") as f:
         json.dump(doc, f)
 PY
-member_policy=$(aws iam create-policy --policy-name "$bucket-member-files" --path "/$bucket/" \
-  --policy-document "file://$work/member.json" --query Policy.Arn --output text)
-owner_policy=$(aws iam create-policy --policy-name "$bucket-owner" --path "/$bucket/" \
-  --policy-document "file://$work/owner.json" --query Policy.Arn --output text)
-aws iam create-group --group-name "$bucket-members" --path "/$bucket/" >/dev/null
-aws iam create-group --group-name "$bucket-owners" --path "/$bucket/" >/dev/null
+policy_path="arn:aws:iam::$account:policy/$bucket"
+create member_policy "$policy_path/$bucket-member-files" iam create-policy --policy-name "$bucket-member-files" \
+  --path "/$bucket/" --policy-document "file://$work/member.json"
+create owner_policy "$policy_path/$bucket-owner" iam create-policy --policy-name "$bucket-owner" \
+  --path "/$bucket/" --policy-document "file://$work/owner.json"
+create member_group "$bucket-members" iam create-group --group-name "$bucket-members" --path "/$bucket/"
+create owner_group "$bucket-owners" iam create-group --group-name "$bucket-owners" --path "/$bucket/"
 aws iam attach-group-policy --group-name "$bucket-members" --policy-arn "$member_policy"
 aws iam attach-group-policy --group-name "$bucket-owners" --policy-arn "$owner_policy"
 aws s3api put-bucket-policy --bucket "$bucket" --region "$region" --policy "file://$work/bucket-policy.json"

@@ -20,6 +20,10 @@ months, or sooner once its credits are used up, and later deletes everything in 
 stops on such an account and says so. Upgrading costs nothing by itself. An account older than
 Amazon's two plans has no plan record and is fine.
 
+For Northern Virginia, setup first checks that the account doesn't already own storage with
+the chosen name. It stops if it cannot list the account's storage. If setup is interrupted,
+it tries to remove only what Amazon confirmed this run created.
+
 ## Owner access for more computers, and replacing it
 
 Every computer the owner works on has its own owner access: an IAM user in the register's owners

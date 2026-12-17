@@ -184,6 +184,9 @@ app shows it, as it does for Google Cloud.
   members and one for the owner's computers, and an owner key for this computer, which goes into
   the setup code. It stops before making anything on an account on Amazon's free plan, which
   Amazon closes after six months.
+- If the terminal closes before setup prints its code, the script tries to remove the storage
+  and owner access it just made. It keeps track of each successful step so it can leave
+  existing storage and computers alone.
 - Each of the owner's computers can have its own owner key. An owner key works with the files,
   adds and removes members, lists the owner's computers and can end any of them, itself
   included; it cannot make owner keys, change the bucket's settings or give anyone wider access.

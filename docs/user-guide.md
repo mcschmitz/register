@@ -95,6 +95,10 @@ Choose **Amazon Web Services** in the first step. The steps are the same, at Ama
   type the number of the place to keep your files. After a minute it shows a setup code that
   starts with `register-setup2-`.
 
+Keep the window open until you have copied the code. If it closes before the code appears,
+the command tries to remove what it just made. Run the setup again to get a new code.
+
+
 **What is different.** Files deleted or replaced in the storage can be brought back for 7 days.
 Amazon storage keeps no record of who changed which file: Register shows who shared each version,
 but if files are changed outside Register, nothing tells you by whom.

@@ -1,6 +1,27 @@
+import type {
+  CreateRegisterInput,
+  IdentityChoice,
+  InviteDetails,
+  OwnedDetails,
+  OwnerAccessMode,
+  OwnerAccessReplaced,
+  RegisterEntry,
+  RegisterInfo,
+  SetupDetails,
+  Storage,
+  StorageProvider,
+  StorageSetup,
+  TrashRetention,
+} from "../registerTypes";
+import { EngineError } from "../types";
+import { MockBase } from "./base";
+import { type MockRegister, daysAgo, file, hoursAgo, version } from "./model";
+import { ALEX, ME, history, project } from "./sampleData";
+
 const INVITED_REGISTER = "Spring Catalogue";
 const OWNED_REGISTER = "Riverside Sessions";
 
+export class MockRegisters extends MockBase {
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private ownerSetup: string | null = null;
@@ -375,6 +396,7 @@ const OWNED_REGISTER = "Riverside Sessions";
     this.changed(registerId);
     return retention;
   }
+}
 
 function emptyRegister(info: RegisterInfo): MockRegister {
   return {

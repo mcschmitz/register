@@ -1,3 +1,5 @@
+import type { Member } from "./memberTypes";
+
 export type RegisterId = string;
 
 export type StorageProvider = "google" | "amazon" | "azure";

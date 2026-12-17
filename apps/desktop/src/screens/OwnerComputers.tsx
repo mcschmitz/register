@@ -3,12 +3,9 @@ import { useState } from "react";
 import { navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useEngine, useLive } from "../engine/context";
-import {
-  EngineError,
-  type OwnerDevice,
-  type OwnerDevices,
-  type RegisterInfo,
-} from "../engine/types";
+import type { OwnerDevice, OwnerDevices } from "../engine/memberTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
+import { EngineError } from "../engine/types";
 import { formatDay, providerName } from "../format";
 import { Modal, Notice, Skeleton, errorMessage } from "../ui/ui";
 

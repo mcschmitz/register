@@ -1,4 +1,14 @@
-function ProjectStatusCard({
+import { FolderSearch } from "lucide-react";
+import { useTasks } from "../../app/tasks";
+import type { ProjectDetail as Detail } from "../../engine/projectTypes";
+import type { RegisterInfo } from "../../engine/registerTypes";
+import { formatDay, formatSize, formatWhen, plural, totalCount } from "../../format";
+import { ProgressBar, StatusSymbol, folderNameOf, statusText } from "../../ui/ui";
+import { ProjectActivity } from "../ProjectActivity";
+import { primaryAction } from "../primaryAction";
+import type { Actions } from "../useRegisterActions";
+
+export function ProjectStatusCard({
   register,
   project,
   actions,

@@ -5,6 +5,46 @@
 // Times are ISO 8601 strings, sizes are bytes, paths inside a project are `/`-separated and
 // relative to the project folder. Absent values are `null`.
 
+import type { Ended, InviteMade, InvitePart, Member, MemberId, OwnerDevices } from "./memberTypes";
+import type {
+  AbsentAnswer,
+  Activity,
+  AddingProject,
+  Applied,
+  BackupInfo,
+  ChangePreview,
+  ConflictChoice,
+  ErasePreview,
+  FileProblem,
+  FolderComparison,
+  LeftOver,
+  NewFolder,
+  OnProgress,
+  ProjectDetail,
+  ProjectId,
+  ProjectList,
+  ProjectSummary,
+  Restored,
+  SharePreview,
+  StorageUsage,
+  VersionInfo,
+} from "./projectTypes";
+import type {
+  CreateRegisterInput,
+  IdentityChoice,
+  InviteDetails,
+  OwnedDetails,
+  OwnerAccessMode,
+  OwnerAccessReplaced,
+  RegisterEntry,
+  RegisterId,
+  RegisterInfo,
+  SetupDetails,
+  StorageProvider,
+  StorageSetup,
+  TrashRetention,
+} from "./registerTypes";
+
 export interface AppInfo {
   /** Started with a local folder standing in for the online storage. */
   trial: boolean;

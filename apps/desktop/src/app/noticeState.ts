@@ -1,4 +1,6 @@
-import type { Activity, EngineEvent, Notice, RegisterId } from "../engine/types";
+import type { Activity } from "../engine/projectTypes";
+import type { RegisterId } from "../engine/registerTypes";
+import type { EngineEvent, Notice } from "../engine/types";
 import { formatClock } from "../format";
 
 export interface ShownNotice {

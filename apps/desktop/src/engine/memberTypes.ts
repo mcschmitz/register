@@ -1,4 +1,4 @@
-type MemberId = string;
+export type MemberId = string;
 
 export interface Member {
   id: MemberId;

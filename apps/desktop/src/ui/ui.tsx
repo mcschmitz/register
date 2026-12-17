@@ -16,7 +16,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import type { FileChange, Member, ProjectStatus, ProjectSummary, Progress } from "../engine/types";
+import type { Member } from "../engine/memberTypes";
+import type { FileChange, ProjectStatus, ProjectSummary, Progress } from "../engine/projectTypes";
 import { describeTimeLeft } from "../app/timeLeft";
 import type { StorageWords } from "../format";
 import { formatSize, plural, splitPath } from "../format";

@@ -11,7 +11,7 @@ import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
-import type { RegisterEntry, RegisterInfo } from "../engine/types";
+import type { RegisterEntry, RegisterInfo } from "../engine/registerTypes";
 import { plural, summarizeStorage } from "../format";
 import { StorageText, errorMessage } from "../ui/ui";
 import { isMemberAccessRefused } from "./JoinAgain";

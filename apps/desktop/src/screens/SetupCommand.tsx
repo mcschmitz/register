@@ -1,3 +1,6 @@
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
+
 export function SetupCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
   return (

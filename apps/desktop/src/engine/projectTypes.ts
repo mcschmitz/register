@@ -1,4 +1,6 @@
-type ProjectId = string;
+import type { Member } from "./memberTypes";
+
+export type ProjectId = string;
 
 /** The local states from `docs/architecture.md`, plus the trash. */
 export type ProjectStatus =

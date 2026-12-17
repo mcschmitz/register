@@ -1,4 +1,5 @@
-import type { ChangeCounts, Storage } from "./engine/types";
+import type { ChangeCounts } from "./engine/projectTypes";
+import type { Storage } from "./engine/registerTypes";
 
 const units = ["bytes", "KB", "MB", "GB", "TB"];
 

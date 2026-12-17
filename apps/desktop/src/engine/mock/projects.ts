@@ -1,3 +1,35 @@
+import type {
+  AbsentAnswer,
+  AddingProject,
+  Applied,
+  ConflictChoice,
+  FolderComparison,
+  NewFolder,
+  OnProgress,
+  Progress,
+  ProjectDetail,
+  ProjectList,
+  ProjectSummary,
+  SharePreview,
+} from "../projectTypes";
+import { EngineError } from "../types";
+import { type MockAdding, type MockProject, now } from "./model";
+import { MockRegisters } from "./registers";
+import {
+  addingProject,
+  diff,
+  folderPlan,
+  latestVersion,
+  liveSets,
+  newFolders,
+  problems,
+  projectSummary,
+  sum,
+  versionFiles,
+  versionInfo,
+} from "./rules";
+
+export class MockProjects extends MockRegisters {
   /** Projects whose folder comparison was asked to stop. */
   private stopComparing = new Set<string>();
   /** Adds take turns, as in the engine. */
@@ -289,3 +321,4 @@
     if (!folder) throw new EngineError("folder-not-found", "That folder is no longer there.");
     return folder;
   }
+}

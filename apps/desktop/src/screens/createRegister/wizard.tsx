@@ -1,4 +1,7 @@
-function Footer({ onBack, children }: { onBack?: () => void; children: ReactNode }) {
+import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+export function Footer({ onBack, children }: { onBack?: () => void; children: ReactNode }) {
   return (
     <div className="button-row wizard-footer">
       {onBack && (
@@ -11,7 +14,7 @@ function Footer({ onBack, children }: { onBack?: () => void; children: ReactNode
   );
 }
 
-function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+export function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
     <li>
       <Icon aria-hidden size={18} />

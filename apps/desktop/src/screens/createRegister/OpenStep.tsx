@@ -1,4 +1,13 @@
-function OpenStep({
+import { CircleAlert, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { useEngine } from "../../engine/context";
+import type { StorageSetup } from "../../engine/registerTypes";
+import { Notice, errorMessage } from "../../ui/ui";
+import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "../ComputerName";
+import { type SetupProvider, setupWords } from "../setupProviders";
+import { Fact, Footer } from "./wizard";
+
+export function OpenStep({
   provider,
   setup,
   onOpened,

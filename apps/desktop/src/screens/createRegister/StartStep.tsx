@@ -1,4 +1,9 @@
-function StartStep({
+import { Check, CircleAlert, ShieldCheck } from "lucide-react";
+import { useId } from "react";
+import { type SetupProvider, setupProviders, setupWords } from "../setupProviders";
+import { Fact, Footer } from "./wizard";
+
+export function StartStep({
   provider,
   onProvider,
   onNext,

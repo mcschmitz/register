@@ -1,4 +1,14 @@
-function DetailsStep({
+import { CircleAlert } from "lucide-react";
+import { useId, useState } from "react";
+import { useAppInfo, useEngine } from "../../engine/context";
+import type { SetupDetails, TrashRetention } from "../../engine/registerTypes";
+import { EngineError } from "../../engine/types";
+import { Notice, errorMessage } from "../../ui/ui";
+import { FolderPicker } from "../FolderPicker";
+import { RetentionSelect, defaultRetention } from "../trashRetention";
+import { Footer } from "./wizard";
+
+export function DetailsStep({
   checked,
   onBack,
   onCreated,

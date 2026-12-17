@@ -1,3 +1,8 @@
+import type { Ended, InviteMade, Member, OwnerDevices } from "../memberTypes";
+import { EngineError } from "../types";
+import { MockVersions } from "./versions";
+
+export class MockMembers extends MockVersions {
   private created: InviteMade | null = null;
 
   listMembers(registerId: string): Promise<Member[]> {
@@ -83,6 +88,7 @@
     const register = this.owned(registerId);
     register.members = register.members.filter((m) => m.id !== member);
   }
+}
 
 function inviteGone() {
   return new EngineError(

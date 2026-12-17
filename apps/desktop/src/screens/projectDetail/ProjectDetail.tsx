@@ -1,51 +1,21 @@
-import {
-  CircleAlert,
-  Eraser,
-  FileWarning,
-  FolderOpen,
-  FolderSearch,
-  HardDriveDownload,
-  History,
-  RotateCw,
-  Trash2,
-  Undo2,
-} from "lucide-react";
-import { href } from "../app/route";
-import { useTasks, type FailedTask, type TaskKind } from "../app/tasks";
-import { useLive } from "../engine/context";
-import { ProblemList } from "../dialogs/ProblemList";
-import {
-  EngineError,
-  type ProjectDetail as Detail,
-  type RegisterInfo,
-  type UnreadableVersion,
-  type VersionInfo,
-} from "../engine/types";
-import {
-  describeCounts,
-  fileManagerName,
-  formatDay,
-  formatFull,
-  formatSize,
-  formatWhen,
-  plural,
-  totalCount,
-} from "../format";
-import {
-  Avatar,
-  FileList,
-  Notice,
-  ProgressBar,
-  Skeleton,
-  StatusSymbol,
-  errorMessage,
-  folderNameOf,
-  otherFolderName,
-  statusText,
-} from "../ui/ui";
-import { primaryAction } from "./primaryAction";
-import { ProjectActivity } from "./ProjectActivity";
-import type { Actions } from "./useRegisterActions";
+import { Eraser, FolderOpen, HardDriveDownload, History, Trash2 } from "lucide-react";
+import { href } from "../../app/route";
+import { useTasks } from "../../app/tasks";
+import { ProblemList } from "../../dialogs/ProblemList";
+import { useLive } from "../../engine/context";
+import type {
+  ProjectDetail as Detail,
+  UnreadableVersion,
+  VersionInfo,
+} from "../../engine/projectTypes";
+import type { RegisterInfo } from "../../engine/registerTypes";
+import { fileManagerName } from "../../format";
+import { FileList, Skeleton, errorMessage, otherFolderName } from "../../ui/ui";
+import type { Actions } from "../useRegisterActions";
+import { Facts } from "./Facts";
+import { Failure } from "./Failure";
+import { ProjectStatusCard } from "./ProjectStatusCard";
+import { UnreadableItem, VersionItem } from "./VersionItem";
 
 export function ProjectDetail({
   register,

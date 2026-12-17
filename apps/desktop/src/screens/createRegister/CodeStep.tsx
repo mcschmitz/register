@@ -1,4 +1,13 @@
-function CodeStep({
+import { CircleAlert, ShieldCheck } from "lucide-react";
+import { useId, useState } from "react";
+import { useAppInfo, useEngine } from "../../engine/context";
+import type { SetupDetails } from "../../engine/registerTypes";
+import { describeStorage } from "../../format";
+import { Notice, StorageText, errorMessage } from "../../ui/ui";
+import { type SetupProvider, setupWords } from "../setupProviders";
+import { Footer } from "./wizard";
+
+export function CodeStep({
   provider,
   checked,
   onChecked,

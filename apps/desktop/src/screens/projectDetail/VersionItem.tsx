@@ -1,4 +1,10 @@
-function UnreadableItem({ version }: { version: UnreadableVersion }) {
+import { FileWarning, Undo2 } from "lucide-react";
+import type { UnreadableVersion, VersionInfo } from "../../engine/projectTypes";
+import type { RegisterInfo } from "../../engine/registerTypes";
+import { describeCounts, formatFull, formatSize, formatWhen } from "../../format";
+import { Avatar } from "../../ui/ui";
+
+export function UnreadableItem({ version }: { version: UnreadableVersion }) {
   return (
     <li className="version is-unreadable">
       <span className="avatar avatar-blank" aria-hidden>
@@ -21,7 +27,7 @@ function UnreadableItem({ version }: { version: UnreadableVersion }) {
   );
 }
 
-function VersionItem({
+export function VersionItem({
   register,
   version,
   isLatest,

@@ -1,3 +1,10 @@
+import type { BackupInfo, FileChange, OnProgress } from "../projectTypes";
+import type { RegisterEntry } from "../registerTypes";
+import { EngineError, type EngineEvent, type SharedVersion } from "../types";
+import { type MockProject, type MockRegister, daysAgo, file, now, version } from "./model";
+import { latestVersion, sum } from "./rules";
+import { ALEX, COMPUTER_NAME, SAM, demoRegisters } from "./sampleData";
+
 interface MockOptions {
   scenario?: "demo" | "empty";
   /** Multiplies simulated transfer time; 0 finishes at once. */
@@ -15,13 +22,15 @@ interface MockOptions {
   amazon?: boolean;
 }
 
-  private registers: MockRegister[];
-  private unavailable: Extract<RegisterEntry, { state: "unavailable" }>[];
-  private listeners = new Set<(event: EngineEvent) => void>();
-  private readonly delayScale: number;
-  private readonly trial: boolean;
-  private readonly newerVersion: string | undefined;
-
+/** What every part of the stand-in shares. Each part extends the one before it, from
+ * `MockRegisters` to `MockEngine`, so each file holds one area of the engine. */
+export class MockBase {
+  protected registers: MockRegister[];
+  protected unavailable: Extract<RegisterEntry, { state: "unavailable" }>[];
+  protected listeners = new Set<(event: EngineEvent) => void>();
+  protected readonly delayScale: number;
+  protected readonly trial: boolean;
+  protected readonly newerVersion: string | undefined;
   private nextId = 1;
 
   constructor(options: MockOptions = {}) {
@@ -168,7 +177,7 @@ interface MockOptions {
     }, 4000 * this.delayScale);
   }
 
-  private backup(register: MockRegister, p: MockProject, paths: string[]): BackupInfo | null {
+  protected backup(register: MockRegister, p: MockProject, paths: string[]): BackupInfo | null {
     if (paths.length === 0 || !p.local) return null;
     const createdAt = now();
     const id = createdAt.replaceAll(":", "-");
@@ -183,13 +192,13 @@ interface MockOptions {
     return backup;
   }
 
-  private register(id: string): MockRegister {
+  protected register(id: string): MockRegister {
     const register = this.registers.find((r) => r.info.id === id);
     if (!register) throw new EngineError("register-not-open", "This register isn’t open.");
     return register;
   }
 
-  private owned(id: string): MockRegister {
+  protected owned(id: string): MockRegister {
     const register = this.register(id);
     if (!register.info.isOwner) {
       throw new EngineError("not-owner", "Only the owner of the register can do this.");
@@ -197,26 +206,26 @@ interface MockOptions {
     return register;
   }
 
-  private project(registerId: string, projectId: string): MockProject {
+  protected project(registerId: string, projectId: string): MockProject {
     const p = this.register(registerId).projects.find((candidate) => candidate.id === projectId);
     if (!p)
       throw new EngineError("project-not-found", "This project isn’t in the register anymore.");
     return p;
   }
 
-  private changed(registerId: string) {
+  protected changed(registerId: string) {
     this.emit({ type: "projects-changed", register: registerId });
   }
 
-  private emit(event: EngineEvent) {
+  protected emit(event: EngineEvent) {
     for (const listener of this.listeners) listener(event);
   }
 
-  private id(prefix: string) {
+  protected id(prefix: string) {
     return `${prefix}-new-${this.nextId++}`;
   }
 
-  private settle<T>(value: T): Promise<T> {
+  protected settle<T>(value: T): Promise<T> {
     return new Promise((resolve) => {
       setTimeout(() => {
         resolve(structuredClone(value));
@@ -224,11 +233,11 @@ interface MockOptions {
     });
   }
 
-  private wait(ms: number) {
+  protected wait(ms: number) {
     return new Promise<void>((resolve) => setTimeout(resolve, ms * this.delayScale));
   }
 
-  private async transfer(
+  protected async transfer(
     phase: "uploading" | "downloading",
     files: FileChange[],
     onProgress: OnProgress,
@@ -258,3 +267,4 @@ interface MockOptions {
     });
     await this.wait(400);
   }
+}

@@ -1,28 +1,15 @@
-import {
-  Check,
-  CircleAlert,
-  Copy,
-  ExternalLink,
-  Folder,
-  KeyRound,
-  ShieldCheck,
-  type LucideIcon,
-} from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { TopBar } from "../app/TopBar";
-import { href, navigate } from "../app/route";
-import { useAppInfo, useEngine } from "../engine/context";
-import {
-  EngineError,
-  type SetupDetails,
-  type StorageSetup,
-  type TrashRetention,
-} from "../engine/types";
-import { describeStorage } from "../format";
-import { Notice, StorageText, errorMessage } from "../ui/ui";
-import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
-import { type SetupProvider, setupProviders, setupWords, wordsFor } from "./setupProviders";
-import { RetentionSelect, defaultRetention } from "./trashRetention";
+import { Check } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { TopBar } from "../../app/TopBar";
+import { href, navigate } from "../../app/route";
+import { useAppInfo, useEngine } from "../../engine/context";
+import type { SetupDetails, StorageSetup } from "../../engine/registerTypes";
+import { type SetupProvider, setupWords } from "../setupProviders";
+import { CodeStep } from "./CodeStep";
+import { DetailsStep } from "./DetailsStep";
+import { OpenStep } from "./OpenStep";
+import { RunStep } from "./RunStep";
+import { StartStep } from "./StartStep";
 
 type StepId = "start" | "open" | "run" | "code" | "details";
 

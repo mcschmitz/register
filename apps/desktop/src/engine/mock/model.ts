@@ -1,13 +1,24 @@
-interface FileState {
+import type { Member, OwnerDevice } from "../memberTypes";
+import type {
+  Activity,
+  BackupInfo,
+  NewFolder,
+  StagedContent,
+  UnreadableProject,
+  Warning,
+} from "../projectTypes";
+import type { RegisterInfo } from "../registerTypes";
+
+export interface FileState {
   size: number;
   /** Stands in for the content hash. */
   content: string;
   problem?: "link" | "unreadable" | "still-being-saved";
 }
 
-type Files = Map<string, FileState>;
+export type Files = Map<string, FileState>;
 
-interface VersionRecord {
+export interface VersionRecord {
   number: number;
   author: Member;
   createdAt: string;
@@ -19,7 +30,7 @@ interface VersionRecord {
   files: Files;
 }
 
-interface MockProject {
+export interface MockProject {
   id: string;
   name: string;
   versions: VersionRecord[];
@@ -49,7 +60,7 @@ type MockFolder = Omit<NewFolder, "missingProject" | "missingProjectId"> & {
   dropsConnection?: boolean;
 };
 
-interface MockAdding {
+export interface MockAdding {
   id: string;
   message: string;
   folder: MockFolder;
@@ -58,7 +69,7 @@ interface MockAdding {
   cancelled: boolean;
 }
 
-interface MockRegister {
+export interface MockRegister {
   info: RegisterInfo;
   projects: MockProject[];
   unreadable: UnreadableProject[];
@@ -74,27 +85,27 @@ interface MockRegister {
   ownerDevices?: OwnerDevice[];
 }
 
-function now() {
+export function now() {
   return new Date().toISOString();
 }
 
-function minutesAgo(minutes: number) {
+export function minutesAgo(minutes: number) {
   return new Date(Date.now() - minutes * 60_000).toISOString();
 }
 
-function hoursAgo(hours: number) {
+export function hoursAgo(hours: number) {
   return minutesAgo(hours * 60);
 }
 
-function daysAgo(days: number) {
+export function daysAgo(days: number) {
   return hoursAgo(days * 24);
 }
 
-function file(size: number, content: string): FileState {
+export function file(size: number, content: string): FileState {
   return { size, content };
 }
 
-function version(
+export function version(
   number: number,
   author: Member,
   createdAt: string,

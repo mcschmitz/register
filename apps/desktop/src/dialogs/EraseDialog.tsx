@@ -1,7 +1,8 @@
 import { CircleAlert, Eraser } from "lucide-react";
 import { navigate } from "../app/route";
 import { useEngine, useLive } from "../engine/context";
-import type { ProjectSummary, RegisterInfo } from "../engine/types";
+import type { ProjectSummary } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatSize, plural } from "../format";
 import { Modal, Notice, Skeleton, errorMessage } from "../ui/ui";
 import { useOperation } from "./useOperation";

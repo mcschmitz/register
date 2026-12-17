@@ -1,6 +1,7 @@
 import { navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
-import type { ProjectSummary, RegisterInfo } from "../engine/types";
+import type { ProjectSummary } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import type { Actions, DialogRequest } from "./useRegisterActions";
 import { AddProjectDialog } from "../dialogs/AddProjectDialog";
 import { CompareDialog } from "../dialogs/CompareDialog";

@@ -1,3 +1,32 @@
+import type { Member } from "../memberTypes";
+import type {
+  AbsentFiles,
+  AddingProject,
+  ChangeCounts,
+  ChangePreview,
+  Conflict,
+  ConflictChoice,
+  FileChange,
+  FileProblem,
+  FolderComparison,
+  LiveSetInfo,
+  NewFolder,
+  ProjectStatus,
+  ProjectSummary,
+  VersionInfo,
+} from "../projectTypes";
+import { EngineError } from "../types";
+import {
+  type FileState,
+  type Files,
+  type MockAdding,
+  type MockProject,
+  type MockRegister,
+  type VersionRecord,
+  daysAgo,
+  minutesAgo,
+} from "./model";
+
 function erasedOn(marker: VersionRecord): string | null {
   const days = marker.trashDays === undefined ? 30 : marker.trashDays;
   if (days === null) return null;
@@ -5,7 +34,7 @@ function erasedOn(marker: VersionRecord): string | null {
 }
 
 /** Distinct content across all versions, as the online storage keeps it. */
-function storedBytes(p: MockProject): number {
+export function storedBytes(p: MockProject): number {
   const seen = new Map<string, number>();
   for (const v of p.versions) {
     for (const [path, f] of v.files) seen.set(`${path}\u0000${f.content}`, f.size);
@@ -13,13 +42,13 @@ function storedBytes(p: MockProject): number {
   return [...seen.values()].reduce((total, size) => total + size, 0);
 }
 
-function latestVersion(p: MockProject): VersionRecord {
+export function latestVersion(p: MockProject): VersionRecord {
   const latest = p.versions.at(-1);
   if (!latest) throw new EngineError("unknown", "This project has no versions.");
   return latest;
 }
 
-function newFolders(register: MockRegister): NewFolder[] {
+export function newFolders(register: MockRegister): NewFolder[] {
   const missing = register.projects.filter((p) => p.folderMissing && p.local);
   return register.newFolders.map(({ name, fileCount, sizeBytes, files }) => {
     const project = missing.find((p) => {
@@ -36,11 +65,11 @@ function newFolders(register: MockRegister): NewFolder[] {
   });
 }
 
-function versionFiles(p: MockProject, number: number): Files {
+export function versionFiles(p: MockProject, number: number): Files {
   return p.versions.find((v) => v.number === number)?.files ?? new Map<string, FileState>();
 }
 
-function requireLocal(p: MockProject) {
+export function requireLocal(p: MockProject) {
   if (!p.local) {
     throw new EngineError(
       "not-downloaded",
@@ -63,7 +92,7 @@ function statusOf(p: MockProject): ProjectStatus {
   return "up-to-date";
 }
 
-function projectSummary(register: MockRegister, p: MockProject): ProjectSummary {
+export function projectSummary(register: MockRegister, p: MockProject): ProjectSummary {
   const latest = latestVersion(p);
   const status = statusOf(p);
   const changes =
@@ -86,7 +115,7 @@ function projectSummary(register: MockRegister, p: MockProject): ProjectSummary 
   };
 }
 
-function addingProject(register: MockRegister, adding: MockAdding): AddingProject {
+export function addingProject(register: MockRegister, adding: MockAdding): AddingProject {
   return {
     id: adding.id,
     name: adding.folder.name,
@@ -95,7 +124,7 @@ function addingProject(register: MockRegister, adding: MockAdding): AddingProjec
   };
 }
 
-function versionInfo(p: MockProject, v: VersionRecord): VersionInfo {
+export function versionInfo(p: MockProject, v: VersionRecord): VersionInfo {
   return {
     number: v.number,
     author: v.author,
@@ -109,7 +138,7 @@ function versionInfo(p: MockProject, v: VersionRecord): VersionInfo {
   };
 }
 
-function diff(from: Files, to: Files): FileChange[] {
+export function diff(from: Files, to: Files): FileChange[] {
   const changes: FileChange[] = [];
   for (const [path, f] of to) {
     const before = from.get(path);
@@ -131,7 +160,7 @@ function counts(changes: FileChange[]): ChangeCounts {
   };
 }
 
-function sum(changes: FileChange[]) {
+export function sum(changes: FileChange[]) {
   return changes.reduce((total, c) => total + c.sizeBytes, 0);
 }
 
@@ -139,7 +168,7 @@ function same(a: FileState | undefined, b: FileState | undefined) {
   return a?.content === b?.content;
 }
 
-function liveSets(files: Files): LiveSetInfo[] {
+export function liveSets(files: Files): LiveSetInfo[] {
   return [...files.keys()]
     .filter((path) => path.endsWith(".als"))
     .map((path) => ({ path, savedWith: { major: 12, minor: 1, patch: 5 } }));
@@ -171,7 +200,7 @@ function resolveConflict(
 }
 
 /** The per-path rules for Update in docs/architecture.md. */
-function updatePlan(
+export function updatePlan(
   p: MockProject,
   target: number,
   choices: Record<string, ConflictChoice>,
@@ -251,7 +280,7 @@ function startFolderComparison(p: MockProject, existing: Files, folder: string |
 
 /** The folder `existing` read as the latest version plus the person's own changes; a folder
  * that came back is read against the version this computer had. */
-function folderPlan(
+export function folderPlan(
   p: MockProject,
   existing: Files,
   choices: Record<string, ConflictChoice>,
@@ -331,7 +360,7 @@ function freeConflictName(path: string, member: string, taken: Set<string>) {
   }
 }
 
-function restorePreview(p: MockProject, number: number): ChangePreview {
+export function restorePreview(p: MockProject, number: number): ChangePreview {
   const local = p.local?.files ?? new Map<string, FileState>();
   const base = p.local ? versionFiles(p, p.local.base) : new Map<string, FileState>();
   const target = versionFiles(p, number);
@@ -350,7 +379,7 @@ function restorePreview(p: MockProject, number: number): ChangePreview {
 
 const NOT_PORTABLE = /[<>:"\\|?*]|[. ]$/;
 
-function problems(files: Files): FileProblem[] {
+export function problems(files: Files): FileProblem[] {
   const found: FileProblem[] = [];
   const byLowercase = new Map<string, string>();
   for (const [path, f] of [...files].sort(([a], [b]) => a.localeCompare(b))) {

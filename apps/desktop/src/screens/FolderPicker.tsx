@@ -1,3 +1,6 @@
+import { Folder } from "lucide-react";
+import { useEngine } from "../engine/context";
+
 export function FolderPicker({
   folder,
   onChange,

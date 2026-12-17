@@ -2,12 +2,9 @@ import { useState } from "react";
 import { navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useEngine } from "../engine/context";
-import {
-  EngineError,
-  type AddingProject,
-  type ProjectSummary,
-  type RegisterInfo,
-} from "../engine/types";
+import type { AddingProject, ProjectSummary } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
+import { EngineError } from "../engine/types";
 import { errorMessage } from "../ui/ui";
 
 export type DialogRequest =

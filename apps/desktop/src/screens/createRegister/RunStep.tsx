@@ -1,4 +1,11 @@
-function RunStep({
+import { KeyRound } from "lucide-react";
+import type { StorageSetup } from "../../engine/registerTypes";
+import { Notice } from "../../ui/ui";
+import { SetupCommand } from "../SetupCommand";
+import { wordsFor } from "../setupProviders";
+import { Footer } from "./wizard";
+
+export function RunStep({
   setup,
   onBack,
   onNext,

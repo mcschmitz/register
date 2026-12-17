@@ -1,4 +1,8 @@
-function Facts({ register, project }: { register: RegisterInfo; project: Detail }) {
+import type { ProjectDetail as Detail } from "../../engine/projectTypes";
+import type { RegisterInfo } from "../../engine/registerTypes";
+import { formatSize, formatWhen, plural, totalCount } from "../../format";
+
+export function Facts({ register, project }: { register: RegisterInfo; project: Detail }) {
   const latest = project.latest;
   const who = latest.author.id === register.me.id ? "You" : latest.author.name;
   const changed = project.localChanges ? totalCount(project.localChanges) : 0;

@@ -1,7 +1,8 @@
 import { CircleAlert, UserMinus } from "lucide-react";
 import { useState } from "react";
 import { useLive } from "../engine/context";
-import type { Member, RegisterInfo } from "../engine/types";
+import type { Member } from "../engine/memberTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { RemoveAccessDialog } from "../dialogs/RemoveAccessDialog";
 import { Avatar, Notice, Skeleton, errorMessage } from "../ui/ui";
 import { OwnerAccessRefused, isOwnerAccessRefused } from "./ReplaceOwnerAccess";

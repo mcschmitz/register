@@ -1,5 +1,5 @@
 import { CircleAlert } from "lucide-react";
-import type { FileProblem } from "../engine/types";
+import type { FileProblem } from "../engine/projectTypes";
 import { fileManagerName, splitPath } from "../format";
 import { Notice } from "../ui/ui";
 

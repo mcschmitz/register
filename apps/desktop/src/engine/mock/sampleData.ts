@@ -1,3 +1,18 @@
+import type { Member } from "../memberTypes";
+import {
+  type FileState,
+  type Files,
+  type MockProject,
+  type MockRegister,
+  type VersionRecord,
+  daysAgo,
+  file,
+  hoursAgo,
+  minutesAgo,
+  version,
+} from "./model";
+import { latestVersion, versionFiles } from "./rules";
+
 /** A Live set and `count - 1` samples adding up to `bytes`. */
 function sized(name: string, count: number, bytes: number, content: string): Files {
   const files: Files = new Map([[`${name}.als`, file(2_000_000, content)]]);
@@ -12,7 +27,7 @@ function sized(name: string, count: number, bytes: number, content: string): Fil
 
 let projectCounter = 0;
 
-function project(
+export function project(
   name: string,
   versions: VersionRecord[],
   local: "latest" | "none" | { base: number; edit?: (files: Files) => void } = "latest",
@@ -36,7 +51,7 @@ function project(
 }
 
 /** Builds each version from the previous one by applying `edits`. */
-function history(
+export function history(
   steps: [Member, string, string, Record<string, FileState | null>, Partial<VersionRecord>?][],
 ): VersionRecord[] {
   const versions: VersionRecord[] = [];
@@ -52,13 +67,13 @@ function history(
   return versions;
 }
 
-const ME: Member = { id: "mem-mia", name: "Mia" };
-const ALEX: Member = { id: "mem-alex", name: "Alex" };
-const SAM: Member = { id: "mem-sam", name: "Sam" };
+export const ME: Member = { id: "mem-mia", name: "Mia" };
+export const ALEX: Member = { id: "mem-alex", name: "Alex" };
+export const SAM: Member = { id: "mem-sam", name: "Sam" };
 const JO: Member = { id: "mem-jo", name: "Jo" };
 const LENA: Member = { id: "mem-lena", name: "Lena" };
 
-function demoRegisters(): MockRegister[] {
+export function demoRegisters(): MockRegister[] {
   projectCounter = 0;
   const midnight = history([
     [
@@ -544,4 +559,4 @@ function demoRegisters(): MockRegister[] {
   return [studio, shortFilm];
 }
 
-const COMPUTER_NAME = "Mia’s MacBook Pro";
+export const COMPUTER_NAME = "Mia’s MacBook Pro";

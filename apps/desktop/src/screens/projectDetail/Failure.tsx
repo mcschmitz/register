@@ -1,3 +1,9 @@
+import { CircleAlert, RotateCw } from "lucide-react";
+import { type FailedTask, type TaskKind, useTasks } from "../../app/tasks";
+import { ProblemList } from "../../dialogs/ProblemList";
+import { EngineError } from "../../engine/types";
+import { Notice, errorMessage } from "../../ui/ui";
+
 const unfinished: Record<TaskKind, string> = {
   download: "Downloading didn’t finish.",
   compare: "Comparing didn’t finish.",
@@ -9,7 +15,7 @@ const unfinished: Record<TaskKind, string> = {
   other: "That didn’t work.",
 };
 
-function Failure({ projectId, failure }: { projectId: string; failure: FailedTask }) {
+export function Failure({ projectId, failure }: { projectId: string; failure: FailedTask }) {
   const tasks = useTasks();
   const files = failure.error instanceof EngineError ? failure.error.problems : [];
   return (

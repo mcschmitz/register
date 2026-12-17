@@ -1,3 +1,34 @@
+import type {
+  Applied,
+  BackupInfo,
+  ChangePreview,
+  ConflictChoice,
+  ErasePreview,
+  LeftOver,
+  OnProgress,
+  Restored,
+  SharePreview,
+  StorageUsage,
+  VersionInfo,
+} from "../projectTypes";
+import { EngineError } from "../types";
+import { type VersionRecord, file, minutesAgo, now, version } from "./model";
+import { MockProjects } from "./projects";
+import {
+  diff,
+  latestVersion,
+  liveSets,
+  problems,
+  requireLocal,
+  restorePreview,
+  storedBytes,
+  sum,
+  updatePlan,
+  versionFiles,
+  versionInfo,
+} from "./rules";
+
+export class MockVersions extends MockProjects {
   previewShare(registerId: string, projectId: string): Promise<SharePreview> {
     const p = this.project(registerId, projectId);
     const local = requireLocal(p);
@@ -264,3 +295,4 @@
     this.changed(registerId);
     return preview;
   }
+}

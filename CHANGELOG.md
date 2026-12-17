@@ -10,6 +10,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- The guides now give separate recovery steps for Google Cloud and Amazon Web Services.
+  Settings and command-line help explain when other computers keep owner access.
 - Switching between Google Cloud and Amazon Web Services in **Create a register** now clears
   the previous setup and asks you to check a code from the provider you chose.
 - **Open a register you own** opens only the register shown before you choose a folder.

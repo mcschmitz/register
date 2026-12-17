@@ -21,10 +21,10 @@ import { wordsFor } from "./setupProviders";
 export function WhenToReplace() {
   return (
     <p>
-      Use this when your owner access may be in someone else’s hands, for example after losing a
-      computer, or when Register says it stopped working. You make a new setup code where your files
-      are kept, which turns off every older one, and paste it here. Your projects and the people you
-      share with stay as they are.
+      If you lost a computer or a setup code may have leaked, replace owner access on all your
+      computers. Google Cloud always does this. Amazon Web Services also lets you add this computer
+      while keeping the others’ access. Only paste a setup code you made yourself in your own
+      account. Your projects and members stay as they are.
     </p>
   );
 }

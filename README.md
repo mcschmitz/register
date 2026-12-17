@@ -88,9 +88,10 @@ You are the owner: the projects are kept in your own account and you invite the 
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 
-If the computer with your register is lost, choose **Open a register you own** on another one.
-Get a new setup code from your account. Check the name and storage shown before choosing a
-folder. Register opens only the register shown.
+If you lose a computer or a setup code leaks, follow the
+[owner recovery steps for your provider](docs/user-guide.md#when-access-stops-working).
+On another computer, choose **Open a register you own**. Use only a code you made
+yourself in your own account. Check the name and storage shown before choosing a folder.
 
 With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
 computers have owner access. Choose **End…** next to one you no longer use.
@@ -133,7 +134,8 @@ And where its limits are:
   holding the owner's access, can read them.
 - Everyone in a register can read every project in it, and could delete files even without the
   app. Deleted files can be brought back for 7 days afterwards: the storage keeps them that long,
-  and the owner can restore them. Amazon storage keeps no record of who changed which file.
+  and the owner can [restore them](docs/user-guide.md#the-trash). Amazon storage keeps no
+  record of who changed which file.
 - Whoever holds an invite code (and its passphrase, if it has one) can join as that person until
   the owner removes them.
 - Whoever holds the owner's access can let anyone in as a member and remove members, but cannot

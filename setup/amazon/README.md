@@ -76,8 +76,10 @@ The bucket keeps every version: a file that is deleted or replaced stays as an o
 or read older versions, or change that rule; only the account itself can.
 
 To bring files back, sign in to CloudShell and remove the delete markers under the files' path.
-For an erased project, first have everyone quit Register, then, with `BUCKET` and the project's
-`ID`:
+For an erased project, first have everyone quit Register, including you. In the S3 console
+open your register's bucket (`BUCKET`). Under `projects/ID/v/` an erased project has one
+remaining record. Check its project name and `"erased":true`, and note the project's `ID`
+and the record's full path. Substitute the bucket name and project ID below.
 
 ```bash
 for prefix in "projects/ID/" "blobs/ID/"; do
@@ -89,8 +91,14 @@ for prefix in "projects/ID/" "blobs/ID/"; do
 done
 ```
 
-Then follow the [recovery steps](../../docs/threat-model.md#undo-a-wrong-erase-or-a-deletion)
-from deleting the erased record on. A file that was replaced comes back by copying its older
+Check that both the version records and file contents are back. If anything is missing or
+failed, leave the erased record in place. Once both are complete, delete only the erased
+record with `aws s3api delete-object --bucket BUCKET --key projects/ID/v/000000NN.json`,
+using the exact path you noted. Restart Register on your computer and choose **Put back** in
+the trash immediately, before the next automatic erase. Once the project is back in the list,
+everyone else can restart Register.
+
+A file that was replaced comes back by copying its older
 version over it (`aws s3api copy-object` with `--copy-source BUCKET/KEY?versionId=VERSION`); the
 console's "Show versions" switch shows them too.
 

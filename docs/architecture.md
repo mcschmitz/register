@@ -503,10 +503,12 @@ recovers.
 1. Apps never overwrite remote objects, and delete only what belongs to an erased project (see
    Erase) and their own clock objects. Member credentials can delete, and so can also replace
    objects; the credential no longer stops a leaked or misused member key, nor a member's app
-   from writing settings only the owner's app offers. The bucket's soft delete is the safety
-   net: whatever is deleted can be brought back within its window (7 days on Google Cloud), and
-   the provider's audit log shows which key created or deleted what (on Google Cloud the setup
-   script turns on data-write audit logs for this; they are kept 30 days). An owner undoes a
+   from writing settings only the owner's app offers. Deleted or replaced objects must be
+   recoverable for at least 7 days, through soft delete on Google Cloud and older versions on
+   Amazon S3. The audit log must show which key created or deleted each object. Google
+   Cloud setup enables data-write audit logs, which Google keeps for 30 days.
+   The [Amazon setup](#amazon-s3) meets the recovery requirement but currently falls short
+   of this audit requirement. It does not record which key wrote or deleted an object. An owner undoes a
    wrong erase within that window by restoring the deleted objects under `projects/<id>/` and
    `blobs/<id>/`, deleting the erased record and putting the project back from the trash at
    once, before any member's next erase pass.

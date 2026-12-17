@@ -331,8 +331,10 @@ chose another time, from a week to a year, or **Never erase automatically**, in 
 applies to projects moved to the trash from then on. The owner can also erase a project at once
 with **Erase now…**.
 
-If a project was erased by mistake, the owner has 7 days to bring it back; the
-[threat model](threat-model.md#undo-a-wrong-erase-or-a-deletion) has the steps.
+If a project was erased by mistake, the owner has 7 days to bring it back. Have everyone
+quit Register first. Follow the steps for
+[Google Cloud](threat-model.md#undo-a-wrong-erase-or-a-deletion) or
+[Amazon Web Services](../setup/amazon/README.md#deleted-and-replaced-files).
 
 ## Backups
 
@@ -356,20 +358,22 @@ where it is now.
 it, or the system lost the saved key): ask the owner for a new invite code and choose **Join
 again with a new invite code…** next to the register. You keep your folder and its files.
 
-**You are the owner and your owner access may be in someone else's hands** (a lost computer,
-a leaked setup code): first turn the old access off and check what it changed, following steps 1
-to 3 of [Replace the owner key](threat-model.md#replace-the-owner-key) in the threat model.
-Turning it off stops it within a few minutes; replacing the key alone would leave access it
-already got working for a while. Then replace it as below.
+**You lost a computer or a setup code may have leaked.** Act right away.
 
-**You are the owner and need new owner access** (after the steps above, or because Register
-says your access stopped working): open the register's **Settings** and choose **Replace owner
-access…**, or choose it next to the register in the list. Register opens Google Cloud Shell, or
-CloudShell at Amazon, with one command; it makes a new setup code and turns off every older one.
-Paste the code into Register. Your projects and members stay as they are. This needs the
-register's folder on your computer. With Amazon Web Services you first choose what happens to
-your other computers: keep their owner access, after this computer alone was ended, or end it
-on all of them, after a computer was lost or a code may have leaked.
+- [Google Cloud](threat-model.md#replace-the-owner-key) owners should follow steps 1 to 3
+  to turn off the old access and check what changed before making a new code. Replacing the
+  key alone leaves access it already got working for a while.
+- [Amazon Web Services](threat-model.md#lost-or-leaked-owner-access-on-amazon) owners should
+  end owner access on all computers when making the new code, remove any unfamiliar members
+  and add trusted computers again.
+
+**You have the register's folder and need new owner access.** In **Settings** choose
+**Replace owner access…**, or choose it next to the register in the list. Google Cloud always
+ends all previous owner access. On Amazon Web Services choose **End owner access on all of
+them** after a loss or leak. Choose **Keep their owner access** to add this computer when
+you still trust all the others. Run the command Register shows in your provider's window.
+Only paste a setup code you made yourself in your own account. Your projects and members
+stay as they are.
 
 If Register says Google Cloud couldn't confirm that the new access can add and remove people, the
 new access is saved all the same: Google doesn't always answer that question in full. To see
@@ -380,7 +384,7 @@ check the storage's access as in step 3 of
 
 **You are the owner and the computer that had the register is lost.** You can open your
 register on another computer with a new setup code; nothing from the old computer is needed.
-Turn the lost computer's access off first, as above.
+Follow the advice for your provider above. On Amazon the command in step 3 ends the old access.
 
 1. Choose **Open a register you own** in the list of registers, and choose where its files are
    kept. With Amazon Web Services, also choose whether your other computers keep their owner

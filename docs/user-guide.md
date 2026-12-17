@@ -10,6 +10,7 @@ app with made-up projects.
 - [The words Register uses](#the-words-register-uses)
 - [Installing](#installing)
 - [Setting up a register](#setting-up-a-register)
+- [What it costs](#what-it-costs)
 - [Inviting people](#inviting-people)
 - [Joining a register](#joining-a-register)
 - [Everyday use](#everyday-use)
@@ -27,8 +28,8 @@ app with made-up projects.
 - A **project** is a folder inside it, such as one Ableton Live project. Everything in that folder
   is versioned together.
 - A **version** is the project as someone shared it, with a number, their name and a note.
-- The **owner** set the register up and keeps its storage in their Google account. Everyone
-  else is a **member**.
+- The **owner** set the register up and pays for storage in their own Google Cloud or Amazon
+  Web Services account. Everyone else is a **member**.
 
 ## Installing
 
@@ -48,11 +49,14 @@ The installers are not signed yet, so your system asks once before the first sta
 ## Setting up a register
 
 The files can be kept with Google Cloud or with Amazon Web Services, in an account of your own.
-You choose in the first step. If you go back and change your choice, Register forgets the
+You choose in the first step. [Compare costs](#what-it-costs) before you start.
+If you go back and change your choice, Register forgets the
 command and any code you checked. Follow the steps for the new provider and check its code
 before you continue. This leaves any storage you already set up in place.
 
-With **Google Cloud** you need a Google account and a payment method such as a card: Google asks
+### With Google Cloud
+
+You need a Google account and a payment method such as a card. Google asks
 for one even when you stay within its free allowance. Some company Google accounts are not
 allowed to create the key Register needs; the setup tells you if yours is one of them.
 
@@ -74,12 +78,6 @@ Choose **Create a register**. Register walks you through five steps:
 5. **Name it and choose a folder**: the register's name, your name as the others will see it,
    a folder on this computer, and how long projects stay in the trash.
 
-**What it costs.** Google bills you directly, at Google's prices. In December 2026 that was about
-$0.02 per GB each month for the space your projects take and $0.12 per GB that people download.
-Before free allowances, storing 50 GB and downloading 50 GB in one month costs about $7 plus
-request charges. The [free allowance](../setup/google/README.md#what-it-costs) depends on the
-region and where people download the files. Members pay nothing.
-
 ### With Amazon Web Services
 
 You need an Amazon Web Services account with a payment method, on Amazon's paid plan. Amazon
@@ -97,21 +95,34 @@ Choose **Amazon Web Services** in the first step. The steps are the same, at Ama
   type the number of the place to keep your files. After a minute it shows a setup code that
   starts with `register-setup2-`.
 
-**What it costs.** Amazon bills you directly, at Amazon's prices. In December 2026 that was about
-$0.023 per GB each month for the space your projects take, and $0.09 per GB that people download
-after the first 100 GB each month, when the files are kept in the US or Ireland. Frankfurt, Tokyo
-and Sydney cost a little more: up to $0.025 per GB of space, and from Tokyo and Sydney about
-$0.11 per GB downloaded. Storing 50 GB and downloading 50 GB in one month costs about $1.20 to
-$1.25, plus up to about 50 cents a month for each person who keeps Register open all day.
-[setup/amazon/README.md](../setup/amazon/README.md#what-it-costs) has the details. Members pay
-nothing.
-
 **What is different.** Files deleted or replaced in the storage can be brought back for 7 days.
 Amazon storage keeps no record of who changed which file: Register shows who shared each version,
 but if files are changed outside Register, nothing tells you by whom.
 
 On the command line, `register setup-storage amazon` shows the command and `register create`
 takes the setup code.
+
+## What it costs
+
+Register is free. The storage provider bills the owner for everyone's use. Members pay
+nothing. These estimates use December 2026 prices in US dollars,
+before taxes or promotional credits. Assume 50 GB in standard storage for a month, 50 GB
+downloaded to the US, 25,000 requests to upload or list files and 10,000 to read them.
+
+| Provider and region | With all monthly allowances available | With allowances already used |
+| --- | ---: | ---: |
+| [Google Cloud](https://cloud.google.com/storage/pricing) in Iowa (`us-central1`) | $1.00 | $7.13 |
+| [Amazon S3](https://aws.amazon.com/s3/pricing/) in Northern Virginia (`us-east-1`) | $1.28 | $5.78 |
+
+Both providers cover the first 100 GB of qualifying downloads in this example.
+Google also covers 5 GB of storage, 5,000 uploads or listings and 50,000 reads.
+Other projects can use up these allowances. Amazon shares its
+[download allowance](https://aws.amazon.com/about-aws/whats-new/2021/11/aws-price-reduction-data-transfers-internet/)
+across services. The last column assumes the first paid rates still apply.
+
+Prices vary by region and where people download files. For rates and limits, see the
+[Google Cloud breakdown](../setup/google/README.md#what-it-costs) and
+[Amazon Web Services breakdown](../setup/amazon/README.md#what-it-costs).
 
 ## Inviting people
 
@@ -125,8 +136,9 @@ by reading it out on the phone. The passphrase is shown only once. Whoever has b
 that person and see everything in the register, until you remove their access. A saved invite
 contains the same access code. Keep it outside shared folders, including the register itself.
 
-To take someone's access away, choose **Remove access** next to their name in **People**. Google
-applies it within a few minutes. Files they already have stay on their computer.
+To take someone's access away, choose **Remove access** next to their name in **People**.
+This takes effect within a few minutes on Google Cloud and within a minute on Amazon Web
+Services. Files they already have stay on their computer.
 
 ## Joining a register
 

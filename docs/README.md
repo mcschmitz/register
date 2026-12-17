@@ -7,8 +7,10 @@
 - [How Register works](how-it-works.md): what happens behind the buttons.
 - [Threat model](threat-model.md): who could do harm, what Register stops, and how the owner
   recovers.
-- [Google Cloud setup](../setup/google/README.md): what setting up storage creates, and what it
-  costs.
+- [Compare monthly costs](user-guide.md#what-it-costs) for the same usage on both providers.
+- [Google Cloud setup](../setup/google/README.md) and
+  [Amazon Web Services setup](../setup/amazon/README.md) explain what each setup creates,
+  what it costs and how to recover files.
 
 ## Working on Register
 

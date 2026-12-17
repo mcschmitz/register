@@ -108,7 +108,7 @@ something goes wrong.
 ### Look around first
 
 The app's screens run in a browser with made-up projects, and a trial mode keeps everything in a
-folder on one computer instead of at Google. Both need the source code; see
+folder on one computer without using online storage. Both need the source code. See
 [Trying Register without an account](CONTRIBUTING.md#trying-register-without-an-account).
 
 ## What Register promises about your files
@@ -150,18 +150,9 @@ and how the owner recovers.
 
 ## What it costs
 
-Register itself is free. Google bills the owner directly for the storage, at Google's prices
-(December 2026, for storage in North America):
-
-| | Price |
-| --- | --- |
-| Space the projects take | about $0.02 per GB a month |
-| Downloads | about $0.12 per GB |
-
-Before free allowances, storing 50 GB and downloading 50 GB in a month comes to about $7
-plus a small charge for requests. Google's [free allowance](https://cloud.google.com/storage/pricing)
-covers some usage in three US regions. Members pay nothing. See
-[setup/google/README.md](setup/google/README.md#what-it-costs).
+Register is free. The owner pays Google Cloud or Amazon Web Services for storage, downloads
+and requests. Members pay nothing. [Compare monthly costs](docs/user-guide.md#what-it-costs)
+for the same projects on both providers.
 
 ## Building from source and contributing
 

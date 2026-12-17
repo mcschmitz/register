@@ -26,7 +26,7 @@ Fixes go into the next release. Older versions are not patched.
   records, file content, invite and setup codes, Ableton Live sets.
 - Keys: anything that writes a key or a code to a file, a log, an error message or a shared
   version, or sends it anywhere but its own storage.
-- The setup scripts in `setup/` and the permissions they grant at Google.
+- The scripts in `setup/google/` and `setup/amazon/` and the permissions they grant.
 - The release and update workflow in `.github/workflows/` and `setup/releases/`.
 
 [docs/threat-model.md](docs/threat-model.md) lists who Register protects against and what it
@@ -37,6 +37,7 @@ vulnerability, though ideas to narrow one are welcome as an ordinary issue.
 
 ## Out of scope
 
-- Google Cloud itself, and the security of the owner's Google account.
+- Google Cloud and Amazon Web Services themselves, and the security of the owner's account
+  with either provider.
 - What the files in a project do once opened: a Live Set can load plug-ins that run code.
 - A computer that is already under someone else's control.

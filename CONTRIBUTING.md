@@ -39,9 +39,9 @@ available update, `?others` for other members starting and sharing work a few se
 other files, and `?speed=0` to finish transfers at once.
 
 **A trial on one computer.** Started with `--local-storage` and `--local-keychain`, the app keeps
-registers in a folder instead of at Google and marks its window as a trial. It refuses real setup
-and invite codes in this mode. Each `--local-keychain` folder stands for one computer, so two
-members can run side by side:
+registers in a local folder without contacting a storage provider and marks its window as a
+trial. It refuses real setup and invite codes in this mode. Each `--local-keychain` folder
+stands for one computer, so two members can run side by side:
 
 ```bash
 cd apps/desktop

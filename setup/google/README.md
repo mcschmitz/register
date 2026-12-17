@@ -27,7 +27,7 @@ settings or the member accounts, and says what it changed. Run again, it deletes
 previous run made, so only the last code works. The steps around it are under "Replace the owner
 key" in `docs/threat-model.md`.
 
-`crates/register-core/tests/setup_script.rs` runs this mode against a stand-in for `gcloud`;
+`crates/register-core/tests/setup_scripts/google.rs` runs this mode against a stand-in for `gcloud`;
 what Google does with the commands is in the checklist below.
 
 ## What it costs

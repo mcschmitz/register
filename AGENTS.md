@@ -24,6 +24,10 @@ moon toolchain plugins.
   network, no real cloud accounts.
 - One test per behaviour. Do not test third-party libraries or repeat a cheaper test at a slower
   level.
+- What belongs to one storage provider is named after it, Google Cloud included:
+  `setup/<provider>`, `crates/register-core/src/provision/<provider>` behind the `Provisioner`
+  trait, and `crates/register-core/tests/setup_scripts/<provider>.rs`. Parts the providers share
+  go next to them, not into one provider's files.
 - Comments and doc comments only where a name cannot say it. No header comments restating the
   file or function name.
 - Prefer short source files, Rust and TypeScript alike. When a file that is not a test grows past
@@ -50,8 +54,8 @@ moon toolchain plugins.
   that already contains this manual trigger. Each platform's checks stop after 45 minutes.
   Code touching paths, file metadata or the keychain must work on all three, and so must the
   tests of the setup scripts, though the scripts themselves run only in the providers' Linux
-  terminals. Those tests run the scripts through `crates/register-core/tests/scripts`, which
-  stops a script after a minute.
+  terminals. Those tests are `crates/register-core/tests/setup_scripts`, one file per script
+  folder, and run each script through its `run.rs`, which stops a script after a minute.
 - `Dependency audit` runs `cargo audit --file Cargo.lock --deny yanked` and `pnpm audit` on
   Mondays, on pull requests changing either lockfile or the workflow, and on manual runs.
 - The `Desktop app` workflow builds installers on a `v*` tag push or a manual dispatch; a tag

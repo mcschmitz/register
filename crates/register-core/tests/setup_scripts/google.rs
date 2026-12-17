@@ -1,23 +1,20 @@
-//! `setup/google/setup.sh --replace-owner-key` against a stand-in for `gcloud` that keeps the
-//! owner account's keys in a folder. What Google itself does with these commands is not checked.
-#![cfg(unix)]
+//! `setup/google/setup.sh` against a stand-in for `gcloud` that keeps the owner account's keys in
+//! a folder.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-use register_core::engine::{Credential, OwnerSetup, Storage};
+use register_core::engine::{Credential, Storage};
 
-mod scripts;
+use crate::stand_in;
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/google/setup.sh");
 const BUCKET: &str = "register-band-k3x9";
 
 /// Logs each call to `calls`; keys are files in `keys/`, a turned-off account is `disabled`.
 const FAKE_GCLOUD: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
-state="$FAKE_GCLOUD_STATE"
+state="$FAKE_STATE"
 echo "$*" >>"$state/calls"
 admin="register-admin@register-band-k3x9.iam.gserviceaccount.com"
 case "$1 $2 $3" in
@@ -52,26 +49,12 @@ fn run(state: &Path) -> Output {
 }
 
 fn run_with(state: &Path, args: &[&str], typed: &str) -> Output {
-    let bin = state.join("bin");
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let child = scripts::start(
-        Command::new("bash")
-            .arg(SCRIPT)
-            .args(args)
-            .env("PATH", path)
-            .env("FAKE_GCLOUD_STATE", state),
-    );
-    scripts::finish(child, typed)
+    stand_in::run(state, &stand_in::script("google/setup.sh"), args, typed)
 }
 
-/// A stand-in for `gcloud` in a fresh folder.
 fn fake_gcloud() -> tempfile::TempDir {
-    let state = tempfile::tempdir().unwrap();
-    fs::create_dir_all(state.path().join("bin")).unwrap();
+    let state = stand_in::folder(&[("gcloud", FAKE_GCLOUD)]);
     fs::create_dir_all(state.path().join("keys")).unwrap();
-    let gcloud = state.path().join("bin/gcloud");
-    fs::write(&gcloud, FAKE_GCLOUD).unwrap();
-    fs::set_permissions(&gcloud, fs::Permissions::from_mode(0o755)).unwrap();
     state
 }
 
@@ -85,12 +68,7 @@ fn keys(state: &Path) -> Vec<String> {
 
 /// The bucket and the key id in the setup code the run printed.
 fn printed(output: &Output) -> (String, String) {
-    assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let code = (stdout.lines())
-        .find(|line| line.starts_with("register-setup1-"))
-        .unwrap();
-    let setup = OwnerSetup::parse(code).unwrap();
+    let setup = stand_in::setup_code(output, "register-setup1-");
     let Credential::GcsServiceAccountKey(key) = setup.credential else {
         panic!("not a Google key");
     };

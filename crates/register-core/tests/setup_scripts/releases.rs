@@ -1,20 +1,14 @@
 //! `setup/releases/setup.sh` against a stand-in for `gcloud` that remembers what exists, and
-//! `setup/releases/update-key.sh` against stand-ins for `pnpm` and `gh`. What Google, the Tauri
-//! tool and GitHub do with these commands is not checked.
-#![cfg(unix)]
+//! `setup/releases/update-key.sh` against stand-ins for `pnpm` and `gh`.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod scripts;
+use crate::stand_in::{self, said};
 
-const SETUP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/releases/setup.sh");
-const UPDATE_KEY: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../setup/releases/update-key.sh"
-);
+const SETUP: &str = "releases/setup.sh";
+const UPDATE_KEY: &str = "releases/update-key.sh";
 
 /// Logs each call to `calls`; what exists is a file in the state folder. With `forbid-public`
 /// present, making the bucket public fails the way an organization rule does.
@@ -89,42 +83,8 @@ done
 echo "$name=$body" >>"$FAKE_STATE/settings"
 "#;
 
-fn executable(path: &Path, content: &str) {
-    fs::write(path, content).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-fn stand_ins(state: &Path, tools: &[(&str, &str)]) {
-    fs::create_dir_all(state.join("bin")).unwrap();
-    for (name, script) in tools {
-        executable(&state.join("bin").join(name), script);
-    }
-}
-
-fn run(script: &str, args: &[&str], state: &Path, home: &Path, input: &str) -> Output {
-    let path = format!(
-        "{}:{}",
-        state.join("bin").display(),
-        std::env::var("PATH").unwrap()
-    );
-    let child = scripts::start(
-        Command::new("bash")
-            .arg(script)
-            .args(args)
-            .current_dir(home)
-            .env("PATH", path)
-            .env("HOME", home)
-            .env("FAKE_STATE", state),
-    );
-    scripts::finish(child, input)
-}
-
-fn said(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
+fn run(script: &str, args: &[&str], state: &Path, input: &str) -> Output {
+    stand_in::run(state, &stand_in::script(script), args, input)
 }
 
 fn calls(state: &Path) -> Vec<String> {
@@ -136,13 +96,12 @@ fn calls(state: &Path) -> Vec<String> {
 
 #[test]
 fn setting_up_the_update_storage_twice_makes_everything_once_and_prints_the_same_settings() {
-    let state = tempfile::tempdir().unwrap();
+    let state = stand_in::folder(&[("gcloud", FAKE_GCLOUD)]);
     let state = state.path();
-    stand_ins(state, &[("gcloud", FAKE_GCLOUD)]);
 
-    let first = run(SETUP, &["europe-west1"], state, state, "");
+    let first = run(SETUP, &["europe-west1"], state, "");
     let after_first = calls(state).len();
-    let again = run(SETUP, &["europe-west1"], state, state, "");
+    let again = run(SETUP, &["europe-west1"], state, "");
 
     assert!(first.status.success(), "{}", said(&first));
     let setting = |output: &Output, name: &str| {
@@ -194,12 +153,11 @@ fn setting_up_the_update_storage_twice_makes_everything_once_and_prints_the_same
 
 #[test]
 fn setting_up_stops_before_creating_access_when_the_account_forbids_public_storage() {
-    let state = tempfile::tempdir().unwrap();
+    let state = stand_in::folder(&[("gcloud", FAKE_GCLOUD)]);
     let state = state.path();
-    stand_ins(state, &[("gcloud", FAKE_GCLOUD)]);
     fs::write(state.join("forbid-public"), "").unwrap();
 
-    let output = run(SETUP, &["europe-west1"], state, state, "");
+    let output = run(SETUP, &["europe-west1"], state, "");
 
     assert!(!output.status.success());
     assert!(
@@ -221,9 +179,8 @@ fn key_files(home: &Path) -> (String, String) {
 
 #[test]
 fn the_update_key_goes_into_the_repository_settings_without_being_printed() {
-    let state = tempfile::tempdir().unwrap();
+    let state = stand_in::folder(&[("pnpm", FAKE_PNPM), ("gh", FAKE_GH)]);
     let state = state.path();
-    stand_ins(state, &[("pnpm", FAKE_PNPM), ("gh", FAKE_GH)]);
     fs::write(state.join("gh-signed-in"), "").unwrap();
     fs::write(state.join("pnpm-workspace.yaml"), "").unwrap();
     let args = [
@@ -235,8 +192,8 @@ fn the_update_key_goes_into_the_repository_settings_without_being_printed() {
         "register-releases@p.iam.gserviceaccount.com",
     ];
 
-    let output = run(UPDATE_KEY, &args, state, state, "hunter2\nhunter2\n");
-    let again = run(UPDATE_KEY, &args, state, state, "hunter2\n");
+    let output = run(UPDATE_KEY, &args, state, "hunter2\nhunter2\n");
+    let again = run(UPDATE_KEY, &args, state, "hunter2\n");
 
     assert!(output.status.success(), "{}", said(&output));
     for text in [said(&output), said(&again)] {
@@ -263,12 +220,11 @@ fn the_update_key_goes_into_the_repository_settings_without_being_printed() {
 
 #[test]
 fn without_a_signed_in_gh_the_update_key_script_says_what_to_set_by_hand() {
-    let state = tempfile::tempdir().unwrap();
+    let state = stand_in::folder(&[("pnpm", FAKE_PNPM), ("gh", FAKE_GH)]);
     let state = state.path();
-    stand_ins(state, &[("pnpm", FAKE_PNPM), ("gh", FAKE_GH)]);
     fs::write(state.join("pnpm-workspace.yaml"), "").unwrap();
 
-    let output = run(UPDATE_KEY, &[], state, state, "hunter2\nhunter2\n");
+    let output = run(UPDATE_KEY, &[], state, "hunter2\nhunter2\n");
 
     assert!(output.status.success(), "{}", said(&output));
     let text = said(&output);

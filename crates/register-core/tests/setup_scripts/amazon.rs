@@ -1,19 +1,16 @@
 //! `setup/amazon/setup.sh` against a stand-in for `aws` that keeps buckets, groups, policies,
-//! users and keys as files. What Amazon itself does with these commands is not checked.
-#![cfg(unix)]
+//! users and keys as files.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
 use data_encoding::BASE64URL_NOPAD;
-use register_core::engine::{Credential, OwnerSetup, RemoteLocation};
+use register_core::engine::{Credential, RemoteLocation};
 
-mod scripts;
+use crate::stand_in;
 
-const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../setup/amazon/setup.sh");
 const BUCKET: &str = "register-band4k3x9q2m";
 
 /// Logs each call, with the content of any file it passes, to `calls`. Fails the operation named
@@ -21,7 +18,7 @@ const BUCKET: &str = "register-band4k3x9q2m";
 /// from `plan` (no file: no plan record).
 const FAKE_AWS: &str = r#"#!/usr/bin/env bash
 set -uo pipefail
-state="$FAKE_AWS_STATE"
+state="$FAKE_STATE"
 echo "$*" >>"$state/calls"
 for a in "$@"; do
   [[ "$a" == file://* ]] && cat "${a#file://}" >>"$state/calls" && echo >>"$state/calls"
@@ -97,37 +94,18 @@ const MACOS_TR: &str = r#"#!/usr/bin/env bash
 "#;
 
 fn fake_aws() -> tempfile::TempDir {
-    let state = tempfile::tempdir().unwrap();
-    fs::create_dir_all(state.path().join("bin")).unwrap();
-    for (name, script) in [
-        ("aws", FAKE_AWS.replace("$BUCKET", BUCKET)),
-        ("tr", MACOS_TR.into()),
-    ] {
-        let tool = state.path().join("bin").join(name);
-        fs::write(&tool, script).unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    state
+    stand_in::folder(&[
+        ("aws", &FAKE_AWS.replace("$BUCKET", BUCKET)),
+        ("tr", MACOS_TR),
+    ])
 }
 
 fn start(state: &Path, args: &[&str]) -> Child {
-    let path = format!(
-        "{}:{}",
-        state.join("bin").display(),
-        std::env::var("PATH").unwrap()
-    );
-    scripts::start(
-        Command::new("bash")
-            .arg(SCRIPT)
-            .args(args)
-            .current_dir(state)
-            .env("PATH", path)
-            .env("FAKE_AWS_STATE", state),
-    )
+    stand_in::start(state, &stand_in::script("amazon/setup.sh"), args)
 }
 
 fn run(state: &Path, args: &[&str], typed: &str) -> Output {
-    scripts::finish(start(state, args), typed)
+    crate::run::finish(start(state, args), typed)
 }
 
 /// An existing register with two owner computers and one member.
@@ -165,12 +143,7 @@ fn calls(state: &Path) -> String {
 
 /// The setup code the run printed, and the owner computer its key belongs to.
 fn printed(output: &Output, state: &Path) -> (RemoteLocation, String) {
-    assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let code = (stdout.lines())
-        .find(|line| line.starts_with("register-setup2-"))
-        .unwrap();
-    let setup = OwnerSetup::parse(code).unwrap();
+    let setup = stand_in::setup_code(output, "register-setup2-");
     let Credential::S3AccessKey { access_key_id, .. } = &setup.credential else {
         panic!("not an S3 key");
     };
@@ -260,7 +233,7 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     let waiting = Instant::now();
     while !state.join("reached").exists() {
         if waiting.elapsed() > Duration::from_secs(30) {
-            scripts::stop(&mut child);
+            crate::run::stop(&mut child);
             panic!("the setup never asked for a key:\n{}", calls(state));
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -275,7 +248,7 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     assert!(hang_up.success());
     fs::write(state.join("go"), "").unwrap();
 
-    assert!(!scripts::wait(&mut child).success());
+    assert!(!crate::run::wait(&mut child).success());
     assert_eq!(fs::read_to_string(state.join("buckets")).unwrap(), "");
     assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 0);
     assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);

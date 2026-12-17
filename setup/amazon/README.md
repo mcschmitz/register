@@ -43,7 +43,7 @@ Ending one computer needs no terminal: `register devices` lists the computers wi
 access, with their names and when they were added, and `register end-device ID` ends one,
 another computer or this one, within a minute.
 
-`crates/register-core/tests/amazon_setup_script.rs` runs every mode against a stand-in for
+`crates/register-core/tests/setup_scripts/amazon.rs` runs every mode against a stand-in for
 `aws`; what Amazon does with the commands is in the checklist below.
 
 ## What it costs

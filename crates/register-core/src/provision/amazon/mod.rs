@@ -179,18 +179,19 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
         }
 
         // Recheck before touching the group. Listing must never revoke a key.
-        if let Ok(keys) = self.api.access_keys(&user.name).await {
-            if !keys.is_empty() {
-                return Ok(true);
-            }
-            if self
-                .api
-                .remove_user_from_group(&self.owners_group(), &user.name)
-                .await
-                .is_ok()
-            {
-                let _ = self.api.delete_user(&user.name).await;
-            }
+        let Ok(keys) = self.api.access_keys(&user.name).await else {
+            return Ok(false);
+        };
+        if !keys.is_empty() {
+            return Ok(true);
+        }
+        if self
+            .api
+            .remove_user_from_group(&self.owners_group(), &user.name)
+            .await
+            .is_ok()
+        {
+            let _ = self.api.delete_user(&user.name).await;
         }
         Ok(false)
     }

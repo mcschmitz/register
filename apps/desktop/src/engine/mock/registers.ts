@@ -45,8 +45,22 @@ export class MockRegisters extends MockBase {
     return this.settle("/Users/mia/Projects/Register");
   }
 
-  async checkSetupCode(setupCode: string, selected?: StorageProvider): Promise<SetupDetails> {
+  async checkSetupCode(setupCode: string, selected: StorageProvider): Promise<SetupDetails> {
     this.setup = null;
+    const storage = this.storageForCode(setupCode);
+    if (storage.provider !== selected) {
+      throw new EngineError(
+        "setup-code-invalid",
+        `Paste the setup code from ${providerName(selected)}.`,
+      );
+    }
+    const details = { storage };
+    this.setup = details;
+    await this.wait(300);
+    return structuredClone(details);
+  }
+
+  private storageForCode(setupCode: string): Storage {
     const code = setupCode.trim().toLowerCase();
     if (this.trial) {
       throw new EngineError(
@@ -71,16 +85,7 @@ export class MockRegisters extends MockBase {
         "The setup code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    if (selected && provider !== selected) {
-      throw new EngineError(
-        "setup-code-invalid",
-        `Paste the setup code from ${providerName(selected)}.`,
-      );
-    }
-    const details = { storage: setupStorage[provider] };
-    if (selected) this.setup = details;
-    await this.wait(300);
-    return structuredClone(details);
+    return setupStorage[provider];
   }
 
   forgetSetupCode(): Promise<void> {
@@ -101,17 +106,10 @@ export class MockRegisters extends MockBase {
     const id = ++this.ownerCheckId;
     this.checkedOwned = null;
     this.pendingOwned = null;
-    let storage: Storage = {
-      provider: "amazon",
-      name: "local-folder",
-      host: "local-folder.invalid",
-    };
-    if (!this.trial) {
-      storage = (await this.checkSetupCode(setupCode)).storage;
-      this.setup = null;
-    }
-    if (this.ownerCheckId === id) this.pendingOwned = storage;
-    return id;
+    this.pendingOwned = this.trial
+      ? { provider: "amazon", name: "local-folder", host: "local-folder.invalid" }
+      : this.storageForCode(setupCode);
+    return this.settle(id);
   }
 
   forgetOwnedCheck(checkId: number): Promise<void> {
@@ -202,9 +200,9 @@ export class MockRegisters extends MockBase {
 
   async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
     this.ownerSetup = null;
-    await this.checkSetupCode(setupCode);
-    this.setup = null;
+    this.storageForCode(setupCode);
     this.ownerSetup = folder;
+    await this.wait(300);
   }
 
   async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {

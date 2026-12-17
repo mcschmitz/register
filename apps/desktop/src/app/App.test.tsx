@@ -353,17 +353,38 @@ describe("App", () => {
   it("shows where an invite leads and asks before joining", async () => {
     const { engine, user } = renderApp("#/join");
     const check = vi.spyOn(engine, "checkInvite");
+    const join = vi.spyOn(engine, "joinRegister");
     const code = "register1-abcdefghijklmnopqrstuvwxyz234567";
     await user.type(await screen.findByLabelText("Invite code"), code);
     await user.click(screen.getByRole("button", { name: "Check the code" }));
     const details = await screen.findByRole("region", { name: "Where this code leads" });
-    expect(check).toHaveBeenCalledWith(code, null);
+    expect(check).toHaveBeenCalledOnce();
     expect(details).toHaveTextContent("This code lets you join Spring Catalogue as Mia.");
     expect(details).toHaveTextContent("Google Cloud");
     expect(screen.queryByLabelText("Invite code")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Choose folder…" }));
     await user.click(await screen.findByRole("button", { name: "Join Spring Catalogue" }));
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
+    expect(join).toHaveBeenCalledWith(check.mock.calls[0]?.[0], "/Users/mia/Projects/Register");
+  });
+
+  it("discards an invite check whose id arrives after Back", async () => {
+    const { engine, user } = renderApp("#/join");
+    const response = delayReply();
+    vi.spyOn(engine, "beginInviteCheck").mockImplementation(async () => {
+      await response.pending;
+      return 71;
+    });
+    const check = vi.spyOn(engine, "checkInvite");
+    const forget = vi.spyOn(engine, "forgetInvite");
+    await user.type(await screen.findByLabelText("Invite code"), "example");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    await screen.findByRole("link", { name: "Harbour Lane Studio" });
+    await response.release();
+
+    expect(forget).toHaveBeenCalledWith(71);
+    expect(check).not.toHaveBeenCalled();
   });
 
   it("compares a folder that is already there and uses it with the choices made", async () => {
@@ -929,6 +950,7 @@ describe("App", () => {
 
   it("lets a member without access join again into the same folder", async () => {
     const { engine, user } = renderApp("#/");
+    const check = vi.spyOn(engine, "checkInvite");
     const joinAgain = vi.spyOn(engine, "joinAgain");
     await user.click(
       await screen.findByRole("link", { name: "Join again with a new invite code…" }),
@@ -937,8 +959,37 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Check the code" }));
     await user.click(await screen.findByRole("button", { name: "Join again" }));
 
-    expect(joinAgain).toHaveBeenCalledWith("/Users/mia/Registers/Spring Catalogue");
+    expect(joinAgain).toHaveBeenCalledWith(
+      check.mock.calls[0]?.[0],
+      "/Users/mia/Registers/Spring Catalogue",
+    );
     expect(await screen.findByRole("heading", { name: "Spring Catalogue" })).toBeInTheDocument();
+  });
+
+  it("stays on the register list when Join again succeeds after Back", async () => {
+    const { engine, user } = renderApp("#/");
+    const response = delayReply();
+    const join = engine.joinAgain.bind(engine);
+    vi.spyOn(engine, "joinAgain").mockImplementation(async (id, folder) => {
+      const result = await join(id, folder);
+      await response.pending;
+      return result;
+    });
+    const forget = vi.spyOn(engine, "forgetInvite");
+    const check = vi.spyOn(engine, "checkInvite");
+    await user.click(
+      await screen.findByRole("link", { name: "Join again with a new invite code…" }),
+    );
+    await user.type(screen.getByLabelText("Invite code"), "a synthetic invitation");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    await user.click(await screen.findByRole("button", { name: "Join again" }));
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    await screen.findByRole("link", { name: "Spring Catalogue" });
+    expect(forget).toHaveBeenCalledWith(check.mock.calls[0]?.[0]);
+    await response.release();
+
+    expect(window.location.hash).toBe("#/");
+    expect(screen.queryByText("You joined Spring Catalogue again.")).toBeNull();
   });
 
   it("warns before asking for a setup code, then opens the owner’s register as the name they chose", async () => {

@@ -73,31 +73,45 @@ pub async fn create_register(
 }
 
 #[tauri::command]
-pub fn check_invite(
+pub fn begin_invite_check(
     registers: State<'_, Registers>,
     invite_code: String,
     passphrase: Option<String>,
-) -> Answer<InviteDetails> {
-    registers.check_invite(&invite_code, passphrase.as_deref())
+    rejoin_folder: Option<PathBuf>,
+) -> u64 {
+    registers.begin_invite_check(
+        &invite_code,
+        passphrase.as_deref(),
+        rejoin_folder.as_deref(),
+    )
 }
 
 #[tauri::command]
-pub fn forget_invite(registers: State<'_, Registers>) {
-    registers.forget_invite();
+pub async fn check_invite(registers: State<'_, Registers>, check_id: u64) -> Answer<InviteDetails> {
+    registers.check_invite(check_id)
+}
+
+#[tauri::command]
+pub fn forget_invite(registers: State<'_, Registers>, check_id: u64) {
+    registers.forget_invite(check_id);
 }
 
 #[tauri::command]
 pub async fn join_register(
     registers: State<'_, Registers>,
+    check_id: u64,
     folder: PathBuf,
 ) -> Answer<RegisterInfo> {
-    registers.join(&folder).await
+    registers.join(check_id, &folder).await
 }
 
-/// For a member of the register in `folder`: joins it again with the invite code last checked.
 #[tauri::command]
-pub async fn join_again(registers: State<'_, Registers>, folder: PathBuf) -> Answer<RegisterInfo> {
-    registers.join_again(&folder).await
+pub async fn join_again(
+    registers: State<'_, Registers>,
+    check_id: u64,
+    folder: PathBuf,
+) -> Answer<RegisterInfo> {
+    registers.join_again(check_id, &folder).await
 }
 
 #[tauri::command]

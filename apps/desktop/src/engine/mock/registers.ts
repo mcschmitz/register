@@ -23,7 +23,13 @@ const INVITED_REGISTER = "Spring Catalogue";
 const OWNED_REGISTER = "Riverside Sessions";
 
 export class MockRegisters extends MockBase {
-  private checkedInvite: { code: string } | null = null;
+  private inviteCheckId = 0;
+  private inviteCheck: {
+    incomplete: boolean;
+    needsPassphrase: boolean;
+    rejoinFolder: string | null;
+    checked: boolean;
+  } | null = null;
   private setup: SetupDetails | null = null;
   private ownerSetup: string | null = null;
   private ownerCheckId = 0;
@@ -264,23 +270,38 @@ export class MockRegisters extends MockBase {
     return register.info;
   }
 
-  async checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails> {
-    await this.wait(300);
+  beginInviteCheck(inviteCode: string, passphrase: string | null, rejoinFolder: string | null) {
     const code = inviteCode.trim();
-    this.checkedInvite = null;
-    if (code.length < 20) {
+    this.inviteCheck = {
+      incomplete: code.length < 20,
+      needsPassphrase: code.startsWith("P") && !passphrase,
+      rejoinFolder,
+      checked: false,
+    };
+    return this.settle(++this.inviteCheckId);
+  }
+
+  private requireInvite(checkId: number) {
+    if (!this.inviteCheck || checkId !== this.inviteCheckId) throw checkInviteAgain();
+    return this.inviteCheck;
+  }
+
+  async checkInvite(checkId: number): Promise<InviteDetails> {
+    await this.wait(300);
+    const invite = this.requireInvite(checkId);
+    if (invite.incomplete) {
       throw new EngineError(
         "invite-code-invalid",
         "The invite code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    if (code.startsWith("P") && !passphrase) {
+    if (invite.needsPassphrase) {
       throw new EngineError(
         "passphrase-needed",
         "This invite code is protected by a passphrase. Enter the passphrase you were given.",
       );
     }
-    this.checkedInvite = { code };
+    invite.checked = true;
     return {
       register: "reg-tour",
       registerName: INVITED_REGISTER,
@@ -289,20 +310,20 @@ export class MockRegisters extends MockBase {
     };
   }
 
-  forgetInvite(): Promise<void> {
-    this.checkedInvite = null;
+  forgetInvite(checkId: number): Promise<void> {
+    if (checkId === this.inviteCheckId) this.inviteCheck = null;
     return this.settle(undefined);
   }
 
-  async joinRegister(folder: string): Promise<RegisterInfo> {
+  private useInvite(checkId: number, rejoinFolder: string | null) {
+    const invite = this.requireInvite(checkId);
+    if (!invite.checked || invite.rejoinFolder !== rejoinFolder) throw checkInviteAgain();
+    this.inviteCheck = null;
+  }
+
+  async joinRegister(checkId: number, folder: string): Promise<RegisterInfo> {
     await this.wait(600);
-    if (!this.checkedInvite) {
-      throw new EngineError(
-        "invite-code-invalid",
-        "Paste the invite code again, then check where it leads.",
-      );
-    }
-    this.checkedInvite = null;
+    this.useInvite(checkId, null);
     const register = emptyRegister({
       id: "reg-tour",
       name: INVITED_REGISTER,
@@ -377,22 +398,16 @@ export class MockRegisters extends MockBase {
     return register.info;
   }
 
-  async joinAgain(folder: string): Promise<RegisterInfo> {
+  async joinAgain(checkId: number, folder: string): Promise<RegisterInfo> {
     await this.wait(600);
-    if (!this.checkedInvite) {
-      throw new EngineError(
-        "invite-code-invalid",
-        "Paste the new invite code again, then check where it leads.",
-      );
-    }
-    this.checkedInvite = null;
+    this.useInvite(checkId, folder);
     this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
     this.registers = this.registers.filter((r) => r.info.folder !== folder);
     const register = emptyRegister({
       id: "reg-tour",
       name: INVITED_REGISTER,
       folder,
-      me: { id: this.id("mem"), name: "Mia" },
+      me: { id: "mem-mia-tour", name: "Mia" },
       isOwner: false,
       storage: { provider: "google", name: "register-alex-q2v8", host: null },
     });
@@ -497,4 +512,11 @@ function ownerAccessOption(provider: SetupProvider, mode: OwnerAccessMode): stri
     );
   }
   return option;
+}
+
+function checkInviteAgain() {
+  return new EngineError(
+    "invite-code-invalid",
+    "Choose “Use another code” and check the invite code again before joining.",
+  );
 }

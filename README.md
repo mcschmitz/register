@@ -98,8 +98,9 @@ If opening was interrupted, use the same code and folder to finish.
 ### If you were invited
 
 1. Install Register.
-2. Choose **Join with an invite code**, paste the code and the passphrase, and choose a folder.
-   That is all: you need no account.
+2. Choose **Join with an invite code**, paste the code and the passphrase, and choose **Check the code**.
+3. Check the register and the name you'll join under, then choose a folder and join.
+   You don't need an account.
 
 The [user guide](docs/user-guide.md) covers each step, everyday use, and what to do when
 something goes wrong.

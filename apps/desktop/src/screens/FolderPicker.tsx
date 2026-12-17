@@ -4,8 +4,10 @@ import { useEngine } from "../engine/context";
 export function FolderPicker({
   folder,
   onChange,
+  disabled = false,
 }: {
   folder: string | null;
+  disabled?: boolean;
   onChange: (folder: string) => void;
 }) {
   const engine = useEngine();
@@ -19,6 +21,7 @@ export function FolderPicker({
       )}
       <button
         type="button"
+        disabled={disabled}
         className="button"
         onClick={() => {
           void engine.chooseFolder().then((chosen) => {

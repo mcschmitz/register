@@ -1,7 +1,8 @@
 import { CircleAlert, ShieldCheck } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
+import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine } from "../engine/context";
 import type { InviteDetails } from "../engine/registerTypes";
 import { EngineError } from "../engine/types";
@@ -11,22 +12,8 @@ import { useSubmit } from "../ui/useSubmit";
 import { FolderPicker } from "./FolderPicker";
 
 export function JoinRegister() {
-  const engine = useEngine();
-  const [details, setDetails] = useState<InviteDetails | null>(null);
+  const { details, check, discard, joining, join } = useInvite(null);
   const [folder, setFolder] = useState<string | null>(null);
-  const joining = useSubmit();
-  const joined = useKeptInvite();
-
-  const join = () => {
-    if (!folder) return;
-    joining.submit(
-      () => engine.joinRegister(folder),
-      (register) => {
-        joined.current = true;
-        navigate({ screen: "register", registerId: register.id });
-      },
-    );
-  };
 
   return (
     <JoinFrame
@@ -39,7 +26,7 @@ export function JoinRegister() {
         </>
       }
       details={details}
-      onChecked={setDetails}
+      check={check}
     >
       {(checked) => (
         <JoinStep
@@ -53,15 +40,18 @@ export function JoinRegister() {
           joining={joining}
           ready={folder !== null}
           joinLabel={`Join ${checked.registerName}`}
-          onJoin={join}
+          onJoin={() => {
+            if (folder) join(folder);
+          }}
           onAnotherCode={() => {
-            setDetails(null);
+            discard();
+            setFolder(null);
           }}
         >
           <div className="step plain">
             <h2>Choose a folder on this computer</h2>
             <p className="muted">Shared projects will be downloaded into this folder.</p>
-            <FolderPicker folder={folder} onChange={setFolder} />
+            <FolderPicker folder={folder} onChange={setFolder} disabled={joining.working} />
           </div>
         </JoinStep>
       )}
@@ -75,13 +65,13 @@ export function JoinFrame({
   title,
   lead,
   details,
-  onChecked,
+  check,
   children,
 }: {
   title: string;
   lead: ReactNode;
   details: InviteDetails | null;
-  onChecked: (details: InviteDetails) => void;
+  check: CheckInvite;
   children: (details: InviteDetails) => ReactNode;
 }) {
   return (
@@ -90,7 +80,7 @@ export function JoinFrame({
       <main className="page narrow">
         <h1>{title}</h1>
         <p className="lead">{lead}</p>
-        {details === null ? <InviteCodeForm onChecked={onChecked} /> : children(details)}
+        {details === null ? <InviteCodeForm check={check} /> : children(details)}
       </main>
     </>
   );
@@ -134,13 +124,17 @@ export function JoinStep({
         </Notice>
       )}
       <div className="button-row">
-        <UseAnotherCode
+        <button
+          type="button"
+          className="button"
           disabled={working}
           onClick={() => {
             onAnotherCode();
             setError(null);
           }}
-        />
+        >
+          Use another code
+        </button>
         <button type="submit" className="button button-primary" disabled={!ready || working}>
           {working ? "Joining…" : joinLabel}
         </button>
@@ -149,23 +143,62 @@ export function JoinStep({
   );
 }
 
-/** The engine holds a checked code until it is used; leaving the screen lets go of it unless
- * the returned flag was set. */
-export function useKeptInvite() {
+type CheckInvite = (code: string, passphrase: string | null) => Promise<void>;
+
+export function useInvite(rejoinFolder: string | null) {
   const engine = useEngine();
-  const used = useRef(false);
-  useEffect(
-    () => () => {
-      if (!used.current) void engine.forgetInvite();
-    },
-    [engine],
-  );
-  return used;
+  const tasks = useTasks();
+  const joining = useSubmit();
+  const [details, setDetails] = useState<(InviteDetails & { checkId: number }) | null>(null);
+  const active = useRef<{ id?: number } | null>(null);
+
+  const forget = useCallback(() => {
+    const id = active.current?.id;
+    active.current = null;
+    if (id !== undefined) void engine.forgetInvite(id);
+  }, [engine]);
+
+  useEffect(() => forget, [forget]);
+
+  const check: CheckInvite = async (code, passphrase) => {
+    const attempt: { id?: number } = {};
+    active.current = attempt;
+    const id = await engine.beginInviteCheck(code, passphrase, rejoinFolder);
+    if (active.current !== attempt) {
+      void engine.forgetInvite(id);
+      return;
+    }
+    attempt.id = id;
+    const checked = await engine.checkInvite(id);
+    if (active.current === attempt) setDetails({ ...checked, checkId: id });
+  };
+
+  const discard = () => {
+    forget();
+    setDetails(null);
+  };
+
+  const join = (folder: string) => {
+    if (!details) return;
+    const { checkId } = details;
+    joining.submit(
+      () =>
+        rejoinFolder === null
+          ? engine.joinRegister(checkId, folder)
+          : engine.joinAgain(checkId, folder),
+      (register) => {
+        if (active.current?.id !== checkId) return;
+        active.current = null;
+        if (rejoinFolder !== null) tasks.notify(`You joined ${register.name} again.`);
+        navigate({ screen: "register", registerId: register.id });
+      },
+    );
+  };
+
+  return { details, check, discard, joining, join };
 }
 
-/** Asks for an invite code and its passphrase, and hands on where the code leads. */
-function InviteCodeForm({ onChecked }: { onChecked: (details: InviteDetails) => void }) {
-  const engine = useEngine();
+function InviteCodeForm({ check }: { check: CheckInvite }) {
   const [inviteCode, setInviteCode] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const { working, error, submit } = useSubmit();
@@ -174,13 +207,12 @@ function InviteCodeForm({ onChecked }: { onChecked: (details: InviteDetails) => 
     error instanceof EngineError &&
     (error.kind === "passphrase-needed" || error.kind === "passphrase-wrong");
 
-  const check = () => {
+  const checkCode = () => {
     submit(
-      () => engine.checkInvite(inviteCode, passphrase || null),
-      (checked) => {
+      () => check(inviteCode, passphrase || null),
+      () => {
         setInviteCode("");
         setPassphrase("");
-        onChecked(checked);
       },
       { idle: true },
     );
@@ -191,7 +223,7 @@ function InviteCodeForm({ onChecked }: { onChecked: (details: InviteDetails) => 
       className="steps"
       onSubmit={(event) => {
         event.preventDefault();
-        if (inviteCode.trim()) check();
+        if (inviteCode.trim()) checkCode();
       }}
     >
       <div className="field">
@@ -262,22 +294,5 @@ function InviteDetailsCard({ details, children }: { details: InviteDetails; chil
         </p>
       </div>
     </section>
-  );
-}
-
-function UseAnotherCode({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  const engine = useEngine();
-  return (
-    <button
-      type="button"
-      className="button"
-      disabled={disabled}
-      onClick={() => {
-        void engine.forgetInvite();
-        onClick();
-      }}
-    >
-      Use another code
-    </button>
   );
 }

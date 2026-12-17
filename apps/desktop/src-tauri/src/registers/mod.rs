@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::notices::{Next, Target, Tracker};
 use crate::problem::Problem;
 
-use invites::{CreatedInvite, PendingInvite};
+use invites::{CreatedInvite, InviteCheck};
 pub use invites::{InviteMade, InvitePart};
 pub use outlets::{Announcer, Event};
 use outlets::{Listener, Outlets};
@@ -102,7 +102,9 @@ pub struct Registers {
     /// Folders the person chose in the folder picker; only these become registers.
     picked: Mutex<HashSet<PathBuf>>,
     /// Kept between showing where an invite leads and joining, so the window can drop the code.
-    invite: Mutex<Option<PendingInvite>>,
+    invite: Mutex<InviteCheck>,
+    /// Two joins must not interleave writes to the same folder or keychain entry.
+    joining: tokio::sync::Mutex<()>,
     /// Kept between checking a setup code and creating the register, for the same reason.
     setup: Mutex<Option<OwnerSetup>>,
     /// The same for replacing the owner's access to the register in a folder.
@@ -134,6 +136,7 @@ impl Registers {
             entries: Mutex::new(Vec::new()),
             picked: Mutex::default(),
             invite: Mutex::default(),
+            joining: tokio::sync::Mutex::default(),
             setup: Mutex::default(),
             replacement: Mutex::default(),
             owned: Mutex::default(),

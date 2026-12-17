@@ -4,11 +4,11 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use ulid::Ulid;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::access::LOCAL_DIR;
 use crate::model::ProjectId;
 use crate::profile;
+use crate::project_folder::name_key;
 use crate::scan::{self, Glance, IgnoreRules};
 use crate::versions::{Register, VersionsError};
 
@@ -164,7 +164,7 @@ impl FolderMap {
         self.folders.retain(|_, (id, _)| *id != project);
         if let Some(inspection) = inspection {
             self.folders.insert(
-                folder_key(&inspection.folder),
+                name_key(&inspection.folder),
                 (project, inspection.rules.clone()),
             );
         }
@@ -197,15 +197,10 @@ impl FolderMap {
                 .then(|| state_file_project(&file))
                 .flatten();
         }
-        let (project, rules) = self.folders.get(&folder_key(&first))?;
+        let (project, rules) = self.folders.get(&name_key(&first))?;
         let rest: Vec<_> = names.collect::<Option<_>>()?;
         (!is_ignored(rules, &rest)).then_some(*project)
     }
-}
-
-/// Folder names compared as macOS and Windows compare them.
-fn folder_key(name: &str) -> String {
-    name.nfc().collect::<String>().to_lowercase()
 }
 
 /// Whether the path, or a folder it is in, is ignored. Whether a removed path was a folder is

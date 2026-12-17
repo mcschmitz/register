@@ -19,12 +19,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::OwnedMutexGuard;
 use ulid::Ulid;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::access::{LOCAL_DIR, names_local_dir};
 use crate::model::{
     Author, DeviceId, FORMAT_VERSION, FileEntry, ProjectId, RelPath, TrashRetention, Version,
 };
+use crate::project_folder::same_name;
 use crate::scan::{LinkOnTheWay, Problem};
 use crate::store::{RemoteStore, StoreError};
 use crate::timestamp::Timestamp;
@@ -395,10 +395,4 @@ fn local_dir_name(folder: &str) -> VersionsError {
         name: folder.to_owned(),
         reason: "Register uses this name itself".into(),
     }
-}
-
-/// Whether two folder names would be the same folder on macOS or Windows.
-fn same_name(a: &str, b: &str) -> bool {
-    let key = |name: &str| name.nfc().collect::<String>().to_lowercase();
-    key(a) == key(b)
 }

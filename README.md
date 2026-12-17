@@ -11,6 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/mcschmitz/register/actions/workflows/ci.yml?query=branch%3Adevelopment+event%3Apush"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mcschmitz/register/ci.yml?branch=development&event=push&label=CI"></a>
+  <a href="CONTRIBUTING.md#line-coverage"><img alt="Rust core line coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmcschmitz%2Fregister%2Fcoverage%2Fcore.json"></a>
+  <a href="CONTRIBUTING.md#line-coverage"><img alt="Desktop UI line coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmcschmitz%2Fregister%2Fcoverage%2Fui.json"></a>
   <a href="https://github.com/mcschmitz/register/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mcschmitz/register"></a>
   <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-4c6e5a">
   <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/github/license/mcschmitz/register"></a>

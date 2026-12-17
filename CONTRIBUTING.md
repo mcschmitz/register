@@ -77,6 +77,41 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
   [setup/google/README.md](setup/google/README.md#testing-against-a-real-bucket)). A plain
   `cargo test` skips both.
 
+### Line coverage
+
+On pushes to `development`, the [unit tests](.github/workflows/unit-tests.yml) measure two
+percentages on Linux. A combined number would mostly reflect the larger Rust codebase.
+Pull requests skip instrumentation. Neither percentage blocks a change. One measurement
+gives us a baseline but tells us little about how much the numbers normally vary.
+
+- **Core** uses cargo-llvm-cov for `register-core` unit tests and the offline `owner_access`
+  and `two_members` integration tests. It excludes dependencies, build output, separate test
+  files and provider fakes. LLVM counts inline tests in the source files they exercise.
+  The command line, native desktop shell, setup scripts and live storage tests are outside
+  this measurement.
+- **UI** uses Vitest's V8 provider for TypeScript and React under `apps/desktop/src`,
+  including files no test imports. It skips declarations, tests, test helpers, the browser
+  preview engine, the entry point and the adapter that calls the native window commands.
+
+After both suites pass, a separate job writes only `core.json` and `ui.json` to the
+`coverage` branch when the displayed values change. [Shields](https://shields.io/badges/endpoint-badge)
+can render those two public files without an account or an upload token.
+[Codecov](https://docs.codecov.com/docs/pull-request-comments) could also show how a pull
+request changes coverage. For two totals we can keep the detailed reports on the runner
+and skip uploading them to another service.
+
+To reproduce the measurements from the repository root, run these commands after `pnpm install`.
+The last command prints the two badge records.
+
+```sh
+rustup component add llvm-tools-preview
+cargo install --locked cargo-llvm-cov@0.9.4
+cargo llvm-cov --locked -p register-core --lib --test owner_access --test two_members \
+  --ignore-filename-regex '/fake\.rs$' --json --summary-only --output-path target/core-coverage.json
+pnpm --filter @register/desktop test --coverage
+node .github/coverage.mjs
+```
+
 ## Dependency audits
 
 The [Dependency audit](.github/workflows/dependency-audit.yml) workflow checks the default

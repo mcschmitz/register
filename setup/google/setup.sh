@@ -168,6 +168,7 @@ if [[ -z "$region" ]]; then
     esac
     break
   done
+  [[ -n "$region" ]] || fail "No place was chosen. Nothing was changed."
 fi
 
 signed_in
@@ -185,7 +186,9 @@ if [[ $(wc -l <<<"$billing") -gt 1 ]]; then
   say "You have more than one billing account. Which one should pay for Register?"
   accounts=()
   while IFS= read -r account; do accounts+=("$account"); done <<<"$billing"
+  billing=""
   select billing in "${accounts[@]}"; do [[ -n "$billing" ]] && break; done
+  [[ -n "$billing" ]] || fail "No billing account was chosen. Nothing was changed."
 fi
 
 say "Creating project $project ..."

@@ -23,6 +23,7 @@ admin="register-admin@register-band-k3x9.iam.gserviceaccount.com"
 case "$1 $2 $3" in
   "config get-value account") echo owner@example.com ;;
   "projects list --filter=projectId:register-*") cat "$state/projects" ;;
+  "billing accounts list") printf 'billingAccounts/one\nbillingAccounts/two\n' ;;
   "storage cat gs://register-band-k3x9/register.json") echo '{"format":1,"id":"x","name":"Band"}' ;;
   "storage cat gs://register-duo-a1b2/register.json") printf '{"format":1,"id":"y","name":"Duo\\u001b[2J"}' ;;
   "storage cat gs://register-new-c3d4/register.json") exit 1 ;;
@@ -201,4 +202,24 @@ fn no_answer_to_which_register_changes_nothing() {
     assert!(said.contains("No register was chosen."), "{said}");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("register-setup1-"));
     assert_eq!(keys(state), ["older"]);
+}
+
+#[test]
+fn no_answer_to_a_setup_question_makes_nothing() {
+    let state = fake_gcloud();
+    let state = state.path();
+
+    let no_place = run_with(state, &[], "");
+    let no_account = run_with(state, &["europe-west1"], "");
+
+    for (output, said) in [
+        (no_place, "No place was chosen."),
+        (no_account, "No billing account was chosen."),
+    ] {
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(said), "{stderr}");
+    }
+    let calls = fs::read_to_string(state.join("calls")).unwrap();
+    assert!(!calls.contains("projects create"), "{calls}");
 }

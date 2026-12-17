@@ -24,6 +24,13 @@ use crate::store::{
 use crate::timestamp::Timestamp;
 use crate::versions::{self, Sharer};
 
+fn setup_command(script: &str) -> String {
+    format!(
+        "bash -c \"$(echo {} | base64 -d)\" register-setup",
+        data_encoding::BASE64.encode(script.as_bytes())
+    )
+}
+
 /// Manages one bucket's member credentials with the owner's admin credential.
 #[async_trait]
 pub trait Provisioner: Send + Sync {

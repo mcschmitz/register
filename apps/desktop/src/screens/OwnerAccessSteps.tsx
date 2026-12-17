@@ -1,9 +1,9 @@
 import { ExternalLink } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import type { OwnerAccessMode, StorageProvider, StorageSetup } from "../engine/registerTypes";
+import type { OwnerAccessMode, SetupProvider, StorageSetup } from "../engine/registerTypes";
 import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
 import { SetupCommand } from "./SetupCommand";
-import { wordsFor } from "./setupProviders";
+import { setupWords } from "./setupProviders";
 
 /** The steps at the provider that make the owner a setup code: open its page, run the command
  * there, and paste the code, which `children` asks for. */
@@ -16,7 +16,7 @@ export function OwnerAccessSteps({
   runs,
   children,
 }: {
-  provider: StorageProvider;
+  provider: SetupProvider;
   /** Ends "sign in with the account", naming how the owner made the register. */
   madeWith: string;
   mode: OwnerAccessMode | null;
@@ -35,7 +35,7 @@ export function OwnerAccessSteps({
     opened?.provider === provider && openedFor.mode === mode && openedFor.named === named
       ? opened
       : null;
-  const words = wordsFor(provider);
+  const words = setupWords[provider];
 
   return (
     <ol className="expect-list owner-access-steps">

@@ -40,10 +40,12 @@ import type {
   RegisterId,
   RegisterInfo,
   SetupDetails,
+  SetupProvider,
   StorageProvider,
   StorageSetup,
   TrashRetention,
 } from "./registerTypes";
+import { setupProviders } from "./registerTypes";
 
 export interface AppInfo {
   /** Started with a local folder standing in for the online storage. */
@@ -133,6 +135,7 @@ type EngineErrorKind =
   | "storage-not-ready"
   | "storage-in-use"
   | "not-owner"
+  | "unsupported"
   | "access-denied"
   | "owner-access-missing"
   | "owner-devices-unsupported"
@@ -156,18 +159,29 @@ export class EngineError extends Error {
   }
 }
 
+export function requireSetupProvider(provider: StorageProvider): SetupProvider {
+  const supported = setupProviders.find((option) => option === provider);
+  if (!supported) {
+    throw new EngineError(
+      "unsupported",
+      "This isn’t possible with this kind of online storage yet.",
+    );
+  }
+  return supported;
+}
+
 export interface Engine {
   appInfo(): Promise<AppInfo>;
   listRegisters(): Promise<RegisterEntry[]>;
   /** Opens the provider's setup page and returns the command to run there, which names this
    * computer `computer` where the storage keeps names. */
-  openStorageSetup(provider: StorageProvider, computer: string | null): Promise<StorageSetup>;
+  openStorageSetup(provider: SetupProvider, computer: string | null): Promise<StorageSetup>;
   /** Native folder picker; `null` when cancelled. Only folders chosen here can become
    * registers. */
   chooseFolder(): Promise<string | null>;
   /** Checks the setup code against the chosen provider and keeps it for `createRegister`, so
    * the UI can let go of it. Refused with "trial-mode" in a trial, which needs no code. */
-  checkSetupCode(setupCode: string, provider: StorageProvider): Promise<SetupDetails>;
+  checkSetupCode(setupCode: string, provider: SetupProvider): Promise<SetupDetails>;
   forgetSetupCode(): Promise<void>;
   /** Creates a register in the storage of the setup code last checked. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
@@ -190,7 +204,7 @@ export interface Engine {
    * returns the command that makes a setup code there. With "replace-all", making it ends the
    * owner's access on every other computer; "add-one", offered by Amazon, keeps it. */
   openOwnedRegisterSetup(
-    provider: StorageProvider,
+    provider: SetupProvider,
     mode: OwnerAccessMode,
     computer: string | null,
   ): Promise<StorageSetup>;

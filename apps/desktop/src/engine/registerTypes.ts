@@ -4,6 +4,9 @@ export type RegisterId = string;
 
 export type StorageProvider = "google" | "amazon" | "azure";
 
+export const setupProviders = ["google", "amazon"] as const satisfies readonly StorageProvider[];
+export type SetupProvider = (typeof setupProviders)[number];
+
 /** How the owner gets fresh owner access: ending it on every other computer, or for one more. */
 export type OwnerAccessMode = "replace-all" | "add-one";
 
@@ -49,14 +52,14 @@ export interface InviteDetails {
 
 /** Where a checked setup code leads. The engine keeps the code for `createRegister`. */
 export interface SetupDetails {
-  storage: Storage;
+  storage: Storage & { provider: SetupProvider };
 }
 
 /** How long projects stay in the trash before they are erased for good. */
 export type TrashRetention = { days: number } | "never";
 
 export interface StorageSetup {
-  provider: StorageProvider;
+  provider: SetupProvider;
   url: string;
   /** To run on the page at `url`. */
   command: string;
@@ -81,7 +84,7 @@ export interface OwnedDetails {
   identities: KnownIdentity[];
   /** Safety settings the online storage lacks, in plain words. */
   storageProblems: string[];
-  /** False when Google could not be asked whether the access can add and remove people. */
+  /** False when the provider could not confirm that this access can add and remove people. */
   membersConfirmed: boolean;
 }
 
@@ -93,7 +96,7 @@ export interface OwnerAccessReplaced {
   register: RegisterInfo;
   /** Safety settings the online storage lacks, in plain words. */
   storageProblems: string[];
-  /** False when Google could not be asked whether the new access can add and remove people. */
+  /** False when the provider could not confirm that this access can add and remove people. */
   membersConfirmed: boolean;
 }
 

@@ -16,7 +16,7 @@ import { Notice, errorMessage } from "../ui/ui";
 import { Choices } from "./OpenOwnRegister";
 import { NoCodeInTrial, OwnerAccessSteps } from "./OwnerAccessSteps";
 import { SetupCodeField } from "./SetupCodeField";
-import { wordsFor } from "./setupProviders";
+import { setupWords } from "./setupProviders";
 
 export function WhenToReplace() {
   return (
@@ -88,7 +88,7 @@ export function ReplaceOwnerAccess({
       >
         <NewCodeForm
           replacing={replacing}
-          codeStart={wordsFor(steps.provider).codeStart}
+          codeStart={setupWords[steps.provider].codeStart}
           mode={mode}
           problem={problem}
         />

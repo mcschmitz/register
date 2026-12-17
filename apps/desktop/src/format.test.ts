@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Storage } from "./engine/registerTypes";
-import { describeStorage, storageText, summarizeStorage } from "./format";
+import { type StorageWords, describeStorage, summarizeStorage } from "./format";
+
+function storageText({ before, name, after }: StorageWords): string {
+  return `${before}${name ?? ""}${after}`;
+}
 
 const storage = (provider: Storage["provider"], host: string | null = null): Storage => ({
   provider,

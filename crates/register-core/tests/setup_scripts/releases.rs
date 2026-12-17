@@ -58,11 +58,11 @@ esac
 
 const FAKE_PNPM: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
-echo "$*" >>"$FAKE_STATE/pnpm_calls"
 while [[ $# -gt 0 ]]; do
   [[ "$1" == --write-keys ]] && key="$2"
   shift
 done
+echo "$key" >>"$FAKE_STATE/pnpm_calls"
 echo "FAKE-PRIVATE-KEY" >"$key"
 echo "FAKE-PUBLIC-KEY" >"$key.pub"
 echo "Your keypair was generated successfully"
@@ -169,14 +169,6 @@ fn setting_up_stops_before_creating_access_when_the_account_forbids_public_stora
     assert!(!state.join("pool").exists());
 }
 
-fn key_files(home: &Path) -> (String, String) {
-    let key = home.join(".tauri/register-updates.key");
-    (
-        key.display().to_string(),
-        fs::read_to_string(key.with_extension("key.pub")).unwrap_or_default(),
-    )
-}
-
 #[test]
 fn the_update_key_goes_into_the_repository_settings_without_being_printed() {
     let state = stand_in::folder(&[("pnpm", FAKE_PNPM), ("gh", FAKE_GH)]);
@@ -196,9 +188,13 @@ fn the_update_key_goes_into_the_repository_settings_without_being_printed() {
     let again = run(UPDATE_KEY, &args, state, "hunter2\n");
 
     assert!(output.status.success(), "{}", said(&output));
+    assert!(again.status.success());
+    assert!(state.join(".tauri/register-updates.key").is_file());
+    let made = fs::read_to_string(state.join("pnpm_calls")).unwrap();
+    assert_eq!(made.lines().count(), 1, "the key is made only once");
     for text in [said(&output), said(&again)] {
         assert!(!text.contains("FAKE-PRIVATE-KEY") && !text.contains("hunter2"));
-        assert!(text.contains(&key_files(state).0) && text.contains("Back up"));
+        assert!(text.contains(made.trim_end()) && text.contains("Back up"));
     }
     let settings = fs::read_to_string(state.join("settings")).unwrap();
     let first_run: Vec<&str> = settings.lines().take(7).collect();
@@ -214,8 +210,6 @@ fn the_update_key_goes_into_the_repository_settings_without_being_printed() {
             "UPDATE_SERVICE_ACCOUNT=register-releases@p.iam.gserviceaccount.com",
         ]
     );
-    let made = fs::read_to_string(state.join("pnpm_calls")).unwrap();
-    assert_eq!(made.lines().count(), 1, "the key is made only once");
 }
 
 #[test]

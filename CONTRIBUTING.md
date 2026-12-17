@@ -61,6 +61,12 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 
 - Engine tests use `object_store`'s in-memory or local-filesystem backends and temporary
   folders. No network, no real cloud accounts.
+- Run the offline setup tests with `cargo test -p register-core --test setup_scripts`. They
+  need Bash and Python 3. On Windows, put Git for Windows and `python.exe` on PATH. The tests
+  use Git Bash and temporary stand-ins for the providers, pnpm and GitHub. Only the Amazon
+  test that sends SIGHUP to simulate a closing terminal needs Unix. Each script has a
+  one-minute limit. A timeout stops its process group on Unix or its process tree with
+  `taskkill /T /F` on Windows.
 - One test per behaviour. Do not test third-party libraries, or repeat a cheaper test at a
   slower level.
 - Code that touches paths, file metadata or the keychain must work on Linux, macOS and Windows.

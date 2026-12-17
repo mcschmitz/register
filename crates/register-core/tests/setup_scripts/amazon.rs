@@ -3,8 +3,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Child, Command, Output};
-use std::time::{Duration, Instant};
+use std::process::{Child, Output};
 
 use data_encoding::BASE64URL_NOPAD;
 use register_core::engine::{Credential, RemoteLocation};
@@ -260,8 +259,12 @@ fn a_setup_that_stops_part_way_removes_what_it_made() {
     assert_nothing_left(state);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
     let state = fake_aws();
     let state = state.path();
     fs::write(state.join("hang"), "create-access-key").unwrap();

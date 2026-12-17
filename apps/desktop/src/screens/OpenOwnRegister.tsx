@@ -1,21 +1,23 @@
-import { CircleAlert, ExternalLink, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { CircleAlert, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine } from "../engine/context";
-import {
-  type IdentityChoice,
-  type OwnedDetails,
-  type OwnerAccessMode,
-  type OwnerAccessReplaced,
-  type StorageProvider,
-  type StorageSetup,
-} from "../engine/types";
+import type {
+  IdentityChoice,
+  OwnedDetails,
+  OwnerAccessMode,
+  OwnerAccessReplaced,
+  StorageProvider,
+} from "../engine/registerTypes";
 import { describeStorage, formatDay, plural, providerName } from "../format";
+import { NameField } from "../ui/NameField";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
-import { ComputerNameField, fitsStorage, nameOrNull, useComputerName } from "./ComputerName";
-import { FolderPicker, SetupCommand } from "./CreateRegister";
+import { useSubmit } from "../ui/useSubmit";
+import { FolderPicker } from "./FolderPicker";
+import { NoCodeInTrial, OwnerAccessSteps } from "./OwnerAccessSteps";
+import { SetupCodeField } from "./SetupCodeField";
 import { type SetupProvider, setupProviders, setupWords } from "./setupProviders";
 
 /** For an owner whose register is not on this computer, as after losing the one that had it. */
@@ -150,31 +152,15 @@ function GetTheCode({
   const [provider, setProvider] = useState<SetupProvider>("google");
   const [chosenMode, setMode] = useState<OwnerAccessMode>("replace-all");
   const mode = provider === "amazon" ? chosenMode : "replace-all";
-  const [computer, setComputer] = useComputerName();
-  const named = provider === "amazon" ? nameOrNull(computer) : null;
-  const [opened, setSetup] = useState<StorageSetup | null>(null);
-  const [openedFor, setOpenedFor] = useState({ mode, named });
-  const setup =
-    opened?.provider === provider && openedFor.mode === mode && openedFor.named === named
-      ? opened
-      : null;
   const [code, setCode] = useState("");
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const ids = { code: useId(), hint: useId() };
-  const words = setupWords[provider];
+  const { working, error, setError, submit } = useSubmit();
 
   const check = () => {
-    setWorking(true);
-    setError(null);
-    engine.checkOwnedSetupCode(code).then(
+    submit(
+      () => engine.checkOwnedSetupCode(code),
       (checked) => {
         setCode("");
         onChecked(checked);
-      },
-      (caught: unknown) => {
-        setError(caught);
-        setWorking(false);
       },
     );
   };
@@ -187,143 +173,148 @@ function GetTheCode({
 
   if (trial) {
     return (
-      <>
-        <p className="muted">In this trial no setup code is needed.</p>
-        {problem}
-        <div className="button-row">
-          <button
-            type="button"
-            className="button button-primary"
-            disabled={working}
-            onClick={check}
-          >
-            {working ? "Looking…" : "Look for the register"}
-          </button>
-        </div>
-      </>
+      <NoCodeInTrial
+        problem={problem}
+        working={working}
+        label="Look for the register"
+        workingLabel="Looking…"
+        onClick={check}
+      />
     );
   }
 
   return (
     <>
-      <div className="step plain">
-        <Choices<SetupProvider>
-          title="Where are its files kept?"
-          name="provider"
-          value={provider}
-          options={setupProviders.map((option) => ({
-            value: option,
-            label: setupWords[option].name,
-            hint: `In your own ${setupWords[option].account}.`,
-          }))}
-          onChange={setProvider}
-        />
-      </div>
-      {provider === "amazon" && (
-        <div className="step plain">
-          <Choices<OwnerAccessMode>
-            title="Your other computers"
-            name="mode"
-            value={chosenMode}
-            options={[
-              {
-                value: "replace-all",
-                label: "End their owner access",
-                hint: "For a lost computer, or one that may be in someone else’s hands.",
-              },
-              {
-                value: "add-one",
-                label: "Keep their owner access",
-                hint: "This computer gets owner access too.",
-              },
-            ]}
-            onChange={setMode}
-          />
-        </div>
-      )}
+      <WhereKept provider={provider} onChange={setProvider} />
+      {provider === "amazon" && <OtherComputers mode={chosenMode} onChange={setMode} />}
       <BeforeYouStart provider={provider} mode={mode} />
-      <ol className="expect-list owner-access-steps">
-        <li>
-          <p>
-            Open {words.name} and sign in with the {words.account} you set up the register with.
-          </p>
-          {provider === "amazon" && <ComputerNameField value={computer} onChange={setComputer} />}
-          <div className="button-row">
-            <button
-              type="button"
-              className={setup ? "button" : "button button-primary"}
-              disabled={provider === "amazon" && !fitsStorage(computer)}
-              onClick={() => {
-                setError(null);
-                engine.openOwnedRegisterSetup(provider, mode, named).then((opened) => {
-                  setOpenedFor({ mode, named });
-                  setSetup(opened);
-                }, setError);
-              }}
-            >
-              <ExternalLink aria-hidden size={18} />
-              {setup ? "Open it again" : `Open ${words.name}`}
-            </button>
-          </div>
-        </li>
-        <li>
-          <p>
-            Copy this command, click into {words.panel}, paste it and press Enter. It finds your
-            registers and asks which one if you have several.{" "}
-            {mode === "replace-all" ? (
-              <>
-                It then names the register and waits until you type <strong>yes</strong>, and shows
-                a setup code; copy all of it.
-              </>
-            ) : (
-              "It then shows a setup code for this computer; copy all of it."
-            )}
-          </p>
-          {setup ? (
-            <SetupCommand command={setup.command} />
-          ) : (
-            <p className="muted small">The command appears here once {words.name} is open.</p>
-          )}
-        </li>
-        <li>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (code.trim()) check();
-            }}
-          >
-            <div className="field">
-              <label className="field-label" htmlFor={ids.code}>
-                Setup code
-              </label>
-              <textarea
-                id={ids.code}
-                rows={4}
-                value={code}
-                spellCheck={false}
-                autoComplete="off"
-                aria-describedby={ids.hint}
-                onChange={(event) => {
-                  setCode(event.target.value);
-                }}
-              />
-              <span id={ids.hint} className="muted small">
-                It starts with “{words.codeStart}”. Keep it to yourself.
-              </span>
-            </div>
-            {problem}
-            <div className="button-row">
-              <button
-                type="submit"
-                className="button button-primary"
-                disabled={working || !code.trim()}
-              >
-                {working ? "Checking…" : "Check the code"}
-              </button>
-            </div>
-          </form>
-        </li>
-      </ol>
+      <OwnerAccessSteps
+        provider={provider}
+        madeWith="you set up the register with"
+        mode={mode}
+        open={(opening, computer) => engine.openOwnedRegisterSetup(provider, opening, computer)}
+        onError={setError}
+        runs={<WhatTheCommandDoes mode={mode} />}
+      >
+        <CodeForm
+          code={code}
+          onCode={setCode}
+          codeStart={setupWords[provider].codeStart}
+          working={working}
+          problem={problem}
+          onCheck={check}
+        />
+      </OwnerAccessSteps>
+    </>
+  );
+}
+
+function CodeForm({
+  code,
+  onCode,
+  codeStart,
+  working,
+  problem,
+  onCheck,
+}: {
+  code: string;
+  onCode: (code: string) => void;
+  codeStart: string;
+  working: boolean;
+  problem: ReactNode;
+  onCheck: () => void;
+}) {
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (code.trim()) onCheck();
+      }}
+    >
+      <SetupCodeField
+        label="Setup code"
+        value={code}
+        onChange={onCode}
+        codeStart={codeStart}
+        advice="Keep it to yourself."
+      />
+      {problem}
+      <div className="button-row">
+        <button type="submit" className="button button-primary" disabled={working || !code.trim()}>
+          {working ? "Checking…" : "Check the code"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function WhereKept({
+  provider,
+  onChange,
+}: {
+  provider: SetupProvider;
+  onChange: (provider: SetupProvider) => void;
+}) {
+  return (
+    <div className="step plain">
+      <Choices<SetupProvider>
+        title="Where are its files kept?"
+        name="provider"
+        value={provider}
+        options={setupProviders.map((option) => ({
+          value: option,
+          label: setupWords[option].name,
+          hint: `In your own ${setupWords[option].account}.`,
+        }))}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+function OtherComputers({
+  mode,
+  onChange,
+}: {
+  mode: OwnerAccessMode;
+  onChange: (mode: OwnerAccessMode) => void;
+}) {
+  return (
+    <div className="step plain">
+      <Choices<OwnerAccessMode>
+        title="Your other computers"
+        name="mode"
+        value={mode}
+        options={[
+          {
+            value: "replace-all",
+            label: "End their owner access",
+            hint: "For a lost computer, or one that may be in someone else’s hands.",
+          },
+          {
+            value: "add-one",
+            label: "Keep their owner access",
+            hint: "This computer gets owner access too.",
+          },
+        ]}
+        onChange={onChange}
+      />
+    </div>
+  );
+}
+
+function WhatTheCommandDoes({ mode }: { mode: OwnerAccessMode }) {
+  return (
+    <>
+      It finds your registers and asks which one if you have several.{" "}
+      {mode === "replace-all" ? (
+        <>
+          It then names the register and waits until you type <strong>yes</strong>, and shows a
+          setup code; copy all of it.
+        </>
+      ) : (
+        "It then shows a setup code for this computer; copy all of it."
+      )}
     </>
   );
 }
@@ -338,31 +329,15 @@ function ChooseAndOpen({
   onAnotherCode: () => void;
 }) {
   const engine = useEngine();
-  const { trial } = useAppInfo();
   const [chosen, setChosen] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [folder, setFolder] = useState<string | null>(null);
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const ids = { name: useId(), legend: useId() };
-  const someoneNew = chosen === "new";
-  const identity: IdentityChoice | null =
-    chosen === null
-      ? null
-      : someoneNew
-        ? newName.trim()
-          ? { kind: "new", name: newName.trim() }
-          : null
-        : { kind: "known", member: chosen };
+  const { working, error, submit } = useSubmit();
+  const identity = identityOf(chosen, newName);
 
   const open = () => {
     if (!identity || !folder) return;
-    setWorking(true);
-    setError(null);
-    engine.openAsOwner(identity, folder).then(onOpened, (caught: unknown) => {
-      setError(caught);
-      setWorking(false);
-    });
+    submit(() => engine.openAsOwner(identity, folder), onOpened);
   };
 
   return (
@@ -373,100 +348,20 @@ function ChooseAndOpen({
         open();
       }}
     >
-      <section className="card invite-details" aria-label="Where this code leads">
-        <ShieldCheck aria-hidden size={22} />
-        <div>
-          <p>
-            This code opens <strong>{details.registerName}</strong> as its owner.
-          </p>
-          <p className="muted">
-            Its files are kept <StorageText words={describeStorage(details.storage, trial)} />.
-          </p>
-          <p className="muted small">
-            Go on only if this is your register and you made the code yourself.
-          </p>
-        </div>
-      </section>
+      <WhereThisCodeLeads details={details} />
       <AccessNotes
         provider={details.storage.provider}
         problems={details.storageProblems}
         confirmed={details.membersConfirmed}
       />
-      <div className="step plain">
-        <fieldset aria-describedby={ids.legend}>
-          <legend>
-            <h2>Who are you in this register?</h2>
-          </legend>
-          <p id={ids.legend} className="muted">
-            Choose your own name, so the versions you shared stay yours.
-          </p>
-          <div className="choice-list">
-            {details.identities.map((known) => (
-              <label
-                key={known.member.id}
-                className={chosen === known.member.id ? "option selected" : "option"}
-              >
-                <input
-                  type="radio"
-                  name="identity"
-                  value={known.member.id}
-                  checked={chosen === known.member.id}
-                  onChange={() => {
-                    setChosen(known.member.id);
-                  }}
-                />
-                <span>
-                  <strong>{known.member.name}</strong>
-                  <span className="muted small">
-                    {plural(known.versions, "version")}, the last on {formatDay(known.lastShared)}
-                  </span>
-                </span>
-              </label>
-            ))}
-            <label className={someoneNew ? "option selected" : "option"}>
-              <input
-                type="radio"
-                name="identity"
-                value="new"
-                checked={someoneNew}
-                onChange={() => {
-                  setChosen("new");
-                }}
-              />
-              <span>
-                <strong>Someone new</strong>
-                <span className="muted small">
-                  Your earlier versions keep the name they were shared under.
-                </span>
-              </span>
-            </label>
-          </div>
-          {someoneNew && (
-            <div className="field">
-              <label className="field-label" htmlFor={ids.name}>
-                Your name
-              </label>
-              <input
-                id={ids.name}
-                value={newName}
-                autoComplete="given-name"
-                onChange={(event) => {
-                  setNewName(event.target.value);
-                }}
-              />
-              <span className="muted small">Others see this next to your versions.</span>
-            </div>
-          )}
-        </fieldset>
-      </div>
-      <div className="step plain">
-        <h2>Choose a folder on this computer</h2>
-        <p className="muted">
-          Choose an empty folder or make a new one. Projects are downloaded into it when you want
-          them.
-        </p>
-        <FolderPicker folder={folder} onChange={setFolder} />
-      </div>
+      <WhoAreYou
+        details={details}
+        chosen={chosen}
+        onChosen={setChosen}
+        newName={newName}
+        onNewName={setNewName}
+      />
+      <FolderStep folder={folder} onChange={setFolder} />
       {error !== null && (
         <Notice tone="problem" icon={CircleAlert}>
           {errorMessage(error)}
@@ -485,6 +380,131 @@ function ChooseAndOpen({
         </button>
       </div>
     </form>
+  );
+}
+
+function FolderStep({
+  folder,
+  onChange,
+}: {
+  folder: string | null;
+  onChange: (folder: string) => void;
+}) {
+  return (
+    <div className="step plain">
+      <h2>Choose a folder on this computer</h2>
+      <p className="muted">
+        Choose an empty folder or make a new one. Projects are downloaded into it when you want
+        them.
+      </p>
+      <FolderPicker folder={folder} onChange={onChange} />
+    </div>
+  );
+}
+
+/** `chosen` is a member's id, or "new" for someone new, who needs a name. */
+function identityOf(chosen: string | null, newName: string): IdentityChoice | null {
+  if (chosen === null) return null;
+  if (chosen !== "new") return { kind: "known", member: chosen };
+  return newName.trim() ? { kind: "new", name: newName.trim() } : null;
+}
+
+function WhereThisCodeLeads({ details }: { details: OwnedDetails }) {
+  const { trial } = useAppInfo();
+  return (
+    <section className="card invite-details" aria-label="Where this code leads">
+      <ShieldCheck aria-hidden size={22} />
+      <div>
+        <p>
+          This code opens <strong>{details.registerName}</strong> as its owner.
+        </p>
+        <p className="muted">
+          Its files are kept <StorageText words={describeStorage(details.storage, trial)} />.
+        </p>
+        <p className="muted small">
+          Go on only if this is your register and you made the code yourself.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function WhoAreYou({
+  details,
+  chosen,
+  onChosen,
+  newName,
+  onNewName,
+}: {
+  details: OwnedDetails;
+  chosen: string | null;
+  onChosen: (chosen: string) => void;
+  newName: string;
+  onNewName: (name: string) => void;
+}) {
+  const legend = useId();
+  const someoneNew = chosen === "new";
+  return (
+    <div className="step plain">
+      <fieldset aria-describedby={legend}>
+        <legend>
+          <h2>Who are you in this register?</h2>
+        </legend>
+        <p id={legend} className="muted">
+          Choose your own name, so the versions you shared stay yours.
+        </p>
+        <div className="choice-list">
+          {details.identities.map((known) => (
+            <label
+              key={known.member.id}
+              className={chosen === known.member.id ? "option selected" : "option"}
+            >
+              <input
+                type="radio"
+                name="identity"
+                value={known.member.id}
+                checked={chosen === known.member.id}
+                onChange={() => {
+                  onChosen(known.member.id);
+                }}
+              />
+              <span>
+                <strong>{known.member.name}</strong>
+                <span className="muted small">
+                  {plural(known.versions, "version")}, the last on {formatDay(known.lastShared)}
+                </span>
+              </span>
+            </label>
+          ))}
+          <label className={someoneNew ? "option selected" : "option"}>
+            <input
+              type="radio"
+              name="identity"
+              value="new"
+              checked={someoneNew}
+              onChange={() => {
+                onChosen("new");
+              }}
+            />
+            <span>
+              <strong>Someone new</strong>
+              <span className="muted small">
+                Your earlier versions keep the name they were shared under.
+              </span>
+            </span>
+          </label>
+        </div>
+        {someoneNew && (
+          <NameField
+            label="Your name"
+            value={newName}
+            autoComplete="given-name"
+            onChange={onNewName}
+            hint="Others see this next to your versions."
+          />
+        )}
+      </fieldset>
+    </div>
   );
 }
 

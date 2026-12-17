@@ -2,12 +2,9 @@ import { Bell, CircleAlert, HardDrive, KeyRound, Laptop, Trash2 } from "lucide-r
 import { useId, useState } from "react";
 import { useTasks } from "../app/tasks";
 import { useAppInfo, useEngine, useLive } from "../engine/context";
-import type {
-  NotificationSettings,
-  RegisterInfo,
-  StorageUsage,
-  TrashRetention,
-} from "../engine/types";
+import type { StorageUsage } from "../engine/projectTypes";
+import type { RegisterInfo, TrashRetention } from "../engine/registerTypes";
+import type { NotificationSettings } from "../engine/types";
 import { describeStorage, formatSize, plural } from "../format";
 import { Notice, Skeleton, StorageText, errorMessage } from "../ui/ui";
 import { AboutApp } from "./AboutApp";

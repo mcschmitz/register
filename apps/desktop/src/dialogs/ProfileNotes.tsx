@@ -1,5 +1,5 @@
 import { AudioLines, TriangleAlert } from "lucide-react";
-import type { LiveSetInfo, Warning } from "../engine/types";
+import type { LiveSetInfo, Warning } from "../engine/projectTypes";
 import { Notice } from "../ui/ui";
 
 function fileName(path: string) {

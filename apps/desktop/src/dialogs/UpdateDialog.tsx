@@ -7,8 +7,8 @@ import type {
   Conflict,
   ConflictChoice,
   ProjectSummary,
-  RegisterInfo,
-} from "../engine/types";
+} from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatClock, formatSize, plural, splitPath } from "../format";
 import { FileList, Modal, Notice, PathList, Skeleton, errorMessage } from "../ui/ui";
 

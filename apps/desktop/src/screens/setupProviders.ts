@@ -1,4 +1,4 @@
-import type { StorageProvider } from "../engine/types";
+import type { StorageProvider } from "../engine/registerTypes";
 import { providerName } from "../format";
 
 /** The providers whose storage Register sets up. */
@@ -7,7 +7,7 @@ export type SetupProvider = Extract<StorageProvider, "google" | "amazon">;
 export const setupProviders: SetupProvider[] = ["google", "amazon"];
 
 /** How the steps at a provider are worded. */
-export interface SetupWords {
+interface SetupWords {
   name: string;
   account: string;
   /** Where the owner pastes the command. */

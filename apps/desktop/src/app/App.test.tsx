@@ -2,8 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
-import { MockEngine } from "../engine/mock";
-import { EngineError, type FolderComparison } from "../engine/types";
+import { MockEngine } from "../engine/mock/MockEngine";
+import type { FolderComparison } from "../engine/projectTypes";
+import { EngineError } from "../engine/types";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 
@@ -857,6 +858,33 @@ describe("App", () => {
       "/Users/mia/Projects/Register",
     );
     expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("finds an owner’s register in a trial without a setup code", async () => {
+    window.location.hash = "#/open-own";
+    const app = {
+      trial: true,
+      version: "0.1.0",
+      checksForUpdates: false,
+      savesPrivateFiles: true,
+      computerName: null,
+    };
+    render(
+      <EngineProvider engine={new MockEngine({ delayScale: 0, trial: true })} app={app}>
+        <TasksProvider>
+          <App />
+        </TasksProvider>
+      </EngineProvider>,
+    );
+    const user = userEvent.setup();
+    const main = within(await screen.findByRole("main"));
+    expect(await main.findByText("In this trial no setup code is needed.")).toBeInTheDocument();
+    expect(main.queryByLabelText("Setup code")).toBeNull();
+    await user.click(main.getByRole("button", { name: "Look for the register" }));
+
+    expect(
+      await main.findByRole("heading", { name: "Who are you in this register?" }),
+    ).toBeInTheDocument();
   });
 
   it("opens an owner’s Amazon register on one more computer, keeping the others", async () => {

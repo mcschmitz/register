@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Storage } from "./engine/types";
+import type { Storage } from "./engine/registerTypes";
 import { describeStorage, storageText, summarizeStorage } from "./format";
 
 const storage = (provider: Storage["provider"], host: string | null = null): Storage => ({

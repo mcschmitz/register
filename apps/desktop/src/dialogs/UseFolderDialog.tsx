@@ -1,7 +1,8 @@
 import { Folder, FolderCheck } from "lucide-react";
 import { useState } from "react";
 import { useLive } from "../engine/context";
-import type { ProjectSummary, RegisterInfo } from "../engine/types";
+import type { ProjectSummary } from "../engine/projectTypes";
+import type { RegisterInfo } from "../engine/registerTypes";
 import { formatSize, plural } from "../format";
 import { Modal, Skeleton, errorMessage, folderNameOf } from "../ui/ui";
 

@@ -6,7 +6,7 @@ import {
   Undo2,
   type LucideIcon,
 } from "lucide-react";
-import type { ProjectSummary } from "../engine/types";
+import type { ProjectSummary } from "../engine/projectTypes";
 import type { Actions } from "./useRegisterActions";
 
 interface PrimaryAction {

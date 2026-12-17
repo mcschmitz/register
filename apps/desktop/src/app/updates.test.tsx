@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { EngineProvider } from "../engine/context";
-import { MockEngine } from "../engine/mock";
+import { MockEngine } from "../engine/mock/MockEngine";
 import { App } from "./App";
 import { TasksProvider } from "./tasks";
 

@@ -34,7 +34,7 @@ pub(super) struct StateFile {
     /// folder is compared with the checked-out version before anything uses it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
-    /// The files the last scan without problems found, as [`listing`](super::working_copy::listing):
+    /// The files the last scan without problems found, as `listing`:
     /// unlike the cache, it covers every file, also those modified too recently to be cached.
     /// Cleared by operations that change the folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]

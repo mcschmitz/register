@@ -2,6 +2,9 @@
 //! Every local file is only ever renamed: aside into a backup, or to a conflict name. A
 //! backed-up file is deleted only once its content is confirmed as stored.
 
+pub(super) mod backups;
+pub(super) mod plan;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Write};
@@ -9,13 +12,15 @@ use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::backups::{Backup, BackupDir};
-use super::plan::Plan;
 use super::{PARALLEL_TRANSFERS, Register, Result, VersionsError};
 use crate::access::LOCAL_DIR;
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath};
 use crate::scan::{self, LinkOnTheWay, ScanCache};
 use crate::store::{DOWNLOAD_TEMP_PREFIX, Progress, Transferred};
+use backups::BackupDir;
+pub use backups::{Backup, Staged};
+use plan::Plan;
+pub use plan::{Choice, Choices, Conflict, UpdatePlan};
 
 /// One project folder and what is known about the content it may lose.
 pub(super) struct Target<'a> {

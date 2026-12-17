@@ -5,13 +5,13 @@ use std::sync::atomic::AtomicBool;
 use futures::FutureExt;
 use ulid::Ulid;
 
-use super::apply::CRASH_AFTER;
 use super::operation_tests::{backed_up, expect, project_files, publish_files, today};
-use super::tests::{entry, member, no_progress, rel, write};
-use super::*;
 use crate::model::ContentHash;
 use crate::scan::{Diff, IgnoreRules};
 use crate::store::keys;
+use crate::versions::applying::CRASH_AFTER;
+use crate::versions::tests::{entry, member, no_progress, rel, write};
+use crate::versions::*;
 
 const SHARED: [(&str, &str); 3] = [
     ("Song.als", "set 1"),

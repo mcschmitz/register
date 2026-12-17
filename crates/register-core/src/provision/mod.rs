@@ -381,7 +381,7 @@ async fn create_record(store: &RemoteStore, record: &RegisterRecord) -> Created 
 
 /// Makes the setup's credential the owner's access to the register `config` describes, once the
 /// setup names the same storage, the storage holds this register and the credential can manage
-/// it and its members (see [`check_owner_rights`]). Needs nothing from the access it replaces.
+/// it and its members (see `check_owner_rights`). Needs nothing from the access it replaces.
 /// `store` and `provisioner` act with the setup's credential. The saved access stays as it was
 /// when anything fails.
 pub async fn replace_owner_access(

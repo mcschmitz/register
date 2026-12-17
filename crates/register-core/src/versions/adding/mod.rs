@@ -3,6 +3,9 @@
 //! creates version 1, which is when the project comes into existence for everyone. Adds take
 //! turns, one at a time, and one that is waiting or uploading can be cancelled.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 

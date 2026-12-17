@@ -45,7 +45,7 @@ pub struct UpdatePlan {
 
 /// The disk operations of one update, download or restore.
 #[derive(Debug, Default)]
-pub(super) struct Plan {
+pub(in crate::versions) struct Plan {
     /// Local files renamed so that the version's file can take their path.
     pub copies: Vec<(RelPath, RelPath)>,
     /// Local files moved out of the way because they are removed or replaced.
@@ -60,7 +60,7 @@ pub(super) struct Plan {
 impl Plan {
     /// Leaves out writing `paths`, files only the version has, keeping every other decision
     /// as planned with them.
-    pub(super) fn leave_out(&mut self, paths: &BTreeSet<RelPath>) {
+    pub(in crate::versions) fn leave_out(&mut self, paths: &BTreeSet<RelPath>) {
         self.writes.retain(|write| !paths.contains(&write.path));
         (self.changes.added).retain(|added| !paths.contains(&added.path));
     }
@@ -94,7 +94,7 @@ impl Plan {
 }
 
 /// Names the local file of a conflict `name (conflict, <member>, <date>).ext`.
-pub(super) struct ConflictNames<'a> {
+pub(in crate::versions) struct ConflictNames<'a> {
     pub member: &'a str,
     pub date: Date,
     /// Whether anything is on disk at a path, including files a scan does not list.
@@ -152,7 +152,7 @@ impl ConflictNames<'_> {
 /// Decides, per path, how the folder gets from `local` to `target` given the version it was
 /// based on. Fails with the problems that stop it: unreadable paths the target changes, and
 /// names that could not be files side by side.
-pub(super) fn plan(
+pub(in crate::versions) fn plan(
     base: &[FileEntry],
     local: &[FileEntry],
     problems: Vec<Problem>,

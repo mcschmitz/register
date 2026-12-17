@@ -16,17 +16,18 @@ use std::sync::{Arc, PoisonError};
 
 use same_file::Handle;
 
+use super::WorkingCopy;
 use super::operations::{Applied, Prepared, hashes};
-use super::plan::{Choices, UpdatePlan};
-use super::state::StateFile;
-use super::working_copy::{listing, scan_folder_watched};
-use super::{
-    Register, Result, VersionsError, WorkingCopy, local_dir_name, project_name, same_name, state,
-};
+use super::scanning::{listing, scan_folder_watched};
 use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, ProjectId, RelPath, Version};
 use crate::scan::{self, Diff, IgnoreRules, Scan, ScanCache};
 use crate::store::Progress;
+use crate::versions::applying::plan::{Choices, UpdatePlan};
+use crate::versions::state::StateFile;
+use crate::versions::{
+    Register, Result, VersionsError, local_dir_name, project_name, same_name, state,
+};
 
 /// What happens to the files a folder that came back lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -416,7 +417,7 @@ struct Read<'a> {
 
 /// Hashes a comparison read in a folder, kept for using it.
 #[derive(Debug)]
-pub(super) struct Compared {
+pub(in crate::versions) struct Compared {
     project: ProjectId,
     folder: String,
     /// The folder read, held open so that a folder put in its place is never taken for it.

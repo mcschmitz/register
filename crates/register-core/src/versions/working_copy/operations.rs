@@ -2,19 +2,20 @@ use std::collections::{BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::apply::{Target, step};
-use super::backups::{Backup, BackupDir, remove_staging};
-use super::plan::{self, Choice, Choices, ConflictNames, Plan, UpdatePlan};
-use super::state::StateFile;
-use super::working_copy::{scan_folder, unpublished_changes};
-use super::{
-    PARALLEL_TRANSFERS, PublishOutcome, Result, VersionsError, WorkingCopy, same_name, state,
-};
+use super::WorkingCopy;
+use super::scanning::{scan_folder, unpublished_changes};
 use crate::access::resolves_into_local_dir;
 use crate::model::{ContentHash, FileEntry, RelPath, Version};
 use crate::scan::{self, Diff, IgnoreRules, Problem, ScanCache};
 use crate::store::Progress;
 use crate::timestamp::Timestamp;
+use crate::versions::applying::backups::{Backup, BackupDir, remove_staging};
+use crate::versions::applying::plan::{self, Choice, Choices, ConflictNames, Plan, UpdatePlan};
+use crate::versions::applying::{Target, step};
+use crate::versions::state::StateFile;
+use crate::versions::{
+    PARALLEL_TRANSFERS, PublishOutcome, Result, VersionsError, same_name, state,
+};
 
 #[derive(Debug)]
 pub struct Applied {
@@ -532,7 +533,7 @@ impl WorkingCopy {
         }
         let path = self.register.root.join(name);
         if resolves_into_local_dir(&self.register.root, &path) {
-            return Err(super::local_dir_name(name));
+            return Err(crate::versions::local_dir_name(name));
         }
         match tokio::fs::symlink_metadata(&path).await {
             Ok(metadata) if metadata.is_dir() => Ok(Some(path)),

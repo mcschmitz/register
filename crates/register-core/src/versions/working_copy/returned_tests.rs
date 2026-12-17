@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use futures::FutureExt;
 
-use super::apply::CRASH_AFTER;
 use super::existing::{CLAIM_READ, CLAIM_WAIT};
 use super::operation_tests::{backed_up, expect, project_files};
-use super::tests::{add_song, entry, member, no_progress, rel, write};
-use super::*;
 use crate::scan::IgnoreRules;
+use crate::versions::applying::CRASH_AFTER;
+use crate::versions::tests::{add_song, entry, member, no_progress, rel, write};
+use crate::versions::*;
 
 /// Song with version 1 on this computer, whose folder was renamed to "Song 2" while Register
 /// looked.

@@ -4,11 +4,14 @@
 including merges. You can also choose a trusted revision under **Actions → Cloud storage →
 Run workflow**. Pull requests, pushes to `development` and release tags never start the tests.
 
-Each provider whose secret is unavailable gets a notice and skips its checks. Check both jobs
-for skips before tagging a release. When at least one provider is configured, **Desktop app**
-requires a successful Cloud storage run on `main` for the tagged commit, with a passing test
-step for each provider configured at release time. If you added a secret after a skipped test,
-run **Cloud storage** again on that commit. Wait for the latest run to pass and rerun **Desktop app**.
+The workflow skips a provider with a notice if its secret is unavailable. Once selected,
+a live test requires a valid `REGISTER_TEST_SETUP` for that provider. Missing, empty or
+malformed input and codes for the wrong provider fail before the test contacts storage.
+The error never includes the code.
+
+Before tagging, [verify the latest run and the release check](releasing.md#version) for the
+same commit on `main`. If you added a secret after a skipped test, run **Cloud storage** again
+on that commit. Wait for the new run to pass before retrying the release check.
 
 ## Set up once
 
@@ -84,5 +87,10 @@ requires the owner to pass the member management checks and the member to be abs
 from the group. The bucket's retention and lifecycle rules still apply to deleted objects
 and unfinished multipart uploads.
 
-To exercise the command sequence and interrupted-run cleanup offline, run
-`cargo test --locked -p register-cli --bin register`. The two live tests are ignored by default.
+## Offline checks
+
+Run `cargo test --locked -p register-cli --bin register` for the same checks as the Ubuntu
+pull request job. It runs the command sequence locally, tests both interrupted-run recovery
+cases and verifies that both live tests fail without setup. The live tests are ignored by
+default. The regression test selects them in separate processes with `REGISTER_TEST_SETUP`
+removed, so it cannot use a code from your environment.

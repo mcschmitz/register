@@ -1035,7 +1035,8 @@ and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
 CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
 for pushes to `development` and `main`. Every pull request and every push to those branches runs
-the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
+the core and UI unit tests and offline CLI tests on Ubuntu. A plain `cargo test` skips the
+emulator suite.
 On pushes to the default branch, the unit test workflow measures core and UI line coverage
 separately, including the offline owner access and two-member tests. Only the job that publishes
 the two [coverage summaries](../CONTRIBUTING.md#line-coverage) to the `coverage` branch has
@@ -1046,10 +1047,13 @@ against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hang
 which send SIGHUP during bucket, user and key creation.
 The [Cloud storage workflow](cloud-tests.md) runs the shared storage contract and member
 provisioning on dedicated Google Cloud and Amazon buckets. It runs on pushes to `main` and
-by hand. When test storage is configured, a release checks the result for the tagged commit
-on `main` without starting another run. Only the prebuilt CLI test gets the
-provider's setup code. It runs two people through the command parser and commands, each with
-a separate temporary folder and in-memory keychain. The provider handles the real requests.
+by hand. The workflow skips unconfigured providers. A release checks the latest run for the
+tagged commit on `main` without starting another run. It requires a successful run and a
+successful test step for each configured provider, skipping the check if neither is configured.
+Only the prebuilt CLI test gets the provider's setup code. Once selected, the test fails if the
+code is missing or invalid for that provider. It runs two people through the command parser
+and commands, each with a separate temporary folder and in-memory keychain. The provider
+handles the real requests.
 Tests use one member per run and keep their files under `register-ci/`, including the member ID
 recorded before provisioning. Runs for a provider take turns and clean up before and after each
 run. A plain `cargo test` runs the CLI scenario against local storage and skips the live tests.

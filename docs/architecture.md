@@ -637,8 +637,9 @@ creating keys) does not, since Google's answer may leave such a right out, and n
 question that gets no answer (the API is off, the request fails): the old credential may be gone,
 so refusing would leave the owner without access. The key is then accepted and the app says that
 member management could not be confirmed. On Amazon the app asks IAM's policy simulator, which
-changes nothing, whether the key's own user may make a member with the member boundary, issue and
-delete its keys, delete it, and put it into, take it out of and list the members group. The
+changes nothing, whether the key's own user may create a member with the member boundary,
+set and read its name tag, issue, list and delete its keys, delete the user, and put it into,
+take it out of and list the members group. The
 simulator weighs the setup's conditions, so a refusal there refuses the code; a key that may not
 ask the simulator at all is accepted with member management unconfirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
@@ -847,7 +848,12 @@ without a plan record, and warns and goes ahead when the plan cannot be read. It
 region, makes the bucket, its settings, the two policies, the two groups, the bucket policy and
 one owner computer with its key, and prints a setup code. A run that stops before its code is
 printed, including when CloudShell's window closes (it ignores SIGPIPE and turns HUP, INT and
-TERM into an exit), removes what it made, so no key is left that nobody holds. It makes the key in
+TERM into an exit), tries to remove what it made. While creating a bucket, policy, group or
+owner user, the script defers that exit until it has recorded a successful creation. Cleanup
+uses only those records, never every identity under the same path. A failed or unanswered
+creation is left alone. In Northern Virginia, where S3 can report success for a bucket the
+account already owns, the script checks the account's bucket names first and skips any match.
+That check and creation are separate requests. It makes the key in
 a plain command rather than inside `$(...)`, since the shell holds a trap until a plain command
 ends but may run it while reading a command substitution, and the clean-up would then miss a
 key made after it looked.
@@ -855,9 +861,10 @@ key made after it looked.
 [BUCKET]` deletes every user in the owners path, with its keys, and makes one new. Without a bucket, both list the account's registers (buckets
 `register-…` with an owners group) and ask, and replacing asks to confirm; storage without a
 register is named but not offered, as on Google Cloud. Every mode takes
-`--name NAME`, the computer's name for the owner's other computers: the app checks it as it
-checks member names and passes it base64url-encoded, the script accepts only that exact
-encoding of such a name and stores it unchanged as the user's `register-name` tag, so nothing of
+`--name NAME`, the computer's name for the owner's other computers. The app and command line
+trim surrounding whitespace and omit a blank name. They reject control characters and names
+longer than 100 UTF-8 bytes before encoding the name as base64url. The script accepts only
+that exact encoding and stores it unchanged as the user's `register-name` tag, so nothing of
 the name reaches the shell. The app builds these commands from the bucket in the register's
 config and refuses a name the setup could not have made.
 
@@ -1030,8 +1037,8 @@ for pushes to `development` and `main`. Every pull request and every push to tho
 the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
 The full checks on Linux, macOS and Windows count passing offline setup tests for Amazon,
 Google and releases and fail if any group has none. The scripts run in temporary folders
-against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup test,
-which sends SIGHUP.
+against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup tests,
+which send SIGHUP during bucket, user and key creation.
 The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
 It checks the contract and member provisioning, including a member deleting
 (see `setup/google/README.md`).

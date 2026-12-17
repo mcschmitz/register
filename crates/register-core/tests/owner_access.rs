@@ -206,7 +206,7 @@ fn amazon_setup(device: &str) -> OwnerSetup {
 }
 
 #[tokio::test]
-async fn an_ended_amazon_computer_is_offered_its_owner_access_back_without_ending_the_others() {
+async fn amazon_offers_both_owner_commands_and_accepts_replacement_access() {
     let (storage, files) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let engine = Engine::new(
         Arc::new(MemoryKeychain::default()),
@@ -219,10 +219,10 @@ async fn an_ended_amazon_computer_is_offered_its_owner_access_back_without_endin
         .unwrap();
 
     let again = engine
-        .owner_access_setup(&folder, OwnerAccessMode::AddOne, Some("Kim's laptop"))
+        .owner_access_setup(&folder, OwnerAccessMode::AddOne, Some("  Kim's laptop  "))
         .unwrap();
     let all = engine
-        .owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, None)
+        .owner_access_setup(&folder, OwnerAccessMode::ReplaceAll, Some(" \u{feff} "))
         .unwrap();
     let replaced = engine
         .replace_owner_access(&folder, &amazon_setup("o-second"))
@@ -232,9 +232,7 @@ async fn an_ended_amazon_computer_is_offered_its_owner_access_back_without_endin
     assert!(
         again
             .command
-            .ends_with(" --add-device register-k3x9q2mzab --name S2ltJ3MgbGFwdG9w"),
-        "{}",
-        again.command
+            .ends_with(" --add-device register-k3x9q2mzab --name S2ltJ3MgbGFwdG9w")
     );
     assert!(
         all.command

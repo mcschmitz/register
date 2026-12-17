@@ -56,7 +56,8 @@ pub fn owner_access_command(mode: OwnerAccessMode, bucket: Option<&str>) -> Opti
 /// The option that names the computer the setup command gives owner access, encoded so that
 /// nothing of the name reaches the shell. `None` for a name Register would not accept.
 pub fn name_option(name: &str) -> Option<String> {
-    is_valid_name(name).then(|| format!("--name {}", name_tag(name)))
+    (name.len() <= NAME_MAX_BYTES && is_valid_name(name))
+        .then(|| format!("--name {}", BASE64URL_NOPAD.encode(name.as_bytes())))
 }
 
 /// The bucket names the setup makes: `register-` and lowercase letters and digits.
@@ -308,8 +309,7 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
     }
 
     /// Asks IAM's policy simulator, which changes nothing, whether the key's own identity may
-    /// make a member with the member boundary, issue and delete its key, and put it into and take
-    /// it out of the members group. The simulator weighs the setup's conditions, so its answer is
+    /// invite, list and remove members. The simulator weighs the setup's conditions, so its answer is
     /// final; a key that may not ask it leaves the rights unconfirmed.
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
         let caller = self.api.caller().await?;
@@ -327,7 +327,10 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
         let boundary = self.member_policy(&caller.account);
         let questions = [
             ("iam:CreateUser", &member, Some(boundary.as_str())),
+            ("iam:TagUser", &member, None),
+            ("iam:ListUserTags", &member, None),
             ("iam:CreateAccessKey", &member, None),
+            ("iam:ListAccessKeys", &member, None),
             ("iam:DeleteAccessKey", &member, None),
             ("iam:DeleteUser", &member, None),
             ("iam:AddUserToGroup", &group, None),

@@ -184,13 +184,21 @@ app shows it, as it does for Google Cloud.
   members and one for the owner's computers, and an owner key for this computer, which goes into
   the setup code. It stops before making anything on an account on Amazon's free plan, which
   Amazon closes after six months.
+- If the terminal closes before setup prints its code, the script tries to remove the storage
+  and owner access it just made. It keeps track of each successful step so it can leave
+  existing storage and computers alone.
 - Each of the owner's computers can have its own owner key. An owner key works with the files,
   adds and removes members, lists the owner's computers and can end any of them, itself
   included; it cannot make owner keys, change the bucket's settings or give anyone wider access.
+  The name shown on the other computers is optional. If it takes more than 100 bytes,
+  Register asks for a shorter name so the full name appears in the list.
 - Listing the owner's computers never deletes keys. If Amazon reports twice that another
   computer has no keys, Register can clean up its unfinished setup or removal once the
   computer has been on the account for more than ten minutes.
 - Each member is a user in the members group, whose key can only work with files.
+- When opening a register as owner or replacing owner access, Register asks Amazon whether
+  the new key can invite, list and remove people. That includes saving and reading their names
+  and finding their keys to end access. The check changes nothing.
 - Nothing records which member changed a file; deleted files can still be brought back. Owner
   steps, costs and how to bring files back are in
   [setup/amazon/README.md](../setup/amazon/README.md); the exact permissions are in

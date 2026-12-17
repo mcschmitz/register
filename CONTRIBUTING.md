@@ -64,7 +64,7 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
 - Run the offline setup tests with `cargo test -p register-core --test setup_scripts`. They
   need Bash and Python 3. On Windows, put Git for Windows and `python.exe` on PATH. The tests
   use Git Bash and temporary stand-ins for the providers, pnpm and GitHub. Only the Amazon
-  test that sends SIGHUP to simulate a closing terminal needs Unix. Each script has a
+  tests that send SIGHUP to simulate a closing terminal need Unix. Each script has a
   one-minute limit. A timeout stops its process group on Unix or its job object on Windows.
 - One test per behaviour. Do not test third-party libraries, or repeat a cheaper test at a
   slower level.

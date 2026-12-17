@@ -30,6 +30,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 - On Amazon Web Services, opening **Your computers as owner** or running `register devices`
   could end a computer's access if Amazon showed its key only on a second check. Listing
   computers no longer deletes keys.
+- When you open a register you own or replace owner access, Register now catches missing
+  permission to save or read people's names or find their keys on Amazon Web Services.
+- Closing the Amazon setup window during creation could leave empty storage or an unfinished
+  computer behind. Setup now tries to remove only what it made before the window closed.
+- The command line now asks you to shorten an Amazon computer name over 100 bytes instead
+  of cutting it off. A blank name leaves the computer unnamed, just as in the app.
 
 ## [0.3.0] - 2026-12-17
 

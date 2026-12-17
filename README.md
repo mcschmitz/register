@@ -80,10 +80,9 @@ If you have 0.1.0, install the latest version manually. Your projects stay in pl
 You are the owner: the projects are kept in your own account and you invite the others.
 
 1. In Register, choose **Create a register** and where to keep the files: Google Cloud or Amazon
-   Web Services. It walks you through setting up storage there: you copy one command into a page
-   of theirs and paste one code back. It takes about ten minutes and needs an account with a
-   payment method (at Amazon, on the paid plan). If you switch providers during setup, check
-   the code from the provider you chose last.
+   Web Services. Setup takes about ten minutes. You need an account with a payment method
+   (on the paid plan at Amazon). Follow the prompts and keep the setup window open until
+   you copy the code. If you switch providers, check a new code from the one you chose.
 2. Name the register and choose a folder on your computer for it.
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
@@ -91,11 +90,8 @@ You are the owner: the projects are kept in your own account and you invite the 
 If you lose a computer or a setup code leaks, follow the
 [owner recovery steps for your provider](docs/user-guide.md#when-access-stops-working).
 On another computer, choose **Open a register you own**. Use only a code you made
-yourself in your own account. Check the name and storage shown before choosing a folder.
-If opening was interrupted, use the same setup code and choose the same folder to finish.
-
-With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
-computers have owner access. Choose **End…** next to one you no longer use.
+yourself in your own account. Check the name and storage before choosing a folder.
+If opening was interrupted, use the same code and folder to finish.
 
 ### If you were invited
 

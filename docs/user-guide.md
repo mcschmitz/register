@@ -95,12 +95,19 @@ Choose **Amazon Web Services** in the first step. The steps are the same, at Ama
   type the number of the place to keep your files. After a minute it shows a setup code that
   starts with `register-setup2-`.
 
+Keep the window open until you have copied the code. If it closes before the code appears,
+the command tries to remove what it just made. Run the setup again to get a new code.
+
 **What is different.** Files deleted or replaced in the storage can be brought back for 7 days.
 Amazon storage keeps no record of who changed which file: Register shows who shared each version,
 but if files are changed outside Register, nothing tells you by whom.
 
 On the command line, `register setup-storage amazon` shows the command and `register create`
-takes the setup code.
+takes the setup code. To name this computer, add `--computer "Studio laptop"` to
+`register setup-storage amazon`, `register open-as-owner --steps --provider amazon` or
+`register replace-owner-access --steps`. Register trims spaces at both ends and leaves the
+computer unnamed if the name is blank. The name can take up to 100 bytes. Letters with
+accents can take more than one byte.
 
 ## What it costs
 
@@ -387,6 +394,10 @@ you still trust all the others. Run the command Register shows in your provider'
 Only paste a setup code you made yourself in your own account. Your projects and members
 stay as they are.
 
+When you replace owner access or open a register you own, Register checks that you can invite
+people, see their names and remove their access. If Amazon explicitly denies permission for
+any of these steps, Register refuses the new code.
+
 If Register says the provider couldn't confirm that you can add and remove people, your
 new access is still saved. To check it, invite someone temporary, keep the invite code to
 yourself, then remove them. If this keeps failing, check the permissions on the account.
@@ -437,7 +448,8 @@ and opens the register.
 **Using a register as its owner on more than one computer.** With Google Cloud this isn't
 possible yet: getting a setup code for one computer ends the owner access of the others.
 
-With Amazon Web Services each of your computers has its own owner access. To add one, choose
+With Amazon Web Services each of your computers has its own owner access. Give each a
+short name during setup so you can tell them apart. To add one, choose
 **Open a register you own** on it and keep your other computers' owner access. The register's
 **Settings** list them under **Your computers as owner**, with their names and when they were
 added, and mark this one. Opening the list never deletes a computer's key.

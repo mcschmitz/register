@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Output;
 
 use data_encoding::BASE64URL_NOPAD;
-use register_core::engine::{Credential, RemoteLocation};
+use register_core::engine::{Credential, RemoteLocation, Storage};
 
 use crate::stand_in;
 
@@ -40,7 +40,14 @@ case "$op" in
   "freetier get-account-plan-state")
     if [[ -e "$state/plan" ]]; then cat "$state/plan"; else
       echo "An error occurred (ResourceNotFoundException): Missing data for account" >&2; exit 254; fi ;;
-  "s3api list-buckets") tr '\n' ' ' <"$state/buckets"; echo ;;
+  "s3api list-buckets")
+    if [[ -e "$state/owned" ]]; then
+      query=$(arg --query "$@")
+      [[ "$query" == *"Name=="* ]] || exit 2
+      echo "already owned"
+    else
+      tr '\n' ' ' <"$state/buckets"; echo
+    fi ;;
   "s3api create-bucket") echo "$bucket" >>"$state/buckets" ;;
   "s3api delete-bucket") grep -vx "$bucket" "$state/buckets" >"$state/b" || true; mv "$state/b" "$state/buckets" ;;
   "s3api get-bucket-location") echo eu-central-1 ;;
@@ -53,7 +60,9 @@ case "$op" in
     esac ;;
   "s3api "*) ;;
   "iam get-group") [[ -e "$state/groups/$group" ]] ;;
-  "iam create-group") touch "$state/groups/$group" ;;
+  "iam create-group")
+    touch "$state/groups/$group"
+    if [[ -e "$state/group-collision" ]]; then exit 254; fi ;;
   "iam delete-group") rm "$state/groups/$group" ;;
   "iam create-policy")
     name=$(arg --policy-name "$@"); path=$(arg --path "$@")
@@ -64,6 +73,11 @@ case "$op" in
   "iam list-attached-group-policies") ;;
   "iam create-user")
     mkdir -p "$state/users/$user/keys"; arg --path "$@" >"$state/users/$user/path"
+    if [[ -e "$state/user-collision" ]]; then
+      echo "existing" >"$state/users/$user/group"
+      touch "$state/users/$user/keys/existing"
+      exit 254
+    fi
     tags=$(arg --tags "$@"); [[ -z "$tags" ]] || echo "$tags" >"$state/users/$user/tags" ;;
   "iam add-user-to-group") echo "$group" >"$state/users/$user/group" ;;
   "iam remove-user-from-group") rm "$state/users/$user/group" ;;
@@ -260,21 +274,18 @@ fn a_setup_that_stops_part_way_removes_what_it_made() {
 }
 
 #[cfg(unix)]
-#[test]
-fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
+fn close_during(state: &Path, args: &[&str], operation: &str) {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    let state = fake_aws();
-    let state = state.path();
-    fs::write(state.join("hang"), "create-access-key").unwrap();
-    let mut child = start(state, &["eu-central-1"]);
+    fs::write(state.join("hang"), operation).unwrap();
+    let mut child = start(state, args);
     drop(child.stdin().take());
     let waiting = Instant::now();
     while !state.join("reached").exists() {
         if waiting.elapsed() > Duration::from_secs(30) {
             crate::run::stop(&mut child);
-            panic!("the setup never asked for a key:\n{}", calls(state));
+            panic!("the setup never reached {operation}");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -288,12 +299,113 @@ fn a_setup_whose_window_closes_part_way_removes_what_it_made() {
     assert!(hang_up.success());
     fs::write(state.join("go"), "").unwrap();
 
-    assert!(
-        !crate::run::wait(&mut child).success(),
-        "{}",
-        what_happened(state)
-    );
-    assert_nothing_left(state);
+    assert_eq!(crate::run::wait(&mut child).code(), Some(129));
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_during_bucket_creation_removes_the_new_bucket() {
+    let state = fake_aws();
+    close_during(state.path(), &["us-east-1"], "create-bucket");
+    assert_nothing_left(state.path());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_during_key_creation_removes_the_key_and_the_rest_of_setup() {
+    let state = fake_aws();
+    close_during(state.path(), &["eu-central-1"], "create-access-key");
+    assert_nothing_left(state.path());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_while_adding_a_computer_removes_only_the_new_user() {
+    let state = fake_aws();
+    let state = state.path();
+    existing(state);
+
+    close_during(state, &["--add-device", BUCKET], "create-user");
+
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+    assert!(!calls(state).contains("add-user-to-group"));
+    assert!(!calls(state).contains("delete-bucket"));
+}
+
+#[test]
+fn a_failed_bucket_creation_never_triggers_deletion() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("fail"), "create-bucket").unwrap();
+
+    let output = run(state, &["eu-central-1"], "");
+
+    assert!(!output.status.success());
+    assert_eq!(calls(state).matches("s3api create-bucket --").count(), 3);
+    assert!(!calls(state).contains("delete-"));
+}
+
+#[test]
+fn north_virginia_stops_when_existing_storage_cannot_be_checked() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("fail"), "list-buckets").unwrap();
+
+    let output = run(state, &["us-east-1"], "");
+
+    assert!(!output.status.success());
+    assert!(!calls(state).contains("create-bucket"));
+    assert!(!calls(state).contains("delete-"));
+}
+
+#[test]
+fn north_virginia_skips_names_the_account_already_owns() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("owned"), "").unwrap();
+
+    let output = run(state, &["us-east-1"], "");
+
+    assert!(!output.status.success());
+    assert_eq!(calls(state).matches("s3api list-buckets --").count(), 3);
+    assert!(!calls(state).contains("create-bucket"));
+    assert!(!calls(state).contains("delete-"));
+}
+
+#[test]
+fn a_group_name_collision_preserves_the_existing_group() {
+    let state = fake_aws();
+    let state = state.path();
+    fs::write(state.join("group-collision"), "").unwrap();
+
+    let output = run(state, &["eu-central-1"], "");
+
+    assert!(!output.status.success());
+    assert_eq!(fs::read_dir(state.join("groups")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(state.join("policies")).unwrap().count(), 0);
+    assert!(!calls(state).contains("delete-group"));
+}
+
+#[test]
+fn a_user_name_collision_leaves_the_existing_user_and_its_access_alone() {
+    for args in [&["eu-central-1"][..], &["--add-device", BUCKET]] {
+        let state = fake_aws();
+        let state = state.path();
+        existing(state);
+        fs::write(state.join("user-collision"), "").unwrap();
+
+        let output = run(state, args, "");
+
+        assert!(!output.status.success());
+        assert_eq!(users(state).len(), 4);
+        assert!(!calls(state).contains("remove-user-from-group"));
+        assert!(!calls(state).contains("delete-access-key"));
+        assert!(!calls(state).contains("delete-user"));
+        assert_eq!(
+            fs::read_to_string(state.join("buckets")).unwrap(),
+            format!("{BUCKET}\n")
+        );
+    }
 }
 
 #[test]
@@ -353,70 +465,68 @@ fn adding_a_computer_keeps_the_others() {
     assert_eq!(users(state), expected);
 }
 
-#[test]
-fn without_a_bucket_the_owner_chooses_among_the_registers_of_the_account_and_confirms() {
+const DUO: &str = "register-duo4a1b2c3";
+const EMPTY: &str = "register-new4c3d4e5";
+
+fn mixed_storage() -> tempfile::TempDir {
     let state = fake_aws();
-    let state = state.path();
-    existing(state);
-    let duo = "register-duo4a1b2c3";
+    existing(state.path());
     fs::write(
-        state.join("buckets"),
-        format!("{duo}\nunrelated\n{BUCKET}\n"),
+        state.path().join("buckets"),
+        format!("{DUO}\nunrelated\n{EMPTY}\n{BUCKET}\n"),
     )
     .unwrap();
-    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
-
-    let declined = run(state, &["--replace-owner-access"], "2\nno\n");
-    let kept = users(state);
-    let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
-
-    assert!(!declined.status.success());
-    let said = String::from_utf8_lossy(&declined.stdout);
-    assert!(said.contains("\"Band\""), "{said}");
-    assert!(said.contains("every other computer"), "{said}");
-    assert_eq!(kept, ["m-member", "o-first", "o-second"]);
-    let (_, device) = printed(&chosen, state);
-    assert_eq!(users(state), ["m-member".to_owned(), device]);
-    let menu = String::from_utf8_lossy(&chosen.stderr);
-    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
-    assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
-    assert!(!menu.contains("unrelated"), "{menu}");
-    assert!(!menu.contains('\u{1b}'), "{menu}");
+    for bucket in [DUO, EMPTY] {
+        fs::write(
+            state.path().join("groups").join(format!("{bucket}-owners")),
+            "",
+        )
+        .unwrap();
+    }
+    state
 }
 
 #[test]
-fn storage_without_a_register_is_shown_but_not_offered_and_the_owner_still_chooses() {
-    let state = fake_aws();
+fn declining_replacement_after_choosing_a_register_keeps_the_old_access() {
+    let state = mixed_storage();
     let state = state.path();
-    existing(state);
-    let (duo, new) = ("register-duo4a1b2c3", "register-new4c3d4e5");
-    fs::write(state.join("buckets"), format!("{duo}\n{new}\n{BUCKET}\n")).unwrap();
-    for bucket in [duo, new] {
-        fs::write(state.join("groups").join(format!("{bucket}-owners")), "").unwrap();
-    }
+
+    let declined = run(state, &["--replace-owner-access"], "2\nno\n");
+
+    assert!(!declined.status.success());
+    let said = String::from_utf8_lossy(&declined.stdout);
+    assert!(said.contains("\"Band\""));
+    assert!(said.contains("every other computer"));
+    assert!(!said.contains("register-setup2-"));
+    assert_eq!(users(state), ["m-member", "o-first", "o-second"]);
+}
+
+#[test]
+fn the_menu_offers_only_registers_and_replaces_access_for_the_confirmed_choice() {
+    let state = mixed_storage();
+    let state = state.path();
 
     let chosen = run(state, &["--replace-owner-access"], "2\nyes\n");
 
-    let (_, device) = printed(&chosen, state);
+    let (location, device) = printed(&chosen, state);
+    assert_eq!(Storage::of(&location).name, BUCKET);
     assert_eq!(users(state), ["m-member".to_owned(), device]);
     let menu = String::from_utf8_lossy(&chosen.stderr);
+    assert!(!menu.contains("unrelated"), "{menu}");
+    assert!(!menu.contains('\u{1b}'), "{menu}");
     assert!(
-        menu.contains(&format!("{new} holds no register yet")),
+        menu.contains(&format!("{EMPTY} holds no register yet")),
         "{menu}"
     );
-    assert!(menu.contains(&format!("1) Duo[2J ({duo})")), "{menu}");
+    assert!(menu.contains(&format!("1) Duo[2J ({DUO})")), "{menu}");
     assert!(menu.contains(&format!("2) Band ({BUCKET})")), "{menu}");
     assert!(!menu.contains("\n3) "), "{menu}");
 }
 
 #[test]
 fn no_answer_to_which_register_changes_nothing() {
-    let state = fake_aws();
+    let state = mixed_storage();
     let state = state.path();
-    existing(state);
-    let duo = "register-duo4a1b2c3";
-    fs::write(state.join("buckets"), format!("{duo}\n{BUCKET}\n")).unwrap();
-    fs::write(state.join("groups").join(format!("{duo}-owners")), "").unwrap();
 
     let output = run(state, &["--replace-owner-access"], "");
 

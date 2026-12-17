@@ -97,8 +97,11 @@ impl HttpAmazonApi {
     }
 
     async fn iam(&self, action: &str, params: &[(&str, &str)]) -> Result<Vec<u8>, ApiError> {
+        self.iam_form(form(action, IAM_VERSION, params)).await
+    }
+
+    async fn iam_form(&self, form: String) -> Result<Vec<u8>, ApiError> {
         let url = Url::parse(IAM).expect("the IAM endpoint is a valid URL");
-        let form = form(action, IAM_VERSION, params);
         (self.send(Method::POST, url, ("iam", IAM_REGION), Some(form))).await
     }
 
@@ -179,6 +182,27 @@ fn form(action: &str, version: &str, params: &[(&str, &str)]) -> String {
         .append_pair("Version", version)
         .extend_pairs(params);
     url.query().unwrap_or_default().to_owned()
+}
+
+fn create_user_form(user: &NewUser<'_>) -> String {
+    let tags: Vec<_> = user
+        .tags
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (key, value))| {
+            [
+                (format!("Tags.member.{}.Key", index + 1), *key),
+                (format!("Tags.member.{}.Value", index + 1), *value),
+            ]
+        })
+        .collect();
+    let mut params = vec![
+        ("UserName", user.name),
+        ("Path", user.path),
+        ("PermissionsBoundary", user.boundary),
+    ];
+    params.extend(tags.iter().map(|(field, value)| (field.as_str(), *value)));
+    form("CreateUser", IAM_VERSION, &params)
 }
 
 /// The markup inside the first element called `name`, at any depth, as it stands.
@@ -488,25 +512,7 @@ impl AmazonApi for HttpAmazonApi {
     }
 
     async fn create_user(&self, user: &NewUser<'_>) -> Result<(), ApiError> {
-        let tag_fields: Vec<(String, &str)> = (user.tags.iter().enumerate())
-            .flat_map(|(index, (key, value))| {
-                [
-                    (format!("Tags.member.{}.Key", index + 1), *key),
-                    (format!("Tags.member.{}.Value", index + 1), *value),
-                ]
-            })
-            .collect();
-        let mut params = vec![
-            ("UserName", user.name),
-            ("Path", user.path),
-            ("PermissionsBoundary", user.boundary),
-        ];
-        params.extend(
-            tag_fields
-                .iter()
-                .map(|(field, value)| (field.as_str(), *value)),
-        );
-        self.iam("CreateUser", &params).await.map(drop)
+        self.iam_form(create_user_form(user)).await.map(drop)
     }
 
     async fn add_user_to_group(&self, group: &str, user: &str) -> Result<(), ApiError> {

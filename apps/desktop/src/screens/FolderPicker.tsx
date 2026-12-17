@@ -1,0 +1,30 @@
+export function FolderPicker({
+  folder,
+  onChange,
+}: {
+  folder: string | null;
+  onChange: (folder: string) => void;
+}) {
+  const engine = useEngine();
+  return (
+    <div className="folder-picker">
+      {folder && (
+        <span className="path folder-chosen">
+          <Folder aria-hidden size={16} />
+          {folder}
+        </span>
+      )}
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          void engine.chooseFolder().then((chosen) => {
+            if (chosen) onChange(chosen);
+          });
+        }}
+      >
+        {folder ? "Choose another folder…" : "Choose folder…"}
+      </button>
+    </div>
+  );
+}

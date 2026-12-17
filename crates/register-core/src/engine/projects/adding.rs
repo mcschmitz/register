@@ -1,3 +1,16 @@
+use std::io;
+
+use super::{rules_for, size_of};
+use crate::engine::progress::{OnProgress, Phase, Progress, Reporter};
+use crate::engine::view::{
+    AddingProject, FileChange, FileProblem, LiveSetInfo, ProjectSummary, SharePreview, totals,
+};
+use crate::engine::{Error, Register, Result};
+use crate::model::ProjectId;
+use crate::profile;
+use crate::scan::{self, Diff, ScanCache};
+
+impl Register {
     pub async fn preview_add(&self, folder: &str) -> Result<SharePreview> {
         let path = self.new_folder_path(folder)?;
         let checked = tokio::task::spawn_blocking(move || {
@@ -84,3 +97,4 @@
     pub async fn cancel_add(&self, project: ProjectId) -> Result<bool> {
         Ok(self.versions.cancel_add(project).await?)
     }
+}

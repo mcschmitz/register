@@ -1,3 +1,15 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::VersionInfo;
+use crate::model::{Author, FileEntry, RelPath};
+use crate::profile::{self, Details, LiveVersion, Warning};
+use crate::scan::{Diff, Problem};
+use crate::timestamp::Timestamp;
+use crate::versions::{self, Absent, Backup, Choice};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FileChangeKind {
@@ -15,7 +27,7 @@ pub struct FileChange {
 }
 
 impl FileChange {
-    pub(super) fn list(diff: &Diff) -> Vec<Self> {
+    pub(in crate::engine) fn list(diff: &Diff) -> Vec<Self> {
         let kinds = [
             (&diff.added, FileChangeKind::Added),
             (&diff.modified, FileChangeKind::Changed),
@@ -59,7 +71,7 @@ pub struct FileProblem {
 
 impl FileProblem {
     /// Paths that clash are reported in pairs, each with the first of the group.
-    pub(super) fn list(problems: &[Problem]) -> Vec<Self> {
+    pub(in crate::engine) fn list(problems: &[Problem]) -> Vec<Self> {
         let single = |path: &RelPath, reason| Self {
             path: path.to_string(),
             reason,
@@ -120,7 +132,7 @@ pub struct LiveSetInfo {
 }
 
 impl LiveSetInfo {
-    pub(super) fn list(summary: profile::Summary) -> Vec<Self> {
+    pub(in crate::engine) fn list(summary: profile::Summary) -> Vec<Self> {
         match summary.details {
             Details::None => Vec::new(),
             Details::LiveSets(sets) => (sets.into_iter())
@@ -163,7 +175,7 @@ pub struct AbsentAnswer {
 }
 
 /// What the person settled in a comparison of a folder, for
-/// [`Register::use_folder`](super::Register::use_folder).
+/// [`Register::use_folder`](crate::engine::Register::use_folder).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settled {
@@ -298,7 +310,7 @@ pub struct ComparedFile {
 }
 
 impl ComparedFile {
-    pub(super) fn list<'a>(files: impl IntoIterator<Item = &'a FileEntry>) -> Vec<Self> {
+    pub(in crate::engine) fn list<'a>(files: impl IntoIterator<Item = &'a FileEntry>) -> Vec<Self> {
         (files.into_iter())
             .map(|file| Self {
                 path: file.path.clone(),

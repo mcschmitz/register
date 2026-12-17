@@ -1,3 +1,19 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+use super::{engine_choices, holding, modified_at, rules_for, written};
+use crate::engine::progress::{OnProgress, Phase, Reporter};
+use crate::engine::view::{
+    Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange, FileProblem,
+    LiveSetInfo, Restored, SharePreview, VersionInfo, totals,
+};
+use crate::engine::{Error, Register, Result};
+use crate::model::{FileEntry, ProjectId, RelPath};
+use crate::profile;
+use crate::scan::{Diff, IgnoreRules, diff};
+use crate::versions::{PublishOutcome, RestoreOutcome, UpdatePlan, WorkingCopy};
+
+impl Register {
     /// Fetches the latest version of a project that is not on this computer yet.
     pub async fn download(
         &self,
@@ -218,6 +234,7 @@
         let source = self.versions.read_version(copy.project(), number).await?;
         Ok(holding(&self.root().join(&source.name), &source.files).1)
     }
+}
 
 fn downloaded_rules(copy: &WorkingCopy) -> Result<IgnoreRules> {
     let folder = copy.folder().ok_or(Error::NotDownloaded)?;

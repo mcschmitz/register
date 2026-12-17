@@ -1,3 +1,19 @@
+use std::collections::HashMap;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
+
+use super::{engine_choices, holding, modified_at, size_of, written};
+use crate::engine::progress::{OnProgress, Phase, Reporter};
+use crate::engine::view::{Applied, ComparedFile, Conflict, FolderComparison, Settled};
+use crate::engine::{Error, Register, Result};
+use crate::model::{ProjectId, Version};
+use crate::scan::{self, IgnoreRules};
+use crate::store::Transferred;
+use crate::versions::{Choices, VersionsError, WorkingCopy};
+
+impl Register {
     /// Reads every file of the folder named after a project that is not on this computer and
     /// compares it with the latest version, changing nothing. For a project whose folder came
     /// back differing after it was missing, compares that folder with the version on this
@@ -205,6 +221,7 @@
             backup: applied.backup.map(Into::into),
         })
     }
+}
 
 /// Fails, before reading anything, when `folder` is a link.
 async fn sized(folder: &Path, rules: &IgnoreRules) -> Result<(u64, u64)> {

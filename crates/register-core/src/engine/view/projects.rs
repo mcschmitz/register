@@ -1,3 +1,13 @@
+use std::path::PathBuf;
+
+use serde::Serialize;
+
+use super::{FileChange, FileProblem};
+use crate::engine::activity::Activity;
+use crate::model::{Author, FileEntry, ProjectId, Version};
+use crate::scan::{Diff, diff};
+use crate::timestamp::Timestamp;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectStatus {
@@ -57,7 +67,7 @@ pub struct VersionInfo {
 }
 
 impl VersionInfo {
-    pub(super) fn new(
+    pub(in crate::engine) fn new(
         version: &Version,
         previous: &[FileEntry],
         published_at: Option<Timestamp>,
@@ -65,7 +75,7 @@ impl VersionInfo {
         Self::with_changes(version, &diff(previous, &version.files), published_at)
     }
 
-    pub(super) fn with_changes(
+    pub(in crate::engine) fn with_changes(
         version: &Version,
         changes: &Diff,
         published_at: Option<Timestamp>,
@@ -195,7 +205,7 @@ mod tests {
     use ulid::Ulid;
 
     use super::*;
-    use crate::model::FORMAT_VERSION;
+    use crate::model::{FORMAT_VERSION, MemberId};
 
     #[test]
     fn window_receives_times_as_text_with_the_precision_they_have() {

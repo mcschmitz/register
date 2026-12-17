@@ -1,3 +1,13 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::maintenance;
+use crate::model::{Author, MemberId, ProjectId, RegisterId};
+use crate::store::{Bucket, RemoteLocation};
+use crate::timestamp::Timestamp;
+use crate::versions;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StorageProvider {
@@ -197,6 +207,10 @@ impl From<maintenance::Erasure> for ErasePreview {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
     #[test]
     fn storage_is_named_in_plain_words_for_each_provider() {
         let storage = |provider, host: Option<&str>| Storage {
@@ -231,3 +245,4 @@ impl From<maintenance::Erasure> for ErasePreview {
             assert_eq!(storage.describe(), description);
         }
     }
+}

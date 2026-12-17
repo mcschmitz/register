@@ -1,32 +1,31 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+mod adding;
+mod folders;
+mod sharing;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, MutexGuard, PoisonError};
 
 use futures::{StreamExt, TryStreamExt, stream};
 use unicode_normalization::UnicodeNormalization;
 
 use super::activity::{Activity, ProjectActivity};
-use super::progress::{OnProgress, Phase, Progress, Reporter};
 use super::view::{
-    AddingProject, Applied, BackupInfo, ChangePreview, ComparedFile, Conflict, ConflictChoice,
-    FileChange, FileProblem, FolderComparison, LiveSetInfo, NewFolder, ProjectDetail, ProjectList,
-    ProjectStatus, ProjectSummary, Restored, Settled, SharePreview, StagedContent,
-    UnreadableProject, UnreadableVersion, VersionInfo, totals,
+    AddingProject, BackupInfo, ConflictChoice, FileChange, FileProblem, NewFolder, ProjectDetail,
+    ProjectList, ProjectStatus, ProjectSummary, StagedContent, UnreadableProject,
+    UnreadableVersion, VersionInfo, totals,
 };
 use super::{Error, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile::{self, Profile};
-use crate::scan::{self, Diff, IgnoreRules, ScanCache, diff};
-use crate::store::{Transferred, keys};
+use crate::scan::{self, Diff, IgnoreRules};
+use crate::store::keys;
 use crate::timestamp::Timestamp;
 use crate::versions::{
-    Choices, HistoryEntry, ProjectState, PublishOutcome, RestoreOutcome, Status, UpdatePlan,
-    VersionsError, WorkingCopy,
+    Choices, HistoryEntry, ProjectState, Status, UpdatePlan, VersionsError, WorkingCopy,
 };
 
 const PARALLEL_PROJECTS: usize = 8;

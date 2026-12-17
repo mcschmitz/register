@@ -1,7 +1,7 @@
 //! The app's command layer against the engine, with a local folder as the online storage.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use register_core::engine::{
@@ -15,7 +15,7 @@ use register_desktop::{
     Event, IdentityChoice, InviteMade, InvitePart, RegisterEntry, Registers, Unavailable,
 };
 use tempfile::TempDir;
-use tokio::sync::mpsc;
+use tokio::sync::{Barrier, mpsc};
 
 /// One simulated computer sharing `storage` with the others.
 fn computer(storage: &Path, home: &Path) -> Registers {
@@ -419,18 +419,27 @@ async fn opens_a_register_its_owner_has_elsewhere_as_the_person_they_chose() {
     let folder = picked(&app, new_home.path().join("Band"));
 
     let unchecked = app
-        .open_as_owner(IdentityChoice::New { name: "Mia".into() }, &folder)
+        .open_as_owner(0, IdentityChoice::New { name: "Mia".into() }, &folder)
         .await
         .unwrap_err();
-    let details = app.check_owned_setup_code("").await.unwrap();
+    let check = app.begin_owned_check("").unwrap();
+    let details = app.check_owned_setup_code(check).await.unwrap();
     let mia = details.identities[0].member.clone();
     let opened = app
-        .open_as_owner(IdentityChoice::Known { member: mia.id }, &folder)
+        .open_as_owner(
+            details.check_id,
+            IdentityChoice::Known { member: mia.id },
+            &folder,
+        )
         .await
         .unwrap();
     let other = picked(&app, new_home.path().join("Other"));
     let again = app
-        .open_as_owner(IdentityChoice::Known { member: mia.id }, &other)
+        .open_as_owner(
+            details.check_id,
+            IdentityChoice::Known { member: mia.id },
+            &other,
+        )
         .await
         .unwrap_err();
 
@@ -462,7 +471,8 @@ async fn refuses_to_open_a_register_it_lists_even_without_its_access() {
     std::fs::remove_file(home.path().join("keys").join(band.id.to_string())).unwrap();
     let app = computer(storage.path(), home.path());
 
-    let refused = app.check_owned_setup_code("").await.unwrap_err();
+    let check = app.begin_owned_check("").unwrap();
+    let refused = app.check_owned_setup_code(check).await.unwrap_err();
 
     assert_eq!(refused.kind, "already-on-this-computer");
     assert!(
@@ -476,16 +486,178 @@ async fn refuses_to_open_a_register_it_lists_even_without_its_access() {
     ));
 }
 
-/// The local folder as storage, where ending an owner computer always ends this one.
-struct EndsThisComputer(local::Folder);
+async fn owner_on_another_computer(home: &Path) -> (Registers, Arc<LocalProvider>) {
+    for name in ["Band", "Studio"] {
+        let old = computer(&home.join(name), &home.join(format!("old-{name}")));
+        let folder = picked(&old, home.join(format!("files-{name}")));
+        old.create(name, "Mia", &folder, TrashRetention::DEFAULT)
+            .await
+            .unwrap();
+    }
+    let provider = Arc::new(LocalProvider::new(&home.join("Band")));
+    let engine = Engine::new(Arc::new(local::Keys(home.join("keys"))), provider.clone());
+    (
+        Registers::start(engine, true, &home.join("app")).unwrap(),
+        provider,
+    )
+}
 
-impl Provider for EndsThisComputer {
+fn someone_new() -> IdentityChoice {
+    IdentityChoice::New {
+        name: "Alex".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_late_check_cannot_replace_the_register_shown_to_someone_new() {
+    let home = TempDir::new().unwrap();
+    let (app, provider) = owner_on_another_computer(home.path()).await;
+    let folder = picked(&app, home.path().join("Here"));
+    let band = app.begin_owned_check("").unwrap();
+    let (late, shown) = provider
+        .during_check(app.check_owned_setup_code(band), async {
+            *provider.folder.lock().unwrap() = local::Folder(home.path().join("Studio"));
+            let studio = app.begin_owned_check("").unwrap();
+            app.check_owned_setup_code(studio).await.unwrap()
+        })
+        .await;
+
+    assert_eq!(late.unwrap_err().kind, "setup-code-invalid");
+    assert_eq!(shown.register_name, "Studio");
+    app.forget_owned_check(band);
+    let stale = app
+        .open_as_owner(band, someone_new(), &folder)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, "setup-code-invalid");
+    assert!(!folder.join(".register").exists());
+    let opened = app
+        .open_as_owner(shown.check_id, someone_new(), &folder)
+        .await
+        .unwrap();
+    assert_eq!(opened.register.name, shown.register_name);
+    assert_eq!(opened.register.me.name, "Alex");
+}
+
+#[tokio::test]
+async fn back_discards_even_a_check_that_has_not_finished() {
+    let home = TempDir::new().unwrap();
+    let (app, provider) = owner_on_another_computer(home.path()).await;
+    let check = app.begin_owned_check("").unwrap();
+    let (late, ()) = provider
+        .during_check(app.check_owned_setup_code(check), async {
+            app.forget_owned_check(check);
+        })
+        .await;
+    assert_eq!(late.unwrap_err().kind, "setup-code-invalid");
+    let folder = picked(&app, home.path().join("Here"));
+    let stale = app
+        .open_as_owner(check, someone_new(), &folder)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, "setup-code-invalid");
+}
+
+#[tokio::test]
+async fn a_late_open_does_not_clear_a_newer_preview() {
+    let home = TempDir::new().unwrap();
+    let (app, provider) = owner_on_another_computer(home.path()).await;
+    let folder = picked(&app, home.path().join("Here"));
+    let band = app.begin_owned_check("").unwrap();
+    app.check_owned_setup_code(band).await.unwrap();
+    let (opened, shown) = provider
+        .during_check(app.open_as_owner(band, someone_new(), &folder), async {
+            *provider.folder.lock().unwrap() = local::Folder(home.path().join("Studio"));
+            let studio = app.begin_owned_check("").unwrap();
+            app.check_owned_setup_code(studio).await.unwrap()
+        })
+        .await;
+    assert_eq!(opened.unwrap().register.name, "Band");
+    let other = picked(&app, home.path().join("Other"));
+    let opened = app
+        .open_as_owner(shown.check_id, someone_new(), &other)
+        .await
+        .unwrap();
+    assert_eq!(opened.register.name, "Studio");
+}
+
+#[tokio::test]
+async fn a_discarded_open_that_fails_cannot_restore_its_preview() {
+    let home = TempDir::new().unwrap();
+    let (app, provider) = owner_on_another_computer(home.path()).await;
+    let folder = picked(&app, home.path().join("Here"));
+    let id = app.begin_owned_check("").unwrap();
+    app.check_owned_setup_code(id).await.unwrap();
+    let invalid = IdentityChoice::New {
+        name: String::new(),
+    };
+    let (failed, ()) = provider
+        .during_check(app.open_as_owner(id, invalid, &folder), async {
+            app.forget_owned_check(id);
+        })
+        .await;
+    assert_eq!(failed.unwrap_err().kind, "invalid-name");
+    let stale = app
+        .open_as_owner(id, someone_new(), &folder)
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, "setup-code-invalid");
+}
+
+#[tokio::test]
+async fn a_failed_open_can_retry_the_same_preview() {
+    let home = TempDir::new().unwrap();
+    let (app, _) = owner_on_another_computer(home.path()).await;
+    let folder = picked(&app, home.path().join("Here"));
+    let id = app.begin_owned_check("").unwrap();
+    app.check_owned_setup_code(id).await.unwrap();
+    let invalid = IdentityChoice::New {
+        name: String::new(),
+    };
+    let failed = app.open_as_owner(id, invalid, &folder).await.unwrap_err();
+    assert_eq!(failed.kind, "invalid-name");
+    let opened = app.open_as_owner(id, someone_new(), &folder).await.unwrap();
+    assert_eq!(opened.register.name, "Band");
+}
+
+struct LocalProvider {
+    folder: Mutex<local::Folder>,
+    pause_next: Mutex<Option<Arc<Barrier>>>,
+}
+
+impl LocalProvider {
+    fn new(storage: &Path) -> Self {
+        Self {
+            folder: Mutex::new(local::Folder(storage.to_path_buf())),
+            pause_next: Mutex::default(),
+        }
+    }
+
+    async fn during_check<F: Future, G: Future>(
+        &self,
+        check: F,
+        meanwhile: G,
+    ) -> (F::Output, G::Output) {
+        let pause = Arc::new(Barrier::new(2));
+        *self.pause_next.lock().unwrap() = Some(pause.clone());
+        tokio::pin!(check);
+        tokio::select! {
+            _ = &mut check => panic!("expected the storage check to pause"),
+            _ = pause.wait() => {}
+        }
+        let result = meanwhile.await;
+        let (checked, _) = tokio::join!(check, pause.wait());
+        (checked, result)
+    }
+}
+
+impl Provider for LocalProvider {
     fn store(
         &self,
         location: &RemoteLocation,
         key: &Credential,
     ) -> Result<RemoteStore, StoreError> {
-        self.0.store(location, key)
+        self.folder.lock().unwrap().store(location, key)
     }
 
     fn provisioner(
@@ -493,15 +665,22 @@ impl Provider for EndsThisComputer {
         location: &RemoteLocation,
         key: &Credential,
     ) -> Result<Box<dyn Provisioner>, ProvisionError> {
-        Ok(Box::new(ThisComputer(self.0.provisioner(location, key)?)))
+        Ok(Box::new(ThisComputer(
+            self.folder.lock().unwrap().provisioner(location, key)?,
+            self.pause_next.lock().unwrap().take(),
+        )))
     }
 }
 
-struct ThisComputer(Box<dyn Provisioner>);
+struct ThisComputer(Box<dyn Provisioner>, Option<Arc<Barrier>>);
 
 #[async_trait::async_trait]
 impl Provisioner for ThisComputer {
     async fn bucket_problems(&self) -> Result<Vec<BucketProblem>, ProvisionError> {
+        if let Some(pause) = &self.1 {
+            pause.wait().await;
+            pause.wait().await;
+        }
         self.0.bucket_problems().await
     }
 
@@ -535,9 +714,7 @@ async fn a_computer_that_ends_its_own_owner_access_keeps_the_register_listed_wit
     );
     let engine = Engine::new(
         Arc::new(local::Keys(home.path().join("keys"))),
-        Arc::new(EndsThisComputer(local::Folder(
-            storage.path().to_path_buf(),
-        ))),
+        Arc::new(LocalProvider::new(storage.path())),
     );
     let app = Registers::start(engine, true, &home.path().join("app")).unwrap();
     let folder = picked(&app, files.path().join("Band"));

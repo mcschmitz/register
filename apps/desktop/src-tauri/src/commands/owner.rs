@@ -73,23 +73,32 @@ pub fn open_owned_register_setup(
     Ok(setup)
 }
 
-/// Where a setup code for an existing register leads; keeps the code for `open_as_owner`, so the
-/// window can drop it.
+#[tauri::command]
+pub fn begin_owned_check(registers: State<'_, Registers>, setup_code: String) -> Answer<u64> {
+    registers.begin_owned_check(&setup_code)
+}
+
+#[tauri::command]
+pub fn forget_owned_check(registers: State<'_, Registers>, check_id: u64) {
+    registers.forget_owned_check(check_id);
+}
+
 #[tauri::command]
 pub async fn check_owned_setup_code(
     registers: State<'_, Registers>,
-    setup_code: String,
+    check_id: u64,
 ) -> Answer<OwnedDetails> {
-    registers.check_owned_setup_code(&setup_code).await
+    registers.check_owned_setup_code(check_id).await
 }
 
 #[tauri::command]
 pub async fn open_as_owner(
     registers: State<'_, Registers>,
+    check_id: u64,
     identity: IdentityChoice,
     folder: PathBuf,
 ) -> Answer<OwnerAccessReplaced> {
-    registers.open_as_owner(identity, &folder).await
+    registers.open_as_owner(check_id, identity, &folder).await
 }
 
 #[tauri::command]

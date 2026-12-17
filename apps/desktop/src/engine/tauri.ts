@@ -110,12 +110,20 @@ export class TauriEngine implements Engine {
     return call<StorageSetup>("open_owned_register_setup", { provider, mode, computer });
   }
 
-  checkOwnedSetupCode(setupCode: string) {
-    return call<OwnedDetails>("check_owned_setup_code", { setupCode });
+  beginOwnedCheck(setupCode: string) {
+    return call<number>("begin_owned_check", { setupCode });
   }
 
-  openAsOwner(identity: IdentityChoice, folder: string) {
-    return call<OwnerAccessReplaced>("open_as_owner", { identity, folder });
+  forgetOwnedCheck(checkId: number) {
+    return call<undefined>("forget_owned_check", { checkId });
+  }
+
+  checkOwnedSetupCode(checkId: number) {
+    return call<OwnedDetails>("check_owned_setup_code", { checkId });
+  }
+
+  openAsOwner(checkId: number, identity: IdentityChoice, folder: string) {
+    return call<OwnerAccessReplaced>("open_as_owner", { checkId, identity, folder });
   }
 
   checkInvite(inviteCode: string, passphrase: string | null) {

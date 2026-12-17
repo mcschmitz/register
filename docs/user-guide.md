@@ -393,10 +393,13 @@ Turn the lost computer's access off first, as above.
    panel there and press Enter. It finds your Register storage, asks which register if you have
    several, shows the one it will use, and once you type `yes` prints a setup code. When your
    other computers keep their access, it prints the code without asking.
-4. Paste the code and choose **Check the code**. Register shows the register and where it is
-   kept.
+4. Paste the code and choose **Check the code**. Check the register's name and where it is
+   kept. If you choose **Back** or **Use another code**, Register discards that check even if
+   it is still running.
 5. Choose who you are: your own name from the register's history, so the versions you shared
    stay yours, or **Someone new**. Choose a new folder on this computer, then open the register.
+   Only the register shown can open. If asked to check again, choose **Use another code** and
+   paste the code again.
 
 <img src="images/own.png" width="560" alt="A setup code checked: it opens Riverside Sessions as its owner, and asks who you are and which folder to use">
 

@@ -155,6 +155,9 @@ flowchart TB
   that does not have it: the storage holds the register's id and name, so the code is all that
   is needed. Making a new owner key this way ends every earlier one. On Amazon Web Services the
   owner can instead give one more computer its own owner key and keep the others.
+- When opening a register on another computer, the app gives each check its own number. The
+  window sends that number back with the chosen name and folder. If you start over, an earlier
+  check can no longer change which register opens, even if it finishes last.
 
 ### On Google Cloud
 

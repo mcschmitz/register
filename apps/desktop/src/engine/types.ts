@@ -194,13 +194,17 @@ export interface Engine {
     mode: OwnerAccessMode,
     computer: string | null,
   ): Promise<StorageSetup>;
-  /** Where a setup code for a register the owner has elsewhere leads, and who they can be in it.
-   * The engine keeps the code and what it found for `openAsOwner`; `forgetSetupCode` lets go of
-   * them. In a trial no code is needed. Refused for a register already in the list. */
-  checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails>;
-  /** Opens the register the setup code last checked leads to, as its owner, in `folder`. The
-   * code stays kept when this fails. */
-  openAsOwner(identity: IdentityChoice, folder: string): Promise<OwnerAccessReplaced>;
+  /** Keeps the code and returns the id to use for checking, opening or discarding it. */
+  beginOwnedCheck(setupCode: string): Promise<number>;
+  forgetOwnedCheck(checkId: number): Promise<void>;
+  /** Where the code leads and who the owner can be. Refused for a register already in the list. */
+  checkOwnedSetupCode(checkId: number): Promise<OwnedDetails>;
+  /** Opens only the register shown by this check. A failed opening can be retried. */
+  openAsOwner(
+    checkId: number,
+    identity: IdentityChoice,
+    folder: string,
+  ): Promise<OwnerAccessReplaced>;
   /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
    * let go of it. */
   checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;

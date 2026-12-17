@@ -26,6 +26,8 @@ export class MockRegisters extends MockBase {
   private checkedInvite: { code: string } | null = null;
   private setup: SetupDetails | null = null;
   private ownerSetup: string | null = null;
+  private ownerCheckId = 0;
+  private pendingOwned: Storage | null = null;
   private checkedOwned: OwnedDetails | null = null;
 
   listRegisters(): Promise<RegisterEntry[]> {
@@ -84,7 +86,6 @@ export class MockRegisters extends MockBase {
   forgetSetupCode(): Promise<void> {
     this.setup = null;
     this.ownerSetup = null;
-    this.checkedOwned = null;
     return this.settle(undefined);
   }
 
@@ -96,8 +97,10 @@ export class MockRegisters extends MockBase {
     return this.settle(setupSteps(provider, ownerAccessOption(provider, mode), computer));
   }
 
-  async checkOwnedSetupCode(setupCode: string): Promise<OwnedDetails> {
+  async beginOwnedCheck(setupCode: string): Promise<number> {
+    const id = ++this.ownerCheckId;
     this.checkedOwned = null;
+    this.pendingOwned = null;
     let storage: Storage = {
       provider: "amazon",
       name: "local-folder",
@@ -107,8 +110,31 @@ export class MockRegisters extends MockBase {
       storage = (await this.checkSetupCode(setupCode)).storage;
       this.setup = null;
     }
+    if (this.ownerCheckId === id) this.pendingOwned = storage;
+    return id;
+  }
+
+  forgetOwnedCheck(checkId: number): Promise<void> {
+    if (checkId === this.ownerCheckId) {
+      this.ownerCheckId++;
+      this.pendingOwned = null;
+      this.checkedOwned = null;
+    }
+    return this.settle(undefined);
+  }
+
+  async checkOwnedSetupCode(checkId: number): Promise<OwnedDetails> {
     await this.wait(600);
+    const storage = this.pendingOwned;
+    if (checkId !== this.ownerCheckId || !storage) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+      );
+    }
+    this.pendingOwned = null;
     this.checkedOwned = {
+      checkId,
       registerName: OWNED_REGISTER,
       storage,
       identities: [
@@ -121,11 +147,18 @@ export class MockRegisters extends MockBase {
     return structuredClone(this.checkedOwned);
   }
 
-  async openAsOwner(identity: IdentityChoice, folder: string): Promise<OwnerAccessReplaced> {
+  async openAsOwner(
+    checkId: number,
+    identity: IdentityChoice,
+    folder: string,
+  ): Promise<OwnerAccessReplaced> {
     await this.wait(600);
     const owned = this.checkedOwned;
-    if (!owned) {
-      throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
+    if (owned?.checkId !== checkId) {
+      throw new EngineError(
+        "setup-code-invalid",
+        "Check the setup code again before opening the register.",
+      );
     }
     const me =
       identity.kind === "known"

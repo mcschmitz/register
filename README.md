@@ -88,8 +88,9 @@ You are the owner: the projects are kept in your own account and you invite the 
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 
-If the computer with your register is lost, choose **Open a register you own** on another one:
-a new setup code from your account is all it needs.
+If the computer with your register is lost, choose **Open a register you own** on another one.
+Get a new setup code from your account. Check the name and storage shown before choosing a
+folder. Register opens only the register shown.
 
 With Amazon Web Services, open **Settings** → **Your computers as owner** to see which
 computers have owner access. Choose **End…** next to one you no longer use.

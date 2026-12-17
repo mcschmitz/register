@@ -944,7 +944,8 @@ describe("App", () => {
   it("warns before asking for a setup code, then opens the owner’s register as the name they chose", async () => {
     const { engine, user } = renderApp("#/open-own");
     const openAsOwner = vi.spyOn(engine, "openAsOwner");
-    const forget = vi.spyOn(engine, "forgetSetupCode");
+    const check = vi.spyOn(engine, "checkOwnedSetupCode");
+    const forget = vi.spyOn(engine, "forgetOwnedCheck");
     const main = within(await screen.findByRole("main"));
     const warning = main.getByText(/Only paste a setup code you made yourself/);
     const codeField = main.getByLabelText("Setup code");
@@ -963,10 +964,27 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { name: "Riverside Sessions" })).toBeInTheDocument();
     expect(openAsOwner).toHaveBeenCalledWith(
+      check.mock.calls[0]?.[0],
       { kind: "known", member: "mem-mia" },
       "/Users/mia/Projects/Register",
     );
     expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("discards the pending owner check when going Back", async () => {
+    const { engine, user } = renderApp("#/open-own");
+    vi.spyOn(engine, "beginOwnedCheck").mockResolvedValue(71);
+    const check = vi
+      .spyOn(engine, "checkOwnedSetupCode")
+      .mockImplementation(() => new Promise(() => {}));
+    const forget = vi.spyOn(engine, "forgetOwnedCheck");
+    await user.type(await screen.findByLabelText("Setup code"), "example");
+    await user.click(screen.getByRole("button", { name: "Check the code" }));
+    expect(check).toHaveBeenCalledWith(71);
+    await user.click(screen.getByRole("link", { name: "Back" }));
+    await waitFor(() => {
+      expect(forget).toHaveBeenCalledWith(71);
+    });
   });
 
   it("finds an owner’s register in a trial without a setup code", async () => {

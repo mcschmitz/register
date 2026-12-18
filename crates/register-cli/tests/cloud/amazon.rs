@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use register_core::engine::{Credential, MemberId, MemberRights, OwnerSetup, Provisioner};
 use register_core::provision::ProvisionError;
 use register_core::provision::amazon::{AmazonApi, ApiError, HttpAmazonApi};
@@ -8,31 +6,22 @@ use register_core::store::Bucket;
 #[path = "../../../register-core/src/provision/amazon/member_user.rs"]
 mod member_user;
 
-fn throttled(error: &ProvisionError) -> bool {
-    let ProvisionError::Provider(source) = error else {
-        return false;
-    };
-    matches!(source.downcast_ref::<ApiError>(), Some(ApiError::Failed { code, .. })
-        if matches!(code.as_str(), "Throttling" | "ThrottlingException"))
-}
-
-pub(super) async fn member_rights(owner: &dyn Provisioner) -> Result<MemberRights, ProvisionError> {
-    for delay in [5, 10, 20] {
-        let result = owner.check_member_management().await;
-        if !result.as_ref().is_err_and(throttled) {
-            return result;
-        }
-        eprintln!("Amazon throttled the permission check, retrying in {delay}s");
-        tokio::time::sleep(Duration::from_secs(delay)).await;
-    }
-    owner.check_member_management().await
-}
-
 pub(super) async fn check_owner(owner: &dyn Provisioner) {
-    assert!(matches!(
-        member_rights(owner).await,
-        Ok(MemberRights::Confirmed)
-    ));
+    let reason = match owner.check_member_management().await {
+        Ok(MemberRights::Confirmed) => return,
+        Ok(MemberRights::Unconfirmed) => "simulator unavailable",
+        Err(ProvisionError::PermissionDenied) => "permission denied",
+        Err(ProvisionError::Provider(source))
+            if source
+                .downcast_ref::<ApiError>()
+                .is_some_and(ApiError::throttled) =>
+        {
+            "still throttled after retries"
+        }
+        Err(_) => "unexpected failure",
+    };
+    eprintln!("Amazon owner permission check failed: {reason}");
+    panic!()
 }
 
 pub(super) struct Recovery {
@@ -82,27 +71,13 @@ async fn confirm_absence(
     // A missing user no longer has the allowed IAM path. Even an empty key list
     // means the user still exists, possibly outside the group.
     if matches!(keys, Err(ApiError::Denied | ApiError::NotFound))
-        && member_rights(owner).await? == MemberRights::Confirmed
+        && owner.check_member_management().await? == MemberRights::Confirmed
         && owner.members().await?.iter().all(|m| m.member != id)
     {
         Ok(())
     } else {
         Err(ProvisionError::PermissionDenied)
     }
-}
-
-#[test]
-fn only_amazon_throttling_retries_the_permission_check() {
-    let failed = |code: &str| {
-        ProvisionError::from(ApiError::Failed {
-            status: 400,
-            code: code.into(),
-        })
-    };
-    assert!(throttled(&failed("Throttling")));
-    assert!(throttled(&failed("ThrottlingException")));
-    assert!(!throttled(&failed("ValidationError")));
-    assert!(!throttled(&ProvisionError::PermissionDenied));
 }
 
 fn local_owner() -> (tempfile::TempDir, Box<dyn Provisioner>) {

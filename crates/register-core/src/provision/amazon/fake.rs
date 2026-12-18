@@ -28,8 +28,8 @@ pub(crate) struct State {
     pub key_creation_fails: bool,
     /// Actions the simulator says the owner device may not do.
     pub withheld: Vec<&'static str>,
-    /// The key in use may not ask the simulator.
-    pub simulator_denied: bool,
+    pub simulations: VecDeque<Result<(), ApiError>>,
+    pub simulation_calls: usize,
     /// What the simulator was asked: action, resource and boundary.
     pub asked: Vec<(String, String, Option<String>)>,
     /// Answers before access_keys sees the user's actual keys.
@@ -90,19 +90,22 @@ impl AmazonApi for FakeAmazon {
     async fn simulate(
         &self,
         principal: &str,
-        action: &str,
+        actions: &[&str],
         resource: &str,
         boundary: Option<&str>,
     ) -> Result<Decision, ApiError> {
         assert_eq!(principal, OWNER);
         let mut state = self.state();
-        if state.simulator_denied {
-            return Err(ApiError::Denied);
+        state.simulation_calls += 1;
+        if let Some(result) = state.simulations.pop_front() {
+            result?;
         }
-        state
-            .asked
-            .push((action.into(), resource.into(), boundary.map(Into::into)));
-        Ok(if state.withheld.contains(&action) {
+        state.asked.extend(
+            actions
+                .iter()
+                .map(|&action| (action.into(), resource.into(), boundary.map(Into::into))),
+        );
+        Ok(if actions.iter().any(|a| state.withheld.contains(a)) {
             Decision::Denied
         } else {
             Decision::Allowed

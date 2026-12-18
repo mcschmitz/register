@@ -204,7 +204,9 @@ app shows it, as it does for Google Cloud.
 - Each member is a user in the members group, whose key can only work with files.
 - When opening a register as owner or replacing owner access, Register asks Amazon whether
   the new key can invite, list and remove people. That includes saving and reading their names
-  and finding their keys to end access. The check changes nothing.
+  and finding their keys to end access. Register asks three questions, one about creating
+  a member, one about managing that member and one about the group. If Amazon asks it to
+  slow down, Register waits and repeats just that question. The checks change nothing.
 - Nothing records which member changed a file; deleted files can still be brought back. Owner
   steps, costs and how to bring files back are in
   [setup/amazon/README.md](../setup/amazon/README.md); the exact permissions are in

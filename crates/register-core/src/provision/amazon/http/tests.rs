@@ -172,31 +172,28 @@ fn bucket_settings_are_read_from_the_settings_answers() {
 
 #[test]
 fn the_simulator_allows_only_what_it_answered_as_allowed() {
-    let answer = |decision: &str| {
-        format!(
-            "<SimulatePrincipalPolicyResponse><SimulatePrincipalPolicyResult><EvaluationResults>\
-             <member><EvalActionName>iam:CreateUser</EvalActionName>\
-             <EvalDecision>{decision}</EvalDecision></member>\
-             </EvaluationResults><IsTruncated>false</IsTruncated>\
+    let actions = ["iam:TagUser", "iam:DeleteUser"];
+    let answer = |second: &str, verdict: &str, truncated: bool| {
+        let xml = format!(
+            "<SimulatePrincipalPolicyResponse><SimulatePrincipalPolicyResult><EvaluationResults>
+             <member><EvalActionName>iam:DeleteUser</EvalActionName>
+             <EvalDecision>allowed</EvalDecision></member>
+             <member><EvalActionName>{second}</EvalActionName>
+             <EvalDecision>{verdict}</EvalDecision></member>
+             </EvaluationResults><IsTruncated>{truncated}</IsTruncated>
              </SimulatePrincipalPolicyResult></SimulatePrincipalPolicyResponse>"
-        )
+        );
+        let simulation = result("SimulatePrincipalPolicy", xml.as_bytes()).unwrap();
+        decision(&actions, &simulation)
     };
-    let simulated =
-        |xml: String| -> Simulation { result("SimulatePrincipalPolicy", xml.as_bytes()).unwrap() };
 
-    assert_eq!(decision(&simulated(answer("allowed"))), Decision::Allowed);
+    assert_eq!(answer("iam:TagUser", "allowed", false), Decision::Allowed);
     assert_eq!(
-        decision(&simulated(answer("implicitDeny"))),
+        answer("iam:TagUser", "implicitDeny", false),
         Decision::Denied
     );
-    assert_eq!(
-        decision(&simulated(
-            "<SimulatePrincipalPolicyResponse><SimulatePrincipalPolicyResult><EvaluationResults/>\
-             </SimulatePrincipalPolicyResult></SimulatePrincipalPolicyResponse>"
-                .into()
-        )),
-        Decision::Denied
-    );
+    assert_eq!(answer("iam:DeleteUser", "allowed", false), Decision::Denied);
+    assert_eq!(answer("iam:TagUser", "allowed", true), Decision::Denied);
 }
 
 #[test]

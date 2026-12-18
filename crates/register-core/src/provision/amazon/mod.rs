@@ -78,7 +78,7 @@ const NAME_MAX_BYTES: usize = 100;
 /// adding right now, so it is left alone.
 const LEFTOVER_AGE: Duration = Duration::from_secs(10 * 60);
 
-/// How long to wait for a user created moments ago to become visible to the rest of IAM.
+/// Backoff for a newly created user or a throttled policy simulation.
 #[derive(Clone, Copy, Debug)]
 pub struct Retry {
     pub attempts: u32,
@@ -202,7 +202,11 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
         )
     }
 
-    async fn retrying<T, F, Fut>(&self, mut call: F) -> Result<T, ApiError>
+    async fn retrying<T, F, Fut>(
+        &self,
+        retry: fn(&ApiError) -> bool,
+        mut call: F,
+    ) -> Result<T, ApiError>
     where
         F: FnMut() -> Fut + Send,
         Fut: Future<Output = Result<T, ApiError>> + Send,
@@ -211,7 +215,7 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
         let mut attempt = 1;
         loop {
             match call().await {
-                Err(ApiError::NotFound) if attempt < self.retry.attempts => {
+                Err(e) if retry(&e) && attempt < self.retry.attempts => {
                     tokio::time::sleep(delay).await;
                     delay *= 2;
                     attempt += 1;
@@ -223,9 +227,12 @@ impl<A: AmazonApi> AmazonProvisioner<A> {
 
     async fn join_and_issue_key(&self, user: &str) -> Result<Credential, ApiError> {
         let group = self.members_group();
-        self.retrying(|| self.api.add_user_to_group(&group, user))
+        let not_visible = |err: &ApiError| matches!(err, ApiError::NotFound);
+        self.retrying(not_visible, || self.api.add_user_to_group(&group, user))
             .await?;
-        let (access_key_id, secret) = self.retrying(|| self.api.create_access_key(user)).await?;
+        let (access_key_id, secret) = self
+            .retrying(not_visible, || self.api.create_access_key(user))
+            .await?;
         Ok(Credential::S3AccessKey {
             access_key_id,
             secret_access_key: secret,
@@ -319,24 +326,31 @@ impl<A: AmazonApi> Provisioner for AmazonProvisioner<A> {
             self.members_group()
         );
         let boundary = self.member_policy(&caller.account);
-        let questions = [
-            ("iam:CreateUser", &member, Some(boundary.as_str())),
-            ("iam:TagUser", &member, None),
-            ("iam:ListUserTags", &member, None),
-            ("iam:CreateAccessKey", &member, None),
-            ("iam:ListAccessKeys", &member, None),
-            ("iam:DeleteAccessKey", &member, None),
-            ("iam:DeleteUser", &member, None),
-            ("iam:AddUserToGroup", &group, None),
-            ("iam:RemoveUserFromGroup", &group, None),
-            ("iam:GetGroup", &group, None),
+        let member_actions = [
+            "iam:TagUser",
+            "iam:ListUserTags",
+            "iam:CreateAccessKey",
+            "iam:ListAccessKeys",
+            "iam:DeleteAccessKey",
+            "iam:DeleteUser",
         ];
-        for (action, resource, boundary) in questions {
-            match self
-                .api
-                .simulate(&caller.arn, action, resource, boundary)
-                .await
-            {
+        let group_actions = [
+            "iam:AddUserToGroup",
+            "iam:RemoveUserFromGroup",
+            "iam:GetGroup",
+        ];
+        let questions = [
+            (
+                ["iam:CreateUser"].as_slice(),
+                &member,
+                Some(boundary.as_str()),
+            ),
+            (member_actions.as_slice(), &member, None),
+            (group_actions.as_slice(), &group, None),
+        ];
+        for (actions, resource, boundary) in questions {
+            let simulate = || self.api.simulate(&caller.arn, actions, resource, boundary);
+            match self.retrying(ApiError::throttled, simulate).await {
                 Ok(Decision::Allowed) => {}
                 Ok(Decision::Denied) => return Err(ProvisionError::PermissionDenied),
                 Err(ApiError::Denied) => return Ok(MemberRights::Unconfirmed),

@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-18
+
 ### Fixed
 
 - If you go back while Register is creating a register or replacing owner access, finishing
@@ -189,7 +191,8 @@ First version, for trying out with people you trust and projects you have anothe
 - The installers are not signed: macOS and Windows ask for a confirmation before the first start.
 - Empty folders, the executable flag and extended attributes of files are not kept in a version.
 
-[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.1...HEAD
+[unreleased]: https://github.com/mcschmitz/register/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/mcschmitz/register/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/mcschmitz/register/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mcschmitz/register/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/mcschmitz/register/compare/v0.2.0...v0.2.1

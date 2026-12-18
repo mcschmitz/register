@@ -13,13 +13,13 @@ pub trait AmazonApi: Send + Sync {
     /// The bucket's settings the setup makes, read with one request each.
     async fn bucket(&self, bucket: &str) -> Result<BucketSettings, ApiError>;
 
-    /// What IAM's policy simulator decides for `action` on `resource` by the identity
+    /// What IAM's policy simulator decides for all `actions` on `resource` by the identity
     /// `principal`'s own policies, with `boundary` as the permissions boundary a new user is
     /// given. Changes nothing.
     async fn simulate(
         &self,
         principal: &str,
-        action: &str,
+        actions: &[&str],
         resource: &str,
         boundary: Option<&str>,
     ) -> Result<Decision, ApiError>;
@@ -100,4 +100,11 @@ pub enum ApiError {
     Unreachable(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("Amazon Web Services answered {status}: {code}")]
     Failed { status: u16, code: String },
+}
+
+impl ApiError {
+    pub fn throttled(&self) -> bool {
+        matches!(self, Self::Failed { status, code }
+            if *status == 429 || matches!(code.as_str(), "Throttling" | "ThrottlingException"))
+    }
 }

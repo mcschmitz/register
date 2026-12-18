@@ -181,6 +181,7 @@ async fn member_management_is_confirmed_by_the_simulator_with_the_member_boundar
     let rights = provisioner.check_member_management().await.unwrap();
 
     assert_eq!(rights, MemberRights::Confirmed);
+    assert_eq!(provisioner.api.state().simulation_calls, 3);
     let asked = provisioner.api.state().asked.clone();
     let boundary = format!("arn:aws:iam::{ACCOUNT}:policy/{BUCKET}/{BUCKET}-member-files");
     let member = format!("arn:aws:iam::{ACCOUNT}:user/{BUCKET}/members/m-check");
@@ -211,14 +212,64 @@ async fn member_management_is_confirmed_by_the_simulator_with_the_member_boundar
     }
 }
 
+fn failed(code: &str) -> Result<(), ApiError> {
+    Err(ApiError::Failed {
+        status: 400,
+        code: code.into(),
+    })
+}
+
+#[tokio::test]
+async fn only_the_throttled_simulation_is_retried() {
+    let owner = provisioner(FakeAmazon::default());
+    owner.api.state().simulations =
+        [Ok(()), failed("Throttling"), failed("ThrottlingException")].into();
+
+    assert_eq!(
+        owner.check_member_management().await.unwrap(),
+        MemberRights::Confirmed
+    );
+    let state = owner.api.state();
+    assert_eq!(state.simulation_calls, 5);
+    assert_eq!(state.asked.len(), 10);
+}
+
+#[tokio::test]
+async fn persistent_throttling_stops_at_the_attempt_limit() {
+    let owner = provisioner(FakeAmazon::default());
+    owner.api.state().simulations = (0..owner.retry.attempts)
+        .map(|_| failed("Throttling"))
+        .collect();
+
+    assert!(matches!(
+        owner.check_member_management().await,
+        Err(ProvisionError::Provider(_))
+    ));
+    assert_eq!(
+        owner.api.state().simulation_calls,
+        owner.retry.attempts as usize
+    );
+}
+
+#[tokio::test]
+async fn a_simulation_error_other_than_throttling_is_final() {
+    let owner = provisioner(FakeAmazon::default());
+    owner
+        .api
+        .state()
+        .simulations
+        .push_back(failed("ValidationError"));
+
+    assert!(matches!(
+        owner.check_member_management().await,
+        Err(ProvisionError::Provider(_))
+    ));
+    assert_eq!(owner.api.state().simulation_calls, 1);
+}
+
 #[tokio::test]
 async fn a_right_the_simulator_denies_refuses_member_management() {
-    for action in [
-        "iam:CreateAccessKey",
-        "iam:TagUser",
-        "iam:ListUserTags",
-        "iam:ListAccessKeys",
-    ] {
+    for action in ["iam:CreateUser", "iam:ListAccessKeys", "iam:GetGroup"] {
         let amazon = FakeAmazon::default();
         amazon.state().withheld = vec![action];
 
@@ -234,7 +285,7 @@ async fn a_right_the_simulator_denies_refuses_member_management() {
 #[tokio::test]
 async fn a_key_that_may_not_ask_the_simulator_leaves_member_management_unconfirmed() {
     let amazon = FakeAmazon::default();
-    amazon.state().simulator_denied = true;
+    amazon.state().simulations.push_back(Err(ApiError::Denied));
 
     let rights = provisioner(amazon).check_member_management().await.unwrap();
 

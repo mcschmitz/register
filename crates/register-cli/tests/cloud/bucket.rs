@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use object_store::path::Path;
 use register_core::engine::{
     Author, BucketProblem, Cloud, Credential, MemberAccess, MemberId, MemberRights, OwnerDevices,
-    OwnerSetup, Provider, Provisioner, RemoteLocation, RemoteStore, Storage, StorageProvider,
+    OwnerSetup, Provider, Provisioner, RemoteLocation, RemoteStore,
 };
 use register_core::provision::ProvisionError;
 use register_core::store::{CreateOutcome, StoreError, keys};
@@ -106,7 +106,6 @@ impl Provider for TestBucket {
     ) -> Result<Box<dyn Provisioner>, ProvisionError> {
         assert_eq!(location, &self.location);
         Ok(Box::new(Recorded {
-            provider: Storage::of(location).provider,
             inner: Cloud.provisioner(location, admin)?,
             files: self.files.clone(),
         }))
@@ -114,7 +113,6 @@ impl Provider for TestBucket {
 }
 
 struct Recorded {
-    provider: StorageProvider,
     inner: Box<dyn Provisioner>,
     files: RemoteStore,
 }
@@ -148,10 +146,7 @@ impl Provisioner for Recorded {
     }
 
     async fn check_member_management(&self) -> Result<MemberRights, ProvisionError> {
-        match self.provider {
-            StorageProvider::Amazon => amazon::member_rights(&*self.inner).await,
-            _ => self.inner.check_member_management().await,
-        }
+        self.inner.check_member_management().await
     }
 }
 
@@ -170,7 +165,6 @@ async fn interrupted_run_removes_only_its_member_and_files() {
     let root = RemoteStore::new(bucket.clone(), "").unwrap();
     let files = RemoteStore::new(bucket, PREFIX).unwrap();
     let recorded = Recorded {
-        provider: Storage::of(&setup.location).provider,
         inner: owner,
         files: files.clone(),
     };

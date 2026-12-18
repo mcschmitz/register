@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ### Fixed
 
+- When you open a register you own or replace owner access, Register checks your permissions
+  in fewer requests. If Amazon asks Register to slow down, it waits and retries that request.
 - If you go back while Register is creating a register or replacing owner access, finishing
   that step no longer takes you away from the next screen or clears its setup code or folder.
 - **Join** and **Join again** now use the invitation you checked. If you go back and check

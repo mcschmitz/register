@@ -81,6 +81,10 @@ The owner waits up to a minute for the member's ID and name to appear and two mi
 the ID to disappear after removal. Invalid input, local errors and unexpected responses
 fail immediately. A timeout reports the operation and the last result category.
 
+Amazon must confirm all ten permissions for managing members before the test starts.
+The test uses the app's three requests and bounded retries for throttling. It stops if
+any permission remains unconfirmed.
+
 Amazon must list this owner computer. Within a minute of removal, a new CLI listing must
 fail and a fresh connection must be denied a read of the register. An S3 listing can lose
 the reason for a refusal, so a generic storage failure counts only for the listing checks.

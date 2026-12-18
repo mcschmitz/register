@@ -2,7 +2,6 @@ mod invites;
 mod outlets;
 mod owner;
 
-use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,19 +10,18 @@ use std::time::Duration;
 
 use register_core::access::LOCAL_DIR;
 use register_core::engine::{
-    self, Control, Engine, Error, OwnerSetup, ProjectId, Register, RegisterId, RegisterInfo,
-    Settings,
+    self, Control, Engine, Error, ProjectId, Register, RegisterId, RegisterInfo, Settings,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::notices::{Next, Target, Tracker};
 use crate::problem::Problem;
 
-use invites::{CreatedInvite, PendingInvite};
+use invites::{CreatedInvite, InviteCheck};
 pub use invites::{InviteMade, InvitePart};
 pub use outlets::{Announcer, Event};
 use outlets::{Listener, Outlets};
-pub use owner::{IdentityChoice, OwnedDetails, OwnerAccessReplaced};
+pub use owner::{IdentityChoice, OwnedDetails, OwnerAccessReplaced, SetupDetails};
 
 const LIST_FILE: &str = "registers.json";
 const PREFERENCES_FILE: &str = "preferences.json";
@@ -93,21 +91,40 @@ struct Entry {
     state: State,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderFor {
+    Create(u64),
+    Join(u64),
+    Open(u64),
+    Locate,
+}
+
+#[derive(Default)]
+struct PickedFolder(Option<PathBuf>);
+
+impl PickedFolder {
+    fn require(&self, folder: &Path) -> Result<PathBuf, Problem> {
+        self.0
+            .as_ref()
+            .filter(|picked| *picked == folder)
+            .cloned()
+            .ok_or_else(Problem::choose_folder_again)
+    }
+}
+
 /// The registers this app has open, and what it needs to open more.
 pub struct Registers {
     engine: Engine,
     trial: bool,
     list_file: PathBuf,
     entries: Mutex<Vec<Entry>>,
-    /// Folders the person chose in the folder picker; only these become registers.
-    picked: Mutex<HashSet<PathBuf>>,
-    /// Kept between showing where an invite leads and joining, so the window can drop the code.
-    invite: Mutex<Option<PendingInvite>>,
-    /// Kept between checking a setup code and creating the register, for the same reason.
-    setup: Mutex<Option<OwnerSetup>>,
-    /// The same for replacing the owner's access to the register in a folder.
-    replacement: Mutex<Option<(PathBuf, OwnerSetup)>>,
-    /// The same for opening a register the owner has elsewhere, with what checking it found.
+    located: Mutex<PickedFolder>,
+    invite: Mutex<InviteCheck>,
+    /// Changes to register folders and saved access take turns, even after leaving a form.
+    saving: tokio::sync::Mutex<()>,
+    setups: Mutex<owner::Setups>,
+    /// Opening a register the owner has elsewhere, with what checking it found.
     owned: Mutex<owner::OwnerCheck>,
     created: Mutex<Option<CreatedInvite>>,
     preferences_file: PathBuf,
@@ -132,10 +149,10 @@ impl Registers {
             trial,
             list_file,
             entries: Mutex::new(Vec::new()),
-            picked: Mutex::default(),
+            located: Mutex::default(),
             invite: Mutex::default(),
-            setup: Mutex::default(),
-            replacement: Mutex::default(),
+            saving: tokio::sync::Mutex::default(),
+            setups: Mutex::default(),
             owned: Mutex::default(),
             created: Mutex::default(),
             preferences_file,
@@ -233,13 +250,23 @@ impl Registers {
         }
     }
 
-    pub fn remember_pick(&self, folder: PathBuf) {
-        lock(&self.picked).insert(folder);
+    pub fn remember_pick(&self, target: FolderFor, folder: PathBuf) -> Result<(), Problem> {
+        let picked = PickedFolder(Some(folder));
+        match target {
+            FolderFor::Create(id) => lock(&self.setups).creation(id)?.picked = picked,
+            FolderFor::Join(id) => lock(&self.invite).require(id)?.picked = picked,
+            FolderFor::Open(id) => lock(&self.owned).require(id)?.picked = picked,
+            FolderFor::Locate => *lock(&self.located) = picked,
+        }
+        Ok(())
     }
 
     /// Points an unavailable entry at the folder the register is in now.
     pub fn locate(&self, old: &Path, new: &Path) -> Result<RegisterInfo, Problem> {
-        let new = self.picked(new)?;
+        let new = lock(&self.located)
+            .0
+            .take_if(|picked| *picked == new)
+            .ok_or_else(Problem::choose_folder_again)?;
         let register = self.engine.open(&new)?;
         let id = register.info().id;
         {
@@ -359,7 +386,6 @@ impl Registers {
                 control,
             },
         });
-        lock(&self.picked).clear();
         self.saved();
         info
     }
@@ -438,16 +464,8 @@ impl Registers {
             .ok_or_else(Problem::not_open)
     }
 
-    fn picked(&self, folder: &Path) -> Result<PathBuf, Problem> {
-        match lock(&self.picked).contains(folder) {
-            true => Ok(folder.to_path_buf()),
-            false => Err(Problem::choose_folder_again()),
-        }
-    }
-
     /// A folder the person picked that neither lies in nor holds an open register.
-    fn new_register_folder(&self, folder: &Path) -> Result<PathBuf, Problem> {
-        let folder = self.picked(folder)?;
+    fn new_register_folder(&self, folder: PathBuf) -> Result<PathBuf, Problem> {
         let canonical = folder
             .canonicalize()
             .map_err(|_| Problem::choose_folder_again())?;

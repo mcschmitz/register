@@ -14,7 +14,7 @@ use object_store::gcp::GoogleCloudStorageBuilder;
 use object_store::path::Path;
 use object_store::{ObjectStore, ObjectStoreExt};
 use register_core::model::{ContentHash, ProjectId};
-use register_core::store::{StoreError, keys};
+use register_core::store::{RemoteStore, StoreError, keys};
 use ulid::Ulid;
 
 const BUCKET: &str = "register-test";
@@ -88,6 +88,21 @@ fn azure_member() -> Arc<dyn ObjectStore> {
     })
 }
 
+fn fresh_register(bucket: &Arc<dyn ObjectStore>) -> (RemoteStore, Path) {
+    let prefix = Ulid::new().to_string();
+    let store = RemoteStore::new(bucket.clone(), &prefix).unwrap();
+    (store, Path::from(prefix))
+}
+
+fn shared(
+    owner: Arc<dyn ObjectStore>,
+    member: Arc<dyn ObjectStore>,
+) -> (RemoteStore, RemoteStore, Path) {
+    let (owner, prefix) = fresh_register(&owner);
+    let member = RemoteStore::new(member, prefix.as_ref()).unwrap();
+    (owner, member, prefix.join(keys::register().as_ref()))
+}
+
 macro_rules! contract {
     ($emulator:ident, $bucket:expr) => {
         mod $emulator {
@@ -96,19 +111,20 @@ macro_rules! contract {
             #[tokio::test]
             #[ignore = "needs a running emulator"]
             async fn create_if_absent_keeps_the_first_write() {
-                super::create_if_absent_keeps_the_first_write($bucket).await;
+                super::create_if_absent_keeps_the_first_write(&fresh_register(&$bucket).0).await;
             }
 
             #[tokio::test]
             #[ignore = "needs a running emulator"]
             async fn listing_returns_one_level() {
-                super::listing_returns_one_level($bucket).await;
+                super::listing_returns_one_level(&fresh_register(&$bucket).0).await;
             }
 
             #[tokio::test]
             #[ignore = "needs a running emulator"]
             async fn blob_above_the_multipart_threshold_round_trips() {
-                super::blob_above_the_multipart_threshold_round_trips($bucket).await;
+                super::blob_above_the_multipart_threshold_round_trips(&fresh_register(&$bucket).0)
+                    .await;
             }
         }
     };
@@ -194,13 +210,15 @@ mod minio_members {
     #[tokio::test]
     #[ignore = "needs a running emulator"]
     async fn member_can_delete() {
-        super::member_can_delete(super::s3_owner(), super::s3_member()).await;
+        let (owner, member, _) = super::shared(super::s3_owner(), super::s3_member());
+        super::member_can_delete(&owner, &member).await;
     }
 }
 
 /// Azure keeps refusing it to a SAS without write permission.
 async fn member_cannot_overwrite(owner: Arc<dyn ObjectStore>, member: Arc<dyn ObjectStore>) {
-    let (owner_store, _, key) = register_shared_with_member(owner, &member).await;
+    let (owner_store, member_store, key) = shared(owner, member.clone());
+    register_shared_with_member(&owner_store, &member_store).await;
 
     assert!(member.put(&key, "member".into()).await.is_err());
     assert_eq!(
@@ -222,6 +240,7 @@ mod azurite_members {
     #[tokio::test]
     #[ignore = "needs a running emulator"]
     async fn member_can_delete() {
-        super::member_can_delete(super::azure_owner(), super::azure_member()).await;
+        let (owner, member, _) = super::shared(super::azure_owner(), super::azure_member());
+        super::member_can_delete(&owner, &member).await;
     }
 }

@@ -1,6 +1,6 @@
 import { CircleAlert, ShieldCheck } from "lucide-react";
-import { useRef, useState } from "react";
-import { useAppInfo, useEngine } from "../../engine/context";
+import { useState } from "react";
+import { useAppInfo } from "../../engine/context";
 import type { SetupDetails } from "../../engine/registerTypes";
 import { describeStorage } from "../../format";
 import { Notice, StorageText, errorMessage } from "../../ui/ui";
@@ -12,21 +12,21 @@ import { Footer } from "./wizard";
 export function CodeStep({
   provider,
   checked,
-  onChecked,
+  check,
+  discard,
   onBack,
   onNext,
 }: {
   provider: SetupProvider;
   checked: SetupDetails | null;
-  onChecked: (details: SetupDetails | null) => void;
+  check: (code: string) => Promise<SetupDetails | null>;
+  discard: () => void;
   onBack: () => void;
   onNext: () => void;
 }) {
-  const engine = useEngine();
   const { trial } = useAppInfo();
   const [code, setCode] = useState("");
   const { working, error, submit } = useSubmit();
-  const cancelled = useRef(false);
 
   if (checked) {
     return (
@@ -42,14 +42,7 @@ export function CodeStep({
           </div>
         </div>
         <Footer onBack={onBack}>
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              void engine.forgetSetupCode();
-              onChecked(null);
-            }}
-          >
+          <button type="button" className="button" onClick={discard}>
             Use another code
           </button>
           <button type="button" className="button button-primary" onClick={onNext}>
@@ -66,11 +59,9 @@ export function CodeStep({
         event.preventDefault();
         if (!code.trim()) return;
         submit(
-          () => engine.checkSetupCode(code, provider),
-          (details) => {
-            if (cancelled.current) return;
+          () => check(code),
+          () => {
             setCode("");
-            onChecked(details);
           },
           { idle: true },
         );
@@ -88,13 +79,7 @@ export function CodeStep({
           {errorMessage(error)}
         </Notice>
       )}
-      <Footer
-        onBack={() => {
-          cancelled.current = true;
-          if (working) void engine.forgetSetupCode();
-          onBack();
-        }}
-      >
+      <Footer onBack={onBack}>
         <button type="submit" className="button button-primary" disabled={!code.trim() || working}>
           {working ? "Checking…" : "Check the code"}
         </button>

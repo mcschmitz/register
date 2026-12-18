@@ -145,10 +145,16 @@ flowchart TB
   storage and an owner key, and hands the key to the app in a **setup code**. When creating a
   register, the app only accepts a code from the provider you chose. Switching providers
   discards the code in the app and leaves the storage and key at the provider intact.
+- When you create a register or replace owner access, Register gives the checked code a number.
+  Only that setup can use the code. A folder you choose for creating, joining or opening a
+  register belongs to that step, so an earlier step finishing can't clear your choice.
 - Inviting someone makes a key for them that can only work with files. The **invite code**
   carries that key, where the storage is and the register's id, and is encrypted with a
   passphrase the app makes up unless the owner turns that off. Removing someone deletes their key
   at the provider.
+- When you join or join again, Register gives each invitation check its own number. The window
+  sends that number back with the folder you confirm. Going back discards that check, so a
+  previous attempt that fails later can't change who you join as.
 - Keys live in the system's password storage (Keychain on macOS, Credential Manager on Windows).
 - The owner gets a new owner key the same way they set the storage up, at the provider. Pasting
   its setup code replaces the key on the owner's computer, or opens the register on a computer

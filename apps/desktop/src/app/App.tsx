@@ -43,9 +43,9 @@ function Shell() {
   } else if (route.screen === "open-own") {
     screen = <OpenOwnRegister />;
   } else if (route.screen === "owner-access") {
-    screen = <OwnerAccessScreen folder={route.folder} />;
+    screen = <OwnerAccessScreen key={route.folder} folder={route.folder} />;
   } else if (route.screen === "join-again") {
-    screen = <JoinAgainScreen folder={route.folder} />;
+    screen = <JoinAgainScreen key={route.folder} folder={route.folder} />;
   } else if (route.screen === "registers") {
     screen = <RegisterList entries={registers.data} />;
   } else {

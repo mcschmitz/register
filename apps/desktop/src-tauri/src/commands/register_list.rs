@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
 use register_core::engine::{
-    self, InviteDetails, RegisterInfo, Storage, StorageProvider, StorageSetup, TrashRetention,
+    self, InviteDetails, RegisterInfo, StorageProvider, StorageSetup, TrashRetention,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{Answer, open};
-use crate::registers::{RegisterEntry, Registers};
+use crate::registers::{RegisterEntry, Registers, SetupDetails};
 
 #[tauri::command]
 pub fn list_registers(registers: State<'_, Registers>) -> Vec<RegisterEntry> {
@@ -27,31 +27,25 @@ pub fn open_storage_setup(
     Ok(setup)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetupDetails {
-    storage: Storage,
-}
-
 /// Checks a setup code and keeps it for `create_register`, so the window can drop it.
 #[tauri::command]
 pub fn check_setup_code(
     registers: State<'_, Registers>,
     setup_code: String,
-    provider: StorageProvider,
+    provider: Option<StorageProvider>,
 ) -> Answer<SetupDetails> {
-    let storage = registers.check_setup_code(&setup_code, provider)?;
-    Ok(SetupDetails { storage })
+    registers.check_setup_code(&setup_code, provider)
 }
 
 #[tauri::command]
-pub fn forget_setup_code(registers: State<'_, Registers>) {
-    registers.forget_setup_code();
+pub fn forget_setup_code(registers: State<'_, Registers>, attempt_id: u64) {
+    registers.forget_setup_code(attempt_id);
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateInput {
+    attempt_id: u64,
     name: String,
     my_name: String,
     folder: PathBuf,
@@ -64,6 +58,7 @@ pub async fn create_register(
     input: CreateInput,
 ) -> Answer<RegisterInfo> {
     (registers.create(
+        input.attempt_id,
         &input.name,
         &input.my_name,
         &input.folder,
@@ -73,31 +68,45 @@ pub async fn create_register(
 }
 
 #[tauri::command]
-pub fn check_invite(
+pub fn begin_invite_check(
     registers: State<'_, Registers>,
     invite_code: String,
     passphrase: Option<String>,
-) -> Answer<InviteDetails> {
-    registers.check_invite(&invite_code, passphrase.as_deref())
+    rejoin_folder: Option<PathBuf>,
+) -> u64 {
+    registers.begin_invite_check(
+        &invite_code,
+        passphrase.as_deref(),
+        rejoin_folder.as_deref(),
+    )
 }
 
 #[tauri::command]
-pub fn forget_invite(registers: State<'_, Registers>) {
-    registers.forget_invite();
+pub async fn check_invite(registers: State<'_, Registers>, check_id: u64) -> Answer<InviteDetails> {
+    registers.check_invite(check_id)
+}
+
+#[tauri::command]
+pub fn forget_invite(registers: State<'_, Registers>, check_id: u64) {
+    registers.forget_invite(check_id);
 }
 
 #[tauri::command]
 pub async fn join_register(
     registers: State<'_, Registers>,
+    check_id: u64,
     folder: PathBuf,
 ) -> Answer<RegisterInfo> {
-    registers.join(&folder).await
+    registers.join(check_id, &folder).await
 }
 
-/// For a member of the register in `folder`: joins it again with the invite code last checked.
 #[tauri::command]
-pub async fn join_again(registers: State<'_, Registers>, folder: PathBuf) -> Answer<RegisterInfo> {
-    registers.join_again(&folder).await
+pub async fn join_again(
+    registers: State<'_, Registers>,
+    check_id: u64,
+    folder: PathBuf,
+) -> Answer<RegisterInfo> {
+    registers.join_again(check_id, &folder).await
 }
 
 #[tauri::command]

@@ -6,11 +6,22 @@ use serde_json::json;
 
 use crate::text::{access_notes, problem_texts, size, to_text, warning_text};
 
-pub(super) struct Out {
-    pub(super) json: bool,
+pub(super) enum Out {
+    Text,
+    Json,
+    #[cfg(test)]
+    Capture(std::sync::OnceLock<serde_json::Value>),
 }
 
 impl Out {
+    #[cfg(test)]
+    pub(super) fn into_result(self) -> serde_json::Value {
+        let Self::Capture(result) = self else {
+            unreachable!()
+        };
+        result.into_inner().expect("command emitted no result")
+    }
+
     pub(super) fn owner_access_replaced(
         &self,
         replaced: &engine::OwnerAccessReplaced,
@@ -65,7 +76,17 @@ impl Out {
     }
 
     pub(super) fn print<T: Serialize>(&self, value: &T, text: impl FnOnce(&T) -> String) {
-        if self.json {
+        #[cfg(test)]
+        if let Self::Capture(result) = self {
+            let value = serde_json::to_value(value)
+                .unwrap_or_else(|_| panic!("command result could not be captured as JSON"));
+            assert!(
+                result.set(value).is_ok(),
+                "command emitted multiple results"
+            );
+            return;
+        }
+        if matches!(self, Self::Json) {
             match serde_json::to_string_pretty(value) {
                 Ok(json) => println!("{json}"),
                 Err(e) => eprintln!("register: the result could not be written as JSON: {e}"),
@@ -79,7 +100,7 @@ impl Out {
     }
 
     pub(super) fn warn(&self, warnings: &[Warning]) {
-        if !self.json {
+        if matches!(self, Self::Text) {
             for warning in warnings {
                 eprintln!("warning: {}", warning_text(warning));
             }
@@ -87,7 +108,7 @@ impl Out {
     }
 
     pub(super) fn progress(&self, progress: engine::Progress) {
-        if !self.json {
+        if matches!(self, Self::Text) {
             eprintln!(
                 "{}: {} of {} files, {} of {}",
                 to_text(&progress.phase),
@@ -121,5 +142,31 @@ impl<'a> Reported<'a> {
             *last = key;
             (self.inner)(progress);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Out;
+
+    #[test]
+    fn null_is_a_result() {
+        let out = Out::Capture(Default::default());
+        out.print(&(), |_| unreachable!());
+        assert!(out.into_result().is_null());
+    }
+
+    #[test]
+    #[should_panic(expected = "command emitted no result")]
+    fn missing_result_is_detected() {
+        Out::Capture(Default::default()).into_result();
+    }
+
+    #[test]
+    #[should_panic(expected = "command emitted multiple results")]
+    fn duplicate_result_is_detected() {
+        let out = Out::Capture(Default::default());
+        out.print(&(), |_| unreachable!());
+        out.print(&(), |_| unreachable!());
     }
 }

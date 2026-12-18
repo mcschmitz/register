@@ -626,7 +626,7 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
     let project = ProjectId(Ulid::new());
     let mut folders = FolderMap::new(root);
     let inspection = Inspection {
-        folder: "Song".into(),
+        folder: "Über".into(),
         checked_out: 1,
         has_changes: false,
         settled: true,
@@ -639,16 +639,19 @@ fn changes_count_for_the_project_whose_folder_or_state_they_touch() {
     let state_file = format!(".register/projects/{project}.json");
 
     assert_eq!(
-        folders.project_of(&at("Song/Samples/kick.wav")),
+        folders.project_of(&at("Über/Samples/kick.wav")),
         Some(project)
     );
-    assert_eq!(folders.project_of(&at("song/Song.als")), Some(project));
+    assert_eq!(
+        folders.project_of(&at("u\u{308}ber/Song.als")),
+        Some(project)
+    );
     assert_eq!(folders.project_of(&at(&state_file)), Some(project));
     for unrelated in [
-        "Song/Samples/kick.wav.asd",
-        "Song/Backup/Song [2026-12-09 190500].als",
-        "Song/.DS_Store",
-        ".register/backups/1/Song/Song.als",
+        "Über/Samples/kick.wav.asd",
+        "Über/Backup/Song [2026-12-09 190500].als",
+        "Über/.DS_Store",
+        ".register/backups/1/Über/Song.als",
         "Other/file.wav",
     ] {
         assert_eq!(folders.project_of(&at(unrelated)), None, "{unrelated}");

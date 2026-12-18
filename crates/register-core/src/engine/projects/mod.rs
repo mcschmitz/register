@@ -21,6 +21,7 @@ use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
 use crate::profile::{self, Profile};
+use crate::project_folder::same_name;
 use crate::scan::{self, Diff, IgnoreRules};
 use crate::store::keys;
 use crate::timestamp::Timestamp;
@@ -469,10 +470,4 @@ fn holds_files_of(folder: &Path, version: &Version) -> bool {
 fn modified_at(path: &Path) -> Option<Timestamp> {
     let modified = fs::symlink_metadata(path).ok()?.modified().ok()?;
     Timestamp::from_system_time(modified)
-}
-
-/// Whether two folder names would be the same folder on macOS or Windows.
-fn same_name(a: &str, b: &str) -> bool {
-    let key = |name: &str| name.nfc().collect::<String>().to_lowercase();
-    key(a) == key(b)
 }

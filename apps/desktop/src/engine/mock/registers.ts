@@ -23,9 +23,16 @@ const INVITED_REGISTER = "Spring Catalogue";
 const OWNED_REGISTER = "Riverside Sessions";
 
 export class MockRegisters extends MockBase {
-  private checkedInvite: { code: string } | null = null;
+  private inviteCheckId = 0;
+  private inviteCheck: {
+    incomplete: boolean;
+    needsPassphrase: boolean;
+    rejoinFolder: string | null;
+    checked: boolean;
+  } | null = null;
+  private nextAttempt = 0;
   private setup: SetupDetails | null = null;
-  private ownerSetup: string | null = null;
+  private ownerSetup: { attemptId: number; folder: string } | null = null;
   private ownerCheckId = 0;
   private pendingOwned: Storage | null = null;
   private checkedOwned: OwnedDetails | null = null;
@@ -73,24 +80,27 @@ export class MockRegisters extends MockBase {
     return setupStorage[provider];
   }
 
-  async checkSetupCode(setupCode: string, selected: SetupProvider): Promise<SetupDetails> {
+  async checkSetupCode(setupCode: string, selected: SetupProvider | null): Promise<SetupDetails> {
     this.setup = null;
-    const storage = this.storageForCode(setupCode);
-    if (storage.provider !== selected) {
+    const storage =
+      this.trial && !setupCode
+        ? { provider: "amazon" as const, name: "local-folder", host: "local-folder.invalid" }
+        : this.storageForCode(setupCode);
+    if (!this.trial && storage.provider !== selected) {
       throw new EngineError(
         "setup-code-invalid",
-        `Paste the setup code from ${providerName(selected)}.`,
+        `Paste the setup code from ${providerName(selected ?? storage.provider)}.`,
       );
     }
-    const details = { storage };
+    const details = { attemptId: ++this.nextAttempt, storage };
     this.setup = details;
     await this.wait(300);
     return structuredClone(details);
   }
 
-  forgetSetupCode(): Promise<void> {
-    this.setup = null;
-    this.ownerSetup = null;
+  forgetSetupCode(attemptId: number): Promise<void> {
+    if (this.setup?.attemptId === attemptId) this.setup = null;
+    if (this.ownerSetup?.attemptId === attemptId) this.ownerSetup = null;
     return this.settle(undefined);
   }
 
@@ -201,19 +211,21 @@ export class MockRegisters extends MockBase {
     return this.settle(setupSteps(provider, `${option} ${storage.name}`, computer));
   }
 
-  async checkOwnerSetupCode(folder: string, setupCode: string): Promise<void> {
+  async checkOwnerSetupCode(folder: string, setupCode: string): Promise<number> {
     this.ownerSetup = null;
-    this.storageForCode(setupCode);
-    this.ownerSetup = folder;
-    await this.wait(300);
+    if (!this.trial || setupCode) this.storageForCode(setupCode);
+    const attemptId = ++this.nextAttempt;
+    this.ownerSetup = { attemptId, folder };
+    return this.settle(attemptId);
   }
 
-  async replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced> {
-    await this.wait(600);
-    if (!this.trial && this.ownerSetup !== folder) {
+  async replaceOwnerAccess(attemptId: number, folder: string): Promise<OwnerAccessReplaced> {
+    if (this.ownerSetup?.attemptId !== attemptId || this.ownerSetup.folder !== folder) {
       throw new EngineError("setup-code-invalid", "Paste the new setup code again.");
     }
-    this.ownerSetup = null;
+    const replacing = this.ownerSetup;
+    await this.wait(600);
+    if (this.ownerSetup === replacing) this.ownerSetup = null;
     const open = this.registers.find((r) => r.info.folder === folder);
     if (open)
       return structuredClone({ register: open.info, storageProblems: [], membersConfirmed: true });
@@ -236,19 +248,11 @@ export class MockRegisters extends MockBase {
   }
 
   async createRegister(input: CreateRegisterInput): Promise<RegisterInfo> {
-    await this.wait(900);
-    const setup = this.trial
-      ? {
-          storage: {
-            provider: "amazon" as const,
-            name: "local-folder",
-            host: "local-folder.invalid",
-          },
-        }
-      : this.setup;
-    if (!setup) {
+    const setup = this.setup;
+    if (!setup || setup.attemptId !== input.attemptId) {
       throw new EngineError("setup-code-invalid", "Paste the setup code again, then check it.");
     }
+    await this.wait(900);
     const register = emptyRegister({
       id: this.id("reg"),
       name: input.name,
@@ -258,29 +262,44 @@ export class MockRegisters extends MockBase {
       storage: setup.storage,
     });
     register.trashDays = input.trashRetention === "never" ? null : input.trashRetention.days;
-    this.setup = null;
+    if (this.setup === setup) this.setup = null;
     this.registers.push(register);
     this.emit({ type: "registers-changed" });
     return register.info;
   }
 
-  async checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails> {
-    await this.wait(300);
+  beginInviteCheck(inviteCode: string, passphrase: string | null, rejoinFolder: string | null) {
     const code = inviteCode.trim();
-    this.checkedInvite = null;
-    if (code.length < 20) {
+    this.inviteCheck = {
+      incomplete: code.length < 20,
+      needsPassphrase: code.startsWith("P") && !passphrase,
+      rejoinFolder,
+      checked: false,
+    };
+    return this.settle(++this.inviteCheckId);
+  }
+
+  private requireInvite(checkId: number) {
+    if (!this.inviteCheck || checkId !== this.inviteCheckId) throw checkInviteAgain();
+    return this.inviteCheck;
+  }
+
+  async checkInvite(checkId: number): Promise<InviteDetails> {
+    await this.wait(300);
+    const invite = this.requireInvite(checkId);
+    if (invite.incomplete) {
       throw new EngineError(
         "invite-code-invalid",
         "The invite code is incomplete or was changed. Copy the whole code again.",
       );
     }
-    if (code.startsWith("P") && !passphrase) {
+    if (invite.needsPassphrase) {
       throw new EngineError(
         "passphrase-needed",
         "This invite code is protected by a passphrase. Enter the passphrase you were given.",
       );
     }
-    this.checkedInvite = { code };
+    invite.checked = true;
     return {
       register: "reg-tour",
       registerName: INVITED_REGISTER,
@@ -289,20 +308,20 @@ export class MockRegisters extends MockBase {
     };
   }
 
-  forgetInvite(): Promise<void> {
-    this.checkedInvite = null;
+  forgetInvite(checkId: number): Promise<void> {
+    if (checkId === this.inviteCheckId) this.inviteCheck = null;
     return this.settle(undefined);
   }
 
-  async joinRegister(folder: string): Promise<RegisterInfo> {
+  private useInvite(checkId: number, rejoinFolder: string | null) {
+    const invite = this.requireInvite(checkId);
+    if (!invite.checked || invite.rejoinFolder !== rejoinFolder) throw checkInviteAgain();
+    this.inviteCheck = null;
+  }
+
+  async joinRegister(checkId: number, folder: string): Promise<RegisterInfo> {
     await this.wait(600);
-    if (!this.checkedInvite) {
-      throw new EngineError(
-        "invite-code-invalid",
-        "Paste the invite code again, then check where it leads.",
-      );
-    }
-    this.checkedInvite = null;
+    this.useInvite(checkId, null);
     const register = emptyRegister({
       id: "reg-tour",
       name: INVITED_REGISTER,
@@ -377,22 +396,16 @@ export class MockRegisters extends MockBase {
     return register.info;
   }
 
-  async joinAgain(folder: string): Promise<RegisterInfo> {
+  async joinAgain(checkId: number, folder: string): Promise<RegisterInfo> {
     await this.wait(600);
-    if (!this.checkedInvite) {
-      throw new EngineError(
-        "invite-code-invalid",
-        "Paste the new invite code again, then check where it leads.",
-      );
-    }
-    this.checkedInvite = null;
+    this.useInvite(checkId, folder);
     this.unavailable = this.unavailable.filter((entry) => entry.folder !== folder);
     this.registers = this.registers.filter((r) => r.info.folder !== folder);
     const register = emptyRegister({
       id: "reg-tour",
       name: INVITED_REGISTER,
       folder,
-      me: { id: this.id("mem"), name: "Mia" },
+      me: { id: "mem-mia-tour", name: "Mia" },
       isOwner: false,
       storage: { provider: "google", name: "register-alex-q2v8", host: null },
     });
@@ -497,4 +510,11 @@ function ownerAccessOption(provider: SetupProvider, mode: OwnerAccessMode): stri
     );
   }
   return option;
+}
+
+function checkInviteAgain() {
+  return new EngineError(
+    "invite-code-invalid",
+    "Choose “Use another code” and check the invite code again before joining.",
+  );
 }

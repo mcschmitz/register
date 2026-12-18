@@ -11,6 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/mcschmitz/register/actions/workflows/ci.yml?query=branch%3Adevelopment+event%3Apush"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mcschmitz/register/ci.yml?branch=development&event=push&label=CI"></a>
+  <a href="CONTRIBUTING.md#line-coverage"><img alt="Rust core line coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmcschmitz%2Fregister%2Fcoverage%2Fcore.json"></a>
+  <a href="CONTRIBUTING.md#line-coverage"><img alt="Desktop UI line coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmcschmitz%2Fregister%2Fcoverage%2Fui.json"></a>
   <a href="https://github.com/mcschmitz/register/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mcschmitz/register"></a>
   <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-4c6e5a">
   <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/github/license/mcschmitz/register"></a>
@@ -83,7 +85,8 @@ You are the owner: the projects are kept in your own account and you invite the 
    Web Services. Setup takes about ten minutes. You need an account with a payment method
    (on the paid plan at Amazon). Follow the prompts and keep the setup window open until
    you copy the code. If you switch providers, check a new code from the one you chose.
-2. Name the register and choose a folder on your computer for it.
+2. Name the register and choose a folder on your computer for it. If you leave while Register
+   is creating it, look for it in your list of registers when it finishes.
 3. Open **People** and invite each person. Send them the invite code, and its passphrase a
    different way, for example by phone.
 
@@ -96,8 +99,9 @@ If opening was interrupted, use the same code and folder to finish.
 ### If you were invited
 
 1. Install Register.
-2. Choose **Join with an invite code**, paste the code and the passphrase, and choose a folder.
-   That is all: you need no account.
+2. Choose **Join with an invite code**, paste the code and the passphrase, and choose **Check the code**.
+3. Check the register and the name you'll join under, then choose a folder and join.
+   You don't need an account.
 
 The [user guide](docs/user-guide.md) covers each step, everyday use, and what to do when
 something goes wrong.

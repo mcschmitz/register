@@ -37,7 +37,7 @@ impl Compare {
         if let Some(to) = self.to
             && to != compared.target_version
         {
-            return Err(Failure(format!(
+            return Err(Failure::Command(format!(
                 "the folder is compared with v{}, not v{to}",
                 compared.target_version
             )));
@@ -85,7 +85,7 @@ fn missing_paths(comparison: &FolderComparison) -> Vec<RelPath> {
 
 fn confirm_missing(returned: bool, lacking: &[RelPath], given: Option<&str>) -> Outcome {
     if !returned {
-        return Err(Failure(
+        return Err(Failure::Command(
             "--absent is only for a project's folder that came back after it \
              was missing"
                 .to_owned(),
@@ -95,7 +95,7 @@ fn confirm_missing(returned: bool, lacking: &[RelPath], given: Option<&str>) -> 
     match given {
         Some(given) if given == code => Ok(()),
         None if lacking.is_empty() => Ok(()),
-        Some(_) => Err(Failure(format!(
+        Some(_) => Err(Failure::Command(format!(
             "the files the folder lacks changed since it was compared; \
              compare it again. It lacks now: {}",
             match lacking.is_empty() {
@@ -103,7 +103,7 @@ fn confirm_missing(returned: bool, lacking: &[RelPath], given: Option<&str>) -> 
                 false => format!("{} (code {code})", list(lacking)),
             }
         ))),
-        None => Err(Failure(
+        None => Err(Failure::Command(
             "add --missing with the code `register compare` printed, to \
              confirm which files the answer is for"
                 .to_owned(),

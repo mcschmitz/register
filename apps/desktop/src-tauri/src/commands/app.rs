@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{Answer, open};
-use crate::registers::{Event, Registers};
+use crate::registers::{Event, FolderFor, Registers};
 use crate::updates::Updates;
 
 #[derive(Serialize)]
@@ -53,12 +53,15 @@ pub fn subscribe(registers: State<'_, Registers>, events: Channel<Event>) {
 pub async fn choose_folder(
     app: AppHandle,
     registers: State<'_, Registers>,
+    target: FolderFor,
 ) -> Answer<Option<PathBuf>> {
     let picked = app.dialog().file().blocking_pick_folder();
     let Some(folder) = picked.and_then(|picked| picked.into_path().ok()) else {
         return Ok(None);
     };
-    registers.remember_pick(folder.clone());
+    if registers.remember_pick(target, folder.clone()).is_err() {
+        return Ok(None);
+    }
     Ok(Some(folder))
 }
 

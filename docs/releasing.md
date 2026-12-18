@@ -44,17 +44,33 @@ To release:
    `cargo check` update `Cargo.lock`); in `CHANGELOG.md` rename `Unreleased` to the version with
    today's date, start a new empty `Unreleased` above it and update the links at the bottom.
    Promote it to `main`.
-2. Tag the release commit on `main` `v<version>` and push the tag:
-   `git tag v0.2.0 && git push origin v0.2.0`.
-3. The **Desktop app** workflow refuses a tag that does not match the version, builds the macOS
-   disk image and the Windows installer, and publishes a release with them, with this version's
-   section of `CHANGELOG.md` as its notes. With updates enabled, it attaches the signed update
-   files and `latest.json` to the release. An optional Google Cloud bucket also gets a download page.
+2. After merging to `main`, check out the release commit. In Actions, open the latest
+   [Cloud storage](cloud-tests.md) run on `main` for that SHA. Check that the run passed and
+   that **Test google_cloud storage** and **Test amazon storage** each passed where configured.
+   Confirm any skips against the repository's Actions secret names.
+3. Before tagging, run the same read-only check as **Desktop app** from that checkout with
+   `gh` signed in and `jq` installed. Set each flag to `true` if its test secret is configured
+   and `false` otherwise. Never pass setup codes. With both providers configured, run
 
-Push the tag only for a commit on `main` whose full checks passed. Copies configured for
-updates see a release on their next check after the update files are published. The workflow checks
-that the tag points to a commit on `main`. The owner checks that the tests passed. To take a
-bad release back from a Google Cloud bucket, see "Taking a release back".
+   ```sh
+   GITHUB_REPOSITORY=mcschmitz/register GITHUB_SHA="$(git rev-parse HEAD)" \
+     GOOGLE=true AMAZON=true bash .github/check-cloud-storage.sh
+   ```
+
+   Match the reported run ID and SHA to the run you inspected. A missing, skipped or failed
+   required step blocks the release. With neither provider configured, the check reports a
+   skip. Record which live checks are still outstanding.
+4. Once the full checks also pass, tag that commit `v<version>` and push the tag with
+   `git tag v0.2.0 && git push origin v0.2.0`. **Desktop app** checks the version, verifies
+   the tag is on `main` and repeats the cloud check using the providers configured at release
+   time. If you tagged early, rerun **Desktop app** after the tests pass.
+   The workflow builds the macOS disk image and the Windows installer and publishes them
+   with this version's section of `CHANGELOG.md` as release notes. With updates enabled, it
+   attaches the signed update files and `latest.json` to the release. An optional Google Cloud
+   bucket also gets a download page.
+
+Copies configured for updates see a release on their next check after the update files are
+published. To take a bad release back from a Google Cloud bucket, see "Taking a release back".
 
 Starting **Desktop app** by hand, for any branch or tag, builds the same files, signed as far as
 the secrets allow, and keeps them as the run's artifacts for 14 days, without a release. With

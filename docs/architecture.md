@@ -835,9 +835,10 @@ and the key must be a long-term one (`AKIA…`).
 Inviting creates the user with its boundary and name, adds it to the members group (retrying
 while IAM does not see a user created moments ago yet) and issues its key; when that fails, the
 user is removed again. Listing reads the members group, so it never sees other users in the
-account. Removing deletes the member's keys first, so access ends at the first step, then takes
-the user out of the group and deletes it; doing it again finishes a removal that stopped part
-way. The app reaches IAM, STS and the bucket's settings with requests signed by `object_store`'s
+account. Removal deletes the member's keys first, then takes the user out of the group and
+deletes it. A retry can finish an interrupted removal. S3 can continue serving reads on an
+open connection for more than a minute while the change propagates. The app reaches IAM,
+STS and the bucket's settings with requests signed by `object_store`'s
 own signer, and keeps only the error code of Amazon's answers, whose messages name the account.
 
 The owner pastes one command into AWS CloudShell (`console.aws.amazon.com/cloudshell`), signed in
@@ -915,16 +916,35 @@ it, and its backup and leftover-download folders. It selects the folder in its p
 opening it, so nothing is ever started and a project folder named like an application is only
 shown. A setup code or an invite code to join with passes
 through the window once: the app keeps the checked code until the register is created or joined
-(also when joining again), so the window can drop it. When creating a register, the app checks
-the provider in the setup code against the one chosen before keeping the code. Switching
-providers drops the command and checked destination in the window and the code in the app.
-Late replies cannot restore them, even after switching back. A setup code that replaces the
-owner's access is kept the same way, with
-the register folder it was checked for, until it is used or the window lets go of it; a failed
-attempt keeps it, so the owner can try again once Google applies a new key. A setup code for
-opening a register the owner has elsewhere is kept the same way, together with what checking it
-found (the register and who the owner can be), so that opening does not read the register's
-history a second time. Opening checks everything else again. The app assigns a check id before
+(also when joining again), so the window can drop it.
+
+Before checking an invitation the app assigns a check id and keeps the code and passphrase in
+Rust. The window uses that id to request the preview, join in the folder shown or discard the
+check. Join again also binds the check to its listed folder, even when only a pending member
+config remains. Back, using another code and a new check discard the previous check. A stale
+confirmation asks the person to check again before anything is written. Joins take turns so
+their writes cannot overlap. Leaving the screen does not cancel a join already underway, but
+its reply cannot navigate the window or change a later preview. Success discards only its own
+check. A failure leaves the invitation available for retry only while that check is current.
+
+For creation and replacement the app checks the code in Rust and gives the window an
+attempt id. Creation checks the provider against the one chosen before keeping the code.
+Replacement binds the code to a listed folder and register id and checks both again before
+use. A trial gets an id the same way, without a code. A new check supersedes only the
+previous check of that kind. Leaving the form, using another code and success discard only
+the matching attempt. Switching providers also drops the command and checked destination.
+Late replies cannot restore them, even after switching back. A failed operation can retry
+with the same code while its attempt is current.
+
+The native picker keeps only the last folder chosen for each creation, join or owner opening,
+with that attempt. Locating a moved register uses a separate choice. Creating, joining,
+opening as owner and replacing access take turns writing to folders and saving access.
+Leaving a form does not cancel a write already underway. A register added after leaving
+appears in the list without taking the window away from the next screen.
+
+When opening a register the owner has elsewhere, the app keeps the setup code together with
+what checking it found (the register and who the owner can be). This saves reading the history
+a second time. Opening checks everything else again. The app assigns a check id before
 the lookup starts. The window uses it to request the preview (name, storage, identities and
 warnings), to open only the register shown even for someone new, or to discard it. Back, using
 another code, starting a new check and a successful open discard that check's code and result. A late
@@ -1029,19 +1049,42 @@ ignore rules, take locks or combine the other modules. The keychain and the stor
 the `--local-storage` mode of the command line and the app, which stands a local folder in for
 the bucket (`engine::local`), swap them out. The `two_members` test runs two members through the facade against a local folder.
 
+The command line reads setup and invite codes from standard input and prompts only at a
+terminal. Only `invite`, `join` and `join-again` read `REGISTER_PASSPHRASE`. Commands keep
+engine errors typed until the command line renders them as text or JSON. The two-person
+CLI test supplies input separately for each command in the same process and checks for
+exactly one JSON result on success. A result of `null` counts. This check is local to the test
+so `watch` can stream updates and `members` can print nothing in text mode when the list is empty.
+
 The engine talks to buckets through the `object_store` crate, so tests run against its in-memory
 and local-filesystem backends without network access.
 The `emulators` integration test runs the same store against fake-gcs-server, MinIO and Azurite.
 CI starts them on Linux for pull requests targeting `main` and, while the repository is public,
 for pushes to `development` and `main`. Every pull request and every push to those branches runs
-the core and UI unit tests on Ubuntu. A plain `cargo test` skips the emulator suite.
+the core and UI unit tests and offline CLI tests on Ubuntu. A plain `cargo test` skips the
+emulator suite.
+On pushes to the default branch, the unit test workflow measures core and UI line coverage
+separately, including the offline owner access and two-member tests. Only the job that publishes
+the two [coverage summaries](../CONTRIBUTING.md#line-coverage) to the `coverage` branch has
+write access in that workflow.
 The full checks on Linux, macOS and Windows count passing offline setup tests for Amazon,
 Google and releases and fail if any group has none. The scripts run in temporary folders
 against stand-ins. Windows uses Git Bash and omits only the Amazon terminal hangup tests,
 which send SIGHUP during bucket, user and key creation.
-The manually started `Google Cloud` workflow runs the `google_cloud` test against a real bucket.
-It checks the contract and member provisioning, including a member deleting
-(see `setup/google/README.md`).
+The [Cloud storage workflow](cloud-tests.md) runs the shared storage contract and member
+provisioning on dedicated Google Cloud and Amazon buckets. It runs on pushes to `main` and
+by hand. The workflow skips unconfigured providers. A release checks the latest run for the
+tagged commit on `main` without starting another run. It requires a successful run and a
+successful test step for each configured provider, skipping the check if neither is configured.
+Only the prebuilt CLI test gets the provider's setup code. Once selected, the test fails if the
+code is missing or invalid for that provider. It runs two people through the command parser
+and commands, each with a separate temporary folder and in-memory keychain. The provider
+handles the real requests. The test matches errors by kind when checking a stale share
+and waiting for access and membership changes. Each wait has a deadline and reports only
+the operation and a safe result category on failure. Local checks run once.
+Tests use one member per run and keep their files under `register-ci/`, including the member ID
+recorded before provisioning. Runs for a provider take turns and clean up before and after each
+run. A plain `cargo test` runs the CLI scenario against local storage and skips the live tests.
 
 ## Not in the first release
 

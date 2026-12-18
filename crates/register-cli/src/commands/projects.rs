@@ -31,7 +31,7 @@ pub(super) async fn list(register: &Register, out: &Out) -> Outcome {
 
 pub(super) async fn watch(register: &Register, out: &Out) {
     let (monitor, _control) = register.monitor(engine::Settings::default());
-    let json = out.json;
+    let json = matches!(out, Out::Json);
     monitor
         .run(move |update| match json {
             true => println!("{}", json!(update)),
@@ -99,11 +99,10 @@ pub(super) async fn download(
         .await
     {
         Err(Error::FolderNotEmpty(folder)) => {
-            return Err(Failure(format!(
-                "there is already a folder {folder:?} with other files in it; compare \
-                 it with the shared version with `register compare {project:?}`, or \
-                 rename it"
-            )));
+            return Err(Failure::FolderNotEmpty {
+                folder,
+                project: project.to_owned(),
+            });
         }
         applied => applied?,
     };

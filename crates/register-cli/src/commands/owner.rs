@@ -1,16 +1,21 @@
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 use register_core::engine::{self, Engine, Error, OwnerSetup, Register, local};
 use serde_json::json;
 
-use super::{passphrase, read_input};
 use crate::args::{Cli, Invite, OpenAsOwner, ReplaceOwnerAccess};
 use crate::out::Out;
 use crate::text::{OWN_SETUP_CODE_ONLY, devices_text, others_after};
-use crate::{Failure, Outcome};
+use crate::{Failure, Input, Outcome};
 
 impl ReplaceOwnerAccess {
-    pub(super) async fn run(&self, cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+    pub(super) async fn run(
+        &self,
+        cli: &Cli,
+        engine: &Engine,
+        out: &Out,
+        mut input: Input<'_>,
+    ) -> Outcome {
         match self {
             Self {
                 steps: true,
@@ -32,9 +37,8 @@ impl ReplaceOwnerAccess {
             Self { steps: false, .. } => {
                 let setup = match cli.local_storage {
                     Some(_) => local::setup(),
-                    None => {
-                        OwnerSetup::parse(&read_input("new setup code")?).map_err(Error::from)?
-                    }
+                    None => OwnerSetup::parse(input.read_code("new setup code")?.expose())
+                        .map_err(Error::from)?,
                 };
                 let replaced = engine.replace_owner_access(&cli.register, &setup).await?;
                 let done = format!(
@@ -49,7 +53,13 @@ impl ReplaceOwnerAccess {
 }
 
 impl OpenAsOwner {
-    pub(super) async fn run(&self, cli: &Cli, engine: &Engine, out: &Out) -> Outcome {
+    pub(super) async fn run(
+        &self,
+        cli: &Cli,
+        engine: &Engine,
+        out: &Out,
+        mut input: Input<'_>,
+    ) -> Outcome {
         match self {
             Self {
                 steps: true,
@@ -81,12 +91,12 @@ impl OpenAsOwner {
                 let me = match (as_member, me) {
                     (Some(id), _) => Some(engine::Identity::Known(engine::MemberId(
                         ulid::Ulid::from_string(id)
-                            .map_err(|_| Failure(format!("{id:?} is not a member id")))?,
+                            .map_err(|_| Failure::Command(format!("{id:?} is not a member id")))?,
                     ))),
                     (None, Some(name)) => Some(engine::Identity::New(name.clone())),
                     (None, None) if *check => None,
                     (None, None) => {
-                        return Err(Failure(
+                        return Err(Failure::Command(
                             "choose who you are with --as MEMBER_ID or --me NAME; --check lists \
                              the names this register's history shows"
                                 .into(),
@@ -96,10 +106,11 @@ impl OpenAsOwner {
                 let setup = match cli.local_storage {
                     Some(_) => local::setup(),
                     None => {
-                        if std::io::stdin().is_terminal() {
+                        if input.terminal {
                             eprintln!("{OWN_SETUP_CODE_ONLY}");
                         }
-                        OwnerSetup::parse(&read_input("setup code")?).map_err(Error::from)?
+                        OwnerSetup::parse(input.read_code("setup code")?.expose())
+                            .map_err(Error::from)?
                     }
                 };
                 match me {
@@ -122,13 +133,13 @@ impl OpenAsOwner {
 }
 
 impl Invite {
-    pub(super) async fn run(&self, register: &Register, out: &Out) -> Outcome {
+    pub(super) async fn run(&self, register: &Register, out: &Out, input: Input<'_>) -> Outcome {
         let Self { name, file } = self;
         let shown = file
             .to_str()
-            .ok_or_else(|| Failure("the file name must be plain text (UTF-8)".into()))?;
+            .ok_or_else(|| Failure::Command("the file name must be plain text (UTF-8)".into()))?;
         let mut target = create_private(file)?;
-        let (member, code) = match register.invite_member(name, passphrase().as_ref()).await {
+        let (member, code) = match register.invite_member(name, input.passphrase).await {
             Ok(made) => made,
             Err(error) => {
                 drop(target);
@@ -139,7 +150,7 @@ impl Invite {
         if let Err(error) = writeln!(target, "{}", code.expose()).and_then(|()| target.sync_all()) {
             drop(target);
             let _ = std::fs::remove_file(file);
-            return Err(Failure(match register.revoke(member).await {
+            return Err(Failure::Command(match register.revoke(member).await {
                 Ok(()) => {
                     format!("could not write {shown}: {error}. The new access was removed.")
                 }
@@ -170,7 +181,7 @@ pub(super) async fn members(register: &Register, out: &Out) -> Outcome {
 
 pub(super) async fn revoke(register: &Register, member: &str, out: &Out) -> Outcome {
     let id = ulid::Ulid::from_string(member)
-        .map_err(|_| Failure(format!("{member:?} is not a member id")))?;
+        .map_err(|_| Failure::Command(format!("{member:?} is not a member id")))?;
     register.revoke(engine::MemberId(id)).await?;
     out.print(&json!({}), |_| "Revoked".into());
     Ok(())
@@ -204,7 +215,7 @@ fn create_private(path: &std::path::Path) -> Result<std::fs::File, Failure> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
         .open(path)
-        .map_err(|e| Failure(format!("could not create {}: {e}", path.display())))
+        .map_err(|e| Failure::Command(format!("could not create {}: {e}", path.display())))
 }
 
 fn owner_access_mode(keep_others: bool) -> engine::OwnerAccessMode {

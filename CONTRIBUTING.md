@@ -72,10 +72,46 @@ The command line takes the same flags: `cargo run -p register-cli -- --help`.
   Before a release, try the name rules on real disks: names that differ only by case or accent
   encoding on case-insensitive APFS and HFS+, and a register folder reached through its Windows
   short name (`REGIST~1`), must be reported or refused.
-- The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite, and the
-  manually started `Google Cloud` workflow against a real bucket (see
-  [setup/google/README.md](setup/google/README.md#testing-against-a-real-bucket)). A plain
-  `cargo test` skips both.
+- The `emulators` test runs the storage code against fake-gcs-server, MinIO and Azurite.
+  The [cloud tests](docs/cloud-tests.md) use dedicated Google Cloud and Amazon buckets.
+  A plain `cargo test` skips both suites. Run `cargo test --locked -p register-cli --bin register`
+  to check two-person sharing, recovery after an interruption and how the CLI handles input
+  and output. These tests need no secrets or network storage.
+
+### Line coverage
+
+On pushes to `development`, the [unit tests](.github/workflows/unit-tests.yml) measure two
+percentages on Linux. A combined number would mostly reflect the larger Rust codebase.
+Pull requests skip instrumentation. Neither percentage blocks a change. One measurement
+gives us a baseline but tells us little about how much the numbers normally vary.
+
+- **Core** uses cargo-llvm-cov for `register-core` unit tests and the offline `owner_access`
+  and `two_members` integration tests. It excludes dependencies, build output, separate test
+  files and provider fakes. LLVM counts inline tests in the source files they exercise.
+  The command line, native desktop shell, setup scripts and live storage tests are outside
+  this measurement.
+- **UI** uses Vitest's V8 provider for TypeScript and React under `apps/desktop/src`,
+  including files no test imports. It skips declarations, tests, test helpers, the browser
+  preview engine, the entry point and the adapter that calls the native window commands.
+
+After both suites pass, a separate job writes only `core.json` and `ui.json` to the
+`coverage` branch when the displayed values change. [Shields](https://shields.io/badges/endpoint-badge)
+can render those two public files without an account or an upload token.
+[Codecov](https://docs.codecov.com/docs/pull-request-comments) could also show how a pull
+request changes coverage. For two totals we can keep the detailed reports on the runner
+and skip uploading them to another service.
+
+To reproduce the measurements from the repository root, run these commands after `pnpm install`.
+The last command prints the two badge records.
+
+```sh
+rustup component add llvm-tools-preview
+cargo install --locked cargo-llvm-cov@0.9.4
+cargo llvm-cov --locked -p register-core --lib --test owner_access --test two_members \
+  --ignore-filename-regex '/fake\.rs$' --json --summary-only --output-path target/core-coverage.json
+pnpm --filter @register/desktop test --coverage
+node .github/coverage.mjs
+```
 
 ## Dependency audits
 
@@ -131,10 +167,10 @@ Inspect the behaviour each test protects before combining cases with similar cod
   affects (see [Screenshots](#screenshots)).
 - A change people will notice adds a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), in
   plain words, under the heading that fits (Added, Changed, Deprecated, Removed, Fixed, Security).
-- Every pull request runs the engine and window unit tests on Ubuntu. Pull requests into `main`
-  also run the full checks on Linux, macOS and Windows and the storage emulators. Every push to
-  `development` and `main` runs the unit tests again, and the full checks too while the
-  repository is public; the CI badge in the README shows the full checks on
+- Every pull request runs the engine and window unit tests and the offline CLI tests on Ubuntu.
+  Pull requests into `main` also run the full checks on Linux, macOS and Windows and the storage
+  emulators. Every push to `development` and `main` repeats the fast tests and, while the
+  repository is public, the full checks. The CI badge in the README shows the full checks on
   `development`.
 - Releases and their signing and update setup are described in [docs/releasing.md](docs/releasing.md).
 

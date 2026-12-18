@@ -15,6 +15,7 @@ import { describeStorage, formatDay, plural, providerName } from "../format";
 import { NameField } from "../ui/NameField";
 import { Notice, StorageText, errorMessage } from "../ui/ui";
 import { useSubmit } from "../ui/useSubmit";
+import { Choices } from "./Choices";
 import { FolderPicker } from "./FolderPicker";
 import { NoCodeInTrial, OwnerAccessSteps } from "./OwnerAccessSteps";
 import { SetupCodeField } from "./SetupCodeField";
@@ -109,51 +110,6 @@ function BeforeYouStart({ provider, mode }: { provider: SetupProvider; mode: Own
           : "Your other computers keep their owner access. If one of them is lost or may be in someone else’s hands, choose to end it instead."}
       </p>
     </Notice>
-  );
-}
-
-export function Choices<T extends string>({
-  title,
-  name,
-  value,
-  options,
-  onChange,
-}: {
-  title: string;
-  name: string;
-  value: T | null;
-  options: { value: T; label: string; hint: string }[];
-  onChange: (value: T) => void;
-}) {
-  const legend = useId();
-  return (
-    <fieldset aria-labelledby={legend}>
-      <legend id={legend}>
-        <h2>{title}</h2>
-      </legend>
-      <div className="choice-list">
-        {options.map((option) => (
-          <label
-            key={option.value}
-            className={value === option.value ? "option selected" : "option"}
-          >
-            <input
-              type="radio"
-              name={name}
-              value={option.value}
-              checked={value === option.value}
-              onChange={() => {
-                onChange(option.value);
-              }}
-            />
-            <span>
-              <strong>{option.label}</strong>
-              <span className="muted small">{option.hint}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
   );
 }
 
@@ -377,6 +333,8 @@ function ChooseAndOpen({
         onNewName={setNewName}
       />
       <FolderStep
+        checkId={details.checkId}
+        disabled={working}
         folder={folder}
         onChange={setFolder}
         needsPendingFolder={details.needsPendingFolder}
@@ -403,12 +361,16 @@ function ChooseAndOpen({
 }
 
 function FolderStep({
+  checkId,
+  disabled,
   folder,
   onChange,
   needsPendingFolder,
 }: {
   folder: string | null;
   onChange: (folder: string) => void;
+  checkId: number;
+  disabled: boolean;
   needsPendingFolder: boolean;
 }) {
   return (
@@ -419,7 +381,12 @@ function FolderStep({
           ? "This computer already has access. To finish opening the register, choose the same folder you chose last time."
           : "Choose an empty folder or make a new one. Projects are downloaded into it when you want them."}
       </p>
-      <FolderPicker folder={folder} onChange={onChange} />
+      <FolderPicker
+        target={{ open: checkId }}
+        disabled={disabled}
+        folder={folder}
+        onChange={onChange}
+      />
     </div>
   );
 }

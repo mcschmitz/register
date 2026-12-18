@@ -31,6 +31,7 @@ import type {
 } from "./projectTypes";
 import type {
   CreateRegisterInput,
+  FolderFor,
   IdentityChoice,
   InviteDetails,
   OwnedDetails,
@@ -178,12 +179,12 @@ export interface Engine {
   openStorageSetup(provider: SetupProvider, computer: string | null): Promise<StorageSetup>;
   /** Native folder picker; `null` when cancelled. Only folders chosen here can become
    * registers. */
-  chooseFolder(): Promise<string | null>;
+  chooseFolder(target: FolderFor): Promise<string | null>;
   /** Checks the setup code against the chosen provider and keeps it for `createRegister`, so
-   * the UI can let go of it. Refused with "trial-mode" in a trial, which needs no code. */
-  checkSetupCode(setupCode: string, provider: SetupProvider): Promise<SetupDetails>;
-  forgetSetupCode(): Promise<void>;
-  /** Creates a register in the storage of the setup code last checked. */
+   * the UI can let go of it. A trial uses an empty code and no provider. */
+  checkSetupCode(setupCode: string, provider: SetupProvider | null): Promise<SetupDetails>;
+  forgetSetupCode(attemptId: number): Promise<void>;
+  /** Creates a register with the setup and folder checked for this attempt. */
   createRegister(input: CreateRegisterInput): Promise<RegisterInfo>;
   /** For the owner of the register in `folder`, open or not: the provider's page and the
    * command that makes a new setup code there, without opening it. */
@@ -194,12 +195,11 @@ export interface Engine {
     mode: OwnerAccessMode,
     computer: string | null,
   ): Promise<StorageSetup>;
-  /** The engine keeps the code for `replaceOwnerAccess`, so the UI can let go of it. Refused
-   * with "trial-mode" in a trial, which needs no code. `forgetSetupCode` lets go of it. */
-  checkOwnerSetupCode(folder: string, setupCode: string): Promise<void>;
-  /** Makes the setup code last checked this computer's owner access to the register in
+  /** Returns the attempt ID for replacing access to this folder. Trials use an empty code. */
+  checkOwnerSetupCode(folder: string, setupCode: string): Promise<number>;
+  /** Makes the checked setup code this computer's owner access to the register in
    * `folder`, and opens the register with it. The code stays kept when this fails. */
-  replaceOwnerAccess(folder: string): Promise<OwnerAccessReplaced>;
+  replaceOwnerAccess(attemptId: number, folder: string): Promise<OwnerAccessReplaced>;
   /** For an owner opening a register they own on this computer: opens the provider's page and
    * returns the command that makes a setup code there. With "replace-all", making it ends the
    * owner's access on every other computer; "add-one", offered by Amazon, keeps it. */
@@ -219,16 +219,17 @@ export interface Engine {
     identity: IdentityChoice,
     folder: string,
   ): Promise<OwnerAccessReplaced>;
-  /** Where an invite code leads. The engine keeps the code for `joinRegister`, so the UI can
-   * let go of it. */
-  checkInvite(inviteCode: string, passphrase: string | null): Promise<InviteDetails>;
-  forgetInvite(): Promise<void>;
-  /** Joins with the invite code last checked. */
-  joinRegister(folder: string): Promise<RegisterInfo>;
-  /** For a member of the register in `folder`, open or not: makes the invite code last checked
-   * this computer's access to it, if it is for the same register and online storage. The code
-   * stays kept when this fails. */
-  joinAgain(folder: string): Promise<RegisterInfo>;
+  /** Keeps the code and passphrase for one check, optionally for an existing folder. */
+  beginInviteCheck(
+    inviteCode: string,
+    passphrase: string | null,
+    rejoinFolder: string | null,
+  ): Promise<number>;
+  checkInvite(checkId: number): Promise<InviteDetails>;
+  forgetInvite(checkId: number): Promise<void>;
+  joinRegister(checkId: number, folder: string): Promise<RegisterInfo>;
+  /** Replaces access only for the same listed folder, register and storage. */
+  joinAgain(checkId: number, folder: string): Promise<RegisterInfo>;
   /** Points a register that could not be opened at the folder it is in now. */
   locateRegister(oldFolder: string, folder: string): Promise<RegisterInfo>;
   /** Takes a register that cannot be opened off the list; its files stay. */

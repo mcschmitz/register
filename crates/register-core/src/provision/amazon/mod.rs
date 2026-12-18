@@ -6,6 +6,7 @@
 
 mod api;
 mod http;
+mod member_user;
 
 use std::future::Future;
 use std::time::Duration;
@@ -16,6 +17,7 @@ use ulid::Ulid;
 
 pub use api::{AmazonApi, ApiError, BucketSettings, Caller, Decision, NewUser, User};
 pub use http::HttpAmazonApi;
+use member_user::{MEMBER_USER_PREFIX, user_name};
 
 use super::{
     BucketProblem, Ended, EndingTakesEffect, MemberAccess, MemberRights, OwnerAccessMode,
@@ -68,7 +70,6 @@ fn is_register_bucket(bucket: &str) -> bool {
     })
 }
 
-const MEMBER_USER_PREFIX: &str = "m-";
 /// The member's name, base64url without padding: tag values allow too few characters for names.
 const NAME_TAG: &str = "register-name";
 const NAME_MAX_BYTES: usize = 100;
@@ -254,13 +255,6 @@ fn absent_as_empty<T>(result: Result<Vec<T>, ApiError>) -> Result<Vec<T>, ApiErr
         Err(ApiError::NotFound) => Ok(Vec::new()),
         other => other,
     }
-}
-
-fn user_name(member: MemberId) -> String {
-    format!(
-        "{MEMBER_USER_PREFIX}{}",
-        member.0.to_string().to_ascii_lowercase()
-    )
 }
 
 fn member_of(user: &str) -> Option<MemberId> {

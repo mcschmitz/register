@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+use serde_json::{Value, json};
+
 fn register(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_register"))
         .arg("--local-storage")
@@ -44,14 +46,21 @@ fn invite_writes_the_code_to_the_named_file_and_prints_only_where() {
         }
         args.extend(["invite", "Alex", "--file", file.to_str().unwrap()]);
         let invited = register(home.path(), &args);
-        assert!(invited.status.success());
-
+        assert_eq!(invited.status.code(), Some(0));
+        assert!(invited.stderr.is_empty());
         let code = std::fs::read_to_string(&file).unwrap();
         assert!(code.trim().starts_with("register1-"));
-        let shown =
-            String::from_utf8(invited.stdout).unwrap() + &String::from_utf8_lossy(&invited.stderr);
-        assert!(!shown.contains(code.trim()));
-        assert!(shown.contains("alex.txt"));
+        if json {
+            assert!(
+                serde_json::from_slice::<Value>(&invited.stdout)
+                    .is_ok_and(|value| value == json!({ "file": file }))
+            );
+        } else {
+            assert!(
+                invited.stdout
+                    == format!("Wrote the invite code to {}\n", file.display()).as_bytes()
+            );
+        }
     }
 }
 
@@ -114,6 +123,7 @@ fn invite_with_an_unusable_passphrase_leaves_no_member_and_no_file() {
         .arg("--local-keychain")
         .arg(home.path().join("keys"))
         .args([
+            "--json",
             "-C",
             &folder,
             "invite",
@@ -124,7 +134,12 @@ fn invite_with_an_unusable_passphrase_leaves_no_member_and_no_file() {
         .env("REGISTER_PASSPHRASE", "")
         .output()
         .unwrap();
-    assert!(!invited.status.success());
+    assert_eq!(invited.status.code(), Some(1));
+    assert!(invited.stderr.is_empty());
+    assert!(
+        serde_json::from_slice::<Value>(&invited.stdout)
+            .is_ok_and(|value| value == json!({ "error": "the passphrase is empty" }))
+    );
     assert!(!file.exists());
     let members = register(home.path(), &["-C", &folder, "members"]);
     assert!(!String::from_utf8(members.stdout).unwrap().contains("Alex"));

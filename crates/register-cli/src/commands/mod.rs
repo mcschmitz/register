@@ -5,42 +5,27 @@ mod projects;
 mod setup;
 
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read};
-use std::sync::Arc;
 
-use register_core::engine::{
-    self, ConflictChoice, Engine, ProjectId, Register, RelPath, Secret, local,
-};
+use register_core::engine::{self, ConflictChoice, Engine, ProjectId, Register, RelPath};
 
 use crate::args::{Cli, Command};
 use crate::out::{Out, Reported};
-use crate::{Failure, Outcome};
+use crate::{Failure, Input, Outcome};
 
-/// Read by `join` and `invite`; a passphrase on the command line would end up in shell history.
-const PASSPHRASE_VARIABLE: &str = "REGISTER_PASSPHRASE";
-
-pub(super) async fn run(cli: &Cli) -> Outcome {
-    let engine = match (&cli.local_storage, &cli.local_keychain) {
-        (Some(storage), Some(keys)) => Engine::new(
-            Arc::new(local::Keys(keys.clone())),
-            Arc::new(local::Folder(storage.clone())),
-        ),
-        _ => Engine::system(),
-    };
-    let out = Out { json: cli.json };
+pub(super) async fn run(cli: &Cli, engine: &Engine, out: &Out, input: Input<'_>) -> Outcome {
     let progress = |progress: engine::Progress| out.progress(progress);
     let progress = Reported::new(&progress);
     let progress = &|p| progress.report(p);
     match &cli.command {
-        Command::SetupStorage(args) => args.run(&out)?,
-        Command::Create(args) => args.run(cli, &engine, &out).await?,
-        Command::Join(args) => args.run(&engine, &out).await?,
-        Command::JoinAgain => setup::join_again(cli, &engine, &out).await?,
-        Command::ReplaceOwnerAccess(args) => args.run(cli, &engine, &out).await?,
-        Command::OpenAsOwner(args) => args.run(cli, &engine, &out).await?,
+        Command::SetupStorage(args) => args.run(out)?,
+        Command::Create(args) => args.run(cli, engine, out, input).await?,
+        Command::Join(args) => args.run(engine, out, input).await?,
+        Command::JoinAgain => setup::join_again(cli, engine, out, input).await?,
+        Command::ReplaceOwnerAccess(args) => args.run(cli, engine, out, input).await?,
+        Command::OpenAsOwner(args) => args.run(cli, engine, out, input).await?,
         command => {
             let register = engine.open(&cli.register)?;
-            on_register(&register, command, &out, progress).await?;
+            on_register(&register, command, out, progress, input).await?;
         }
     }
     Ok(())
@@ -51,6 +36,7 @@ async fn on_register(
     command: &Command,
     out: &Out,
     progress: engine::OnProgress<'_>,
+    input: Input<'_>,
 ) -> Outcome {
     match command {
         Command::SetupStorage { .. }
@@ -82,7 +68,7 @@ async fn on_register(
         Command::RemoveStaged { project } => {
             leftovers::remove_staged(register, project, out).await?;
         }
-        Command::Invite(args) => args.run(register, out).await?,
+        Command::Invite(args) => args.run(register, out, input).await?,
         Command::Members => owner::members(register, out).await?,
         Command::Revoke { member } => owner::revoke(register, member, out).await?,
         Command::Devices => owner::devices(register, out).await?,
@@ -112,21 +98,7 @@ async fn find(register: &Register, project: &str) -> Result<ProjectId, Failure> 
     };
     preferred
         .map(|p| p.id)
-        .ok_or_else(|| Failure(format!("there is no single project named {project:?}")))
-}
-
-fn read_input(what: &str) -> Result<String, Failure> {
-    let mut stdin = std::io::stdin();
-    if stdin.is_terminal() {
-        eprintln!("Paste the {what}, then press Ctrl-D:");
-    }
-    let mut text = String::new();
-    stdin.read_to_string(&mut text)?;
-    Ok(text)
-}
-
-fn passphrase() -> Option<Secret> {
-    std::env::var(PASSPHRASE_VARIABLE).ok().map(Secret::new)
+        .ok_or_else(|| Failure::Command(format!("there is no single project named {project:?}")))
 }
 
 fn conflict_choices(
@@ -140,7 +112,7 @@ fn conflict_choices(
     ] {
         for path in paths {
             let path = RelPath::new(path)
-                .map_err(|e| Failure(format!("{path:?} is not a project path: {e}")))?;
+                .map_err(|e| Failure::Command(format!("{path:?} is not a project path: {e}")))?;
             choices.insert(path, choice);
         }
     }

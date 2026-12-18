@@ -289,8 +289,9 @@ differs:
   the computer itself. Use it for a computer you no longer use; for a lost or stolen one, replace all
   as below, since its key may already have been copied. Listing them also tidies away owner
   identities left without a key once they are ten minutes old.
-- **Removing someone** deletes their keys, then their user. It takes effect within a minute,
-  temporary credentials included.
+- **Removing someone** deletes their keys, then their user. [Amazon propagates changes over
+  time](https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot.html). An open connection
+  can still read a file for more than a minute, even after a new command fails to list files.
 - **The free plan.** Amazon closes an account on its free plan after six months, or sooner once
   its credits are used up, and later deletes everything in it. The setup refuses such an
   account; keep the account on the paid plan.
@@ -332,8 +333,9 @@ managing members. They cannot make another owner key.
 1. In the app, open People and choose Remove access next to their name. With the command line,
    in the register folder: `register members`, then `register revoke <member id>`. This takes
    the account out of the member role on the bucket first, then deletes the account and every
-   key it had. Google applies it within a few minutes. If it reports an error, do it again until
-   it succeeds: until the account is deleted, any other role someone gave it still works.
+   key it had. Existing tokens can keep working for up to an hour. If removal reports an
+   error, repeat it until it succeeds. Until the account is deleted, any other role someone
+   gave it still works.
 2. Check that it is gone. `m-<member id>`, with the id in lower case, must be missing from
    `gcloud iam service-accounts list --project=PROJECT`, and from the `registerMemberFiles`
    entry of `gcloud storage buckets get-iam-policy gs://BUCKET`. Another role may still list it

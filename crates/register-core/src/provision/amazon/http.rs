@@ -372,12 +372,16 @@ struct NewKeyDetail {
 
 #[derive(Deserialize)]
 struct Simulation {
+    #[serde(rename = "IsTruncated", default)]
+    truncated: bool,
     #[serde(rename = "EvaluationResults", default)]
     results: List<Evaluation>,
 }
 
 #[derive(Deserialize)]
 struct Evaluation {
+    #[serde(rename = "EvalActionName", default)]
+    action: String,
     #[serde(rename = "EvalDecision")]
     decision: String,
 }
@@ -485,15 +489,23 @@ impl AmazonApi for HttpAmazonApi {
     async fn simulate(
         &self,
         principal: &str,
-        action: &str,
+        actions: &[&str],
         resource: &str,
         boundary: Option<&str>,
     ) -> Result<Decision, ApiError> {
+        let fields: Vec<_> = (1..=actions.len())
+            .map(|i| format!("ActionNames.member.{i}"))
+            .collect();
         let mut params = vec![
             ("PolicySourceArn", principal),
-            ("ActionNames.member.1", action),
             ("ResourceArns.member.1", resource),
         ];
+        params.extend(
+            fields
+                .iter()
+                .map(String::as_str)
+                .zip(actions.iter().copied()),
+        );
         if let Some(boundary) = boundary {
             params.extend([
                 (
@@ -508,7 +520,7 @@ impl AmazonApi for HttpAmazonApi {
             ]);
         }
         let simulation: Simulation = self.iam_result("SimulatePrincipalPolicy", &params).await?;
-        Ok(decision(&simulation))
+        Ok(decision(actions, &simulation))
     }
 
     async fn create_user(&self, user: &NewUser<'_>) -> Result<(), ApiError> {
@@ -566,10 +578,17 @@ impl AmazonApi for HttpAmazonApi {
     }
 }
 
-/// Allowed only when the simulator answered, and allowed every way it was asked.
-fn decision(simulation: &Simulation) -> Decision {
+fn decision(actions: &[&str], simulation: &Simulation) -> Decision {
     let results = &simulation.results.items;
-    if !results.is_empty() && results.iter().all(|e| e.decision == "allowed") {
+    if !simulation.truncated
+        && !actions.is_empty()
+        && results.len() == actions.len()
+        && actions.iter().all(|action| {
+            results
+                .iter()
+                .any(|e| e.action.eq_ignore_ascii_case(action) && e.decision == "allowed")
+        })
+    {
         Decision::Allowed
     } else {
         Decision::Denied

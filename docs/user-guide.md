@@ -407,8 +407,9 @@ code** to replace it. Going back while Register is saving access lets it finish 
 taking you away from the next screen.
 
 When you replace owner access or open a register you own, Register checks that you can invite
-people, see their names and remove their access. If Amazon explicitly denies permission for
-any of these steps, Register refuses the new code.
+people, see their names and remove their access. If Amazon asks Register to slow down,
+Register waits and retries the affected check automatically. Leave the window open while
+it finishes. If Amazon denies permission for any of these steps, Register refuses the new code.
 
 If Register says the provider couldn't confirm that you can add and remove people, your
 new access is still saved. To check it, invite someone temporary, keep the invite code to

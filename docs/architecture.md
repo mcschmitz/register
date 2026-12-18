@@ -639,9 +639,12 @@ so refusing would leave the owner without access. The key is then accepted and t
 member management could not be confirmed. On Amazon the app asks IAM's policy simulator, which
 changes nothing, whether the key's own user may create a member with the member boundary,
 set and read its name tag, issue, list and delete its keys, delete the user, and put it into,
-take it out of and list the members group. The
-simulator weighs the setup's conditions, so a refusal there refuses the code; a key that may not
-ask the simulator at all is accepted with member management unconfirmed. Only then is
+take it out of and list the members group. Register groups the ten actions by resource and
+context. Only `CreateUser` carries the permissions boundary. The other member actions share
+one request and the group actions share another. Each answer must be complete and allow
+every requested action. On throttling, Register retries only that simulation after waits
+of 1, 2, 4, 8 and 16 seconds. A refusal by the simulator refuses the code. A key that may
+not ask the simulator at all is accepted with member management unconfirmed. Only then is
 the keychain entry replaced, in one write; until then, and whenever a check fails, the old entry
 stays. Settings the bucket lacks are reported rather than refused, since the old credential may
 have changed them. Nothing on the way uses the old credential: opening a register folder never

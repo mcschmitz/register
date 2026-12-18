@@ -94,6 +94,7 @@ If you lose a computer or a setup code leaks, follow the
 [owner recovery steps for your provider](docs/user-guide.md#when-access-stops-working).
 On another computer, choose **Open a register you own**. Use only a code you made
 yourself in your own account. Check the name and storage before choosing a folder.
+If Amazon asks Register to slow down, it retries the permission check automatically.
 If opening was interrupted, use the same code and folder to finish.
 
 ### If you were invited

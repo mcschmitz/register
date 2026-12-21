@@ -69,7 +69,7 @@ fn invite() -> Invite {
 fn service_account_key(credential: &Credential) -> &str {
     match credential {
         Credential::GcsServiceAccountKey(key) => key.expose(),
-        other => panic!("unexpected credential {other:?}"),
+        _ => panic!("expected a Google service account key"),
     }
 }
 
@@ -79,10 +79,7 @@ fn assert_same_invite(opened: &Invite) {
     assert_eq!(opened.register_name, expected.register_name);
     assert_eq!(opened.location, expected.location);
     assert_eq!(opened.member, expected.member);
-    assert_eq!(
-        service_account_key(&opened.credential),
-        SERVICE_ACCOUNT_KEY.as_str()
-    );
+    assert!(service_account_key(&opened.credential) == SERVICE_ACCOUNT_KEY.as_str());
 }
 
 fn plain_code() -> String {
@@ -294,10 +291,7 @@ fn secrets_stay_out_of_debug_output() {
 fn keychain_entry_for_a_service_account_key_fits_windows_limit() {
     let entry = KeychainEntry::of(&invite().credential);
     assert!(entry.as_bytes().len() <= WINDOWS_CREDENTIAL_LIMIT);
-    assert_eq!(
-        service_account_key(&entry.credential().unwrap()),
-        SERVICE_ACCOUNT_KEY.as_str()
-    );
+    assert!(service_account_key(&entry.credential().unwrap()) == SERVICE_ACCOUNT_KEY.as_str());
 }
 
 /// Needs a real keychain: run with `cargo test -- --ignored` on a desktop.
@@ -345,10 +339,7 @@ async fn join_writes_config_and_stores_credential() {
     let written = std::fs::read_to_string(RegisterConfig::path(root.path())).unwrap();
     assert!(!written.contains("PRIVATE KEY"));
     let stored = keychain.get(invite.register).unwrap().unwrap();
-    assert_eq!(
-        service_account_key(&stored.credential().unwrap()),
-        SERVICE_ACCOUNT_KEY.as_str()
-    );
+    assert!(service_account_key(&stored.credential().unwrap()) == SERVICE_ACCOUNT_KEY.as_str());
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -459,9 +450,9 @@ async fn joining_again_saves_the_new_access_and_acts_as_the_new_member() {
     );
     assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
     let stored = keychain.get(config.register).unwrap().unwrap();
-    assert_eq!(
-        service_account_key(&stored.credential().unwrap()),
-        service_account_key(&again.credential)
+    assert!(
+        service_account_key(&stored.credential().unwrap())
+            == service_account_key(&again.credential)
     );
 }
 

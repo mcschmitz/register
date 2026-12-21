@@ -193,7 +193,7 @@ fn google_with(fake: FakeGoogle) -> GoogleProvisioner<FakeGoogle> {
 fn admin_key(credential: &Credential) -> &str {
     match credential {
         Credential::GcsServiceAccountKey(key) => key.expose(),
-        other => panic!("unexpected credential {other:?}"),
+        _ => panic!("expected a Google service account key"),
     }
 }
 
@@ -212,7 +212,7 @@ fn code_from_the_setup_script_opens_despite_line_breaks_and_case() {
     );
     let parsed: serde_json::Value = serde_json::from_str(admin_key(&setup.credential)).unwrap();
     let expected: serde_json::Value = serde_json::from_str(&key_file(ADMIN)).unwrap();
-    assert_eq!(parsed, expected);
+    assert!(parsed == expected);
 }
 
 #[test]
@@ -255,15 +255,16 @@ fn amazon_payload() -> serde_json::Value {
         "provider": "s3",
         "bucket": "register-k3x9q2mzab",
         "region": "eu-central-1",
-        "access_key_id": "AKIAIOSFODNN7EXAMPLE",
-        "secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "access_key_id": format!("AKIA{:016}", 1),
+        "secret_access_key": "x".repeat(40),
         "device": "o-01jf2c8w5q",
     })
 }
 
 #[test]
 fn an_amazon_setup_code_opens_to_its_bucket_region_and_device_key() {
-    let setup = OwnerSetup::parse(&setup_code_of(2, amazon_payload())).unwrap();
+    let payload = amazon_payload();
+    let setup = OwnerSetup::parse(&setup_code_of(2, payload.clone())).unwrap();
 
     assert_eq!(
         setup.location,
@@ -283,11 +284,8 @@ fn an_amazon_setup_code_opens_to_its_bucket_region_and_device_key() {
     else {
         panic!("not an S3 key");
     };
-    assert_eq!(access_key_id, "AKIAIOSFODNN7EXAMPLE");
-    assert_eq!(
-        secret_access_key.expose(),
-        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-    );
+    assert!(payload["access_key_id"] == *access_key_id);
+    assert!(payload["secret_access_key"] == secret_access_key.expose());
     assert_eq!(setup.device.as_deref(), Some("o-01jf2c8w5q"));
 }
 
@@ -309,7 +307,7 @@ fn an_amazon_setup_code_that_could_point_elsewhere_or_expire_is_refused() {
         ("endpoint", serde_json::json!("https://storage.example.com")),
         ("region", serde_json::json!("eu-central-1.example.com/")),
         ("bucket", serde_json::json!("register.example.com")),
-        ("access_key_id", serde_json::json!("ASIAIOSFODNN7EXAMPLE")),
+        ("access_key_id", serde_json::json!(format!("ASIA{:016}", 1))),
         ("device", serde_json::json!("o-x; rm -rf ~")),
     ];
     for (field, value) in crafted {
@@ -379,10 +377,7 @@ async fn create_register_writes_record_config_and_admin_credential() {
     assert_eq!(config.member.name, "Kim");
     assert_eq!(config.role, Role::Owner);
     let saved = keychain.get(config.register).unwrap().unwrap();
-    assert_eq!(
-        admin_key(&saved.credential().unwrap()),
-        admin_key(&setup().credential)
-    );
+    assert!(admin_key(&saved.credential().unwrap()) == admin_key(&setup().credential));
 }
 
 #[tokio::test]
@@ -565,10 +560,7 @@ async fn invite_opens_with_a_new_members_own_credential() {
             name: "Alex".into(),
         }]
     );
-    assert_ne!(
-        admin_key(&opened.credential),
-        admin_key(&setup().credential)
-    );
+    assert!(admin_key(&opened.credential) != admin_key(&setup().credential));
 }
 
 /// The owner key the setup script makes when it replaces the one in [`SETUP_CODE`].
@@ -618,10 +610,7 @@ async fn replacing_owner_access_saves_the_new_key_and_reports_what_the_storage_l
         }
     );
     let saved = keychain.get(config.register).unwrap().unwrap();
-    assert_eq!(
-        admin_key(&saved.credential().unwrap()),
-        admin_key(&replacement().credential)
-    );
+    assert!(admin_key(&saved.credential().unwrap()) == admin_key(&replacement().credential));
 }
 
 #[tokio::test]
@@ -645,10 +634,7 @@ async fn replacing_owner_access_accepts_a_key_whose_rights_cannot_be_asked_and_s
 
     assert_eq!(checked.member_rights, MemberRights::Unconfirmed);
     let saved = keychain.get(config.register).unwrap().unwrap();
-    assert_eq!(
-        admin_key(&saved.credential().unwrap()),
-        admin_key(&replacement().credential)
-    );
+    assert!(admin_key(&saved.credential().unwrap()) == admin_key(&replacement().credential));
 }
 
 #[tokio::test]
@@ -849,10 +835,7 @@ async fn the_owner_opens_their_register_on_another_computer_as_the_same_person()
     assert_eq!(RegisterConfig::load(root.path()).unwrap(), config);
     assert_eq!(checked.member_rights, MemberRights::Confirmed);
     let saved = keychain.get(config.register).unwrap().unwrap();
-    assert_eq!(
-        admin_key(&saved.credential().unwrap()),
-        admin_key(&replacement().credential)
-    );
+    assert!(admin_key(&saved.credential().unwrap()) == admin_key(&replacement().credential));
     assert_eq!(stored(&lost.store).await, before);
 }
 

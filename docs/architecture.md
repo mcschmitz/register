@@ -532,6 +532,7 @@ recovers.
    (`REGIST~1`). A folder about to be claimed, and the folder a local project record names, must
    not resolve to `.register` or inside it, whatever name reached it.
 5. Credentials never appear in logs, config files, error messages or version records.
+   Debug output hides the entire credential, including the Amazon access key ID.
 
 ## Access
 
@@ -1079,7 +1080,8 @@ provisioning on dedicated Google Cloud and Amazon buckets. It runs on pushes to 
 by hand. The workflow skips unconfigured providers. A release checks the latest run for the
 tagged commit on `main` without starting another run. It requires a successful run and a
 successful test step for each configured provider, skipping the check if neither is configured.
-Only the prebuilt CLI test gets the provider's setup code. Once selected, the test fails if the
+Each provider calls the same test workflow with only its own setup secret. Only the prebuilt
+CLI test gets the setup code in its environment. Once selected, the test fails if the
 code is missing or invalid for that provider. It runs two people through the command parser
 and commands, each with a separate temporary folder and in-memory keychain. The provider
 handles the real requests. The test matches errors by kind when checking a stale share

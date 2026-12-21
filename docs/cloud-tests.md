@@ -62,7 +62,9 @@ secret and run **Cloud storage** by hand.
 
 ## What runs
 
-Jobs for one provider take turns across all triggers. The build receives no setup code.
+Jobs for one provider take turns across all triggers. Each job passes only its provider's
+setup secret to the [test workflow](../.github/workflows/test-storage.yml).
+The build receives no setup code.
 Only the prebuilt test executable gets the selected provider's code. It runs the CLI parser
 and commands in one process with two temporary folders and separate in-memory keychains.
 The owner creates a register and invites one member. The member joins, the owner shares

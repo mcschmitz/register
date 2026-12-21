@@ -43,7 +43,7 @@ pub enum Bucket {
 
 /// Deliberately not `Serialize`: writing a credential anywhere has to go
 /// through [`Secret::expose`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Credential {
     /// The JSON key file of a service account.
     GcsServiceAccountKey(Secret),
@@ -53,6 +53,12 @@ pub enum Credential {
     },
     /// A SAS token in query-string form, with or without the leading `?`.
     AzureSas(Secret),
+}
+
+impl fmt::Debug for Credential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Credential(..)")
+    }
 }
 
 #[derive(Clone)]

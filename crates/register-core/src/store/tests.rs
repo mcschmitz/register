@@ -329,7 +329,9 @@ fn credentials_do_not_show_secrets_in_debug_output() {
         secret_access_key: Secret::new("very-secret-key"),
     };
 
-    assert!(!format!("{credential:?}").contains("very-secret-key"));
+    let debug = format!("{credential:?}");
+    assert!(!debug.contains("AKIAEXAMPLE"));
+    assert!(!debug.contains("very-secret-key"));
 }
 
 #[tokio::test]

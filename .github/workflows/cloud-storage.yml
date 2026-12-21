@@ -9,51 +9,18 @@ permissions:
   contents: read
 
 jobs:
-  storage:
+  google:
     if: github.event_name == 'workflow_dispatch' || !github.event.deleted
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - provider: google_cloud
-            secret: REGISTER_TEST_GOOGLE_SETUP
-          - provider: amazon
-            secret: REGISTER_TEST_AMAZON_SETUP
-    concurrency:
-      group: register-storage-${{ matrix.provider }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Check for test storage
-        id: setup
-        env:
-          CONFIGURED: ${{ secrets[matrix.secret] != '' }}
-        run: |
-          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
-          if [ "$CONFIGURED" != true ]; then
-            echo "::notice::Skipping ${{ matrix.provider }} because ${{ matrix.secret }} is unavailable."
-          fi
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.setup.outputs.configured == 'true'
-        with:
-          persist-credentials: false
-      - if: steps.setup.outputs.configured == 'true'
-        run: rustup show
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.setup.outputs.configured == 'true'
-      - name: Build and locate the test executable
-        if: steps.setup.outputs.configured == 'true'
-        id: build
-        shell: bash
-        run: |
-          binary=$(cargo test --locked -p register-cli --bin register --no-run --message-format=json-render-diagnostics |
-            jq -er 'select(.target.name == "register" and .profile.test and .executable) | .executable')
-          "$binary" --list --ignored | grep -Fx 'cloud::${{ matrix.provider }}: test'
-          echo "binary=$binary" >> "$GITHUB_OUTPUT"
-      - name: Test ${{ matrix.provider }} storage
-        if: steps.setup.outputs.configured == 'true'
-        env:
-          REGISTER_TEST_SETUP: ${{ secrets[matrix.secret] }}
-          BINARY: ${{ steps.build.outputs.binary }}
-        run: '"$BINARY" --ignored --exact cloud::${{ matrix.provider }} --nocapture'
+    uses: ./.github/workflows/test-storage.yml
+    with:
+      provider: google_cloud
+    secrets:
+      setup: ${{ secrets.REGISTER_TEST_GOOGLE_SETUP }}
+
+  amazon:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    uses: ./.github/workflows/test-storage.yml
+    with:
+      provider: amazon
+    secrets:
+      setup: ${{ secrets.REGISTER_TEST_AMAZON_SETUP }}

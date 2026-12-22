@@ -1038,7 +1038,8 @@ register's file from the keychain folder simulates a lost owner key.
 
 ```
 crates/register-core   engine: model, remote store, scanning, versions, working copy, access,
-                       erasing and settings (`maintenance`); its `engine` module is the
+                       erasing and settings (`maintenance`), the config of registers in a
+                       synced folder (`synced`); its `engine` module is the
                        facade every application uses
 crates/register-cli    `register` command line, a thin wrapper over the facade
 apps/desktop           Tauri 2 + React + TypeScript app for macOS and Windows
@@ -1093,14 +1094,17 @@ run. A plain `cargo test` runs the CLI scenario against local storage and skips 
 
 ## Planned: registers in a synced folder
 
-**This section describes a plan. None of it is built, and no released version offers it.** It
-covers registers whose storage is a folder that Dropbox, Google Drive or iCloud Drive keeps in
-step between computers. Everything above describes buckets and stays as it is.
+**This section describes a plan. No version offers it, and nothing can create such a register
+yet.** It covers registers whose storage is a folder that Dropbox, Google Drive or iCloud Drive
+keeps in step between computers. Everything above describes buckets and stays as it is.
 
-The plan weakens safety invariant 1 for this kind of register (see
-[Safety invariants for synced folders](#safety-invariants-for-synced-folders)). **The owner has
-not signed that off yet, and no code for this kind of register is merged before that.** Points
-marked *proposal* are open to change in review; the rest is decided.
+Built so far: the engine recognises the `config.json` of such a register before it asks the
+keychain, connects a storage or sets up erasing, and refuses every operation on it. It does not
+read the shared folder yet.
+
+The plan weakens safety invariant 1 for this kind of register only (see
+[Safety invariants for synced folders](#safety-invariants-for-synced-folders)). The owner accepted
+that on 2026-12-22. Points marked *proposal* are open to change in review; the rest is decided.
 
 ### Two kinds of register
 
@@ -1644,7 +1648,7 @@ file would disappear from view without a second name to notice.
 
 The [invariants](#safety-invariants) keep their wording for buckets. For synced folders:
 
-**Invariant 1 is weaker. This is the part that needs the owner's sign-off.**
+**Invariant 1 is weaker, which the owner accepted for synced folders.**
 
 > *Buckets, unchanged:* Apps never overwrite remote objects, and delete only what belongs to an
 > erased project (see Erase) and their own clock objects. Member credentials can delete, and so can
@@ -1700,7 +1704,7 @@ person's computer never go into the shared folder.
 | When has a version arrived? | When every file was read from its own source and verified | Decided |
 | What does sharing wait for? | For the local files to be complete; delivery is a separate statement | Decided |
 | Online-only files? | Never read by a refresh; fetched on request; hash decides | Decided |
-| What protects the folder from people? | Nothing in Register; it notices and stops | Needs sign-off |
+| What protects the folder from people? | Nothing in Register; it notices and stops | Accepted by the owner |
 | Names and lengths? | Fixed ASCII names of at most 154 characters | Proposal |
 | Which clock? | None. Trash never expires; activity is measured by sender and receiver | Decided |
 | Poll or watch? | Both | Decided |

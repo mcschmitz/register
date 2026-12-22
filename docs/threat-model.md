@@ -314,13 +314,13 @@ managing members. They cannot make another owner key.
 
 ## Planned: registers in a synced folder
 
-**This section describes a plan. None of it is built, and no released version offers it.** It
-covers registers kept in a folder that Dropbox, Google Drive or iCloud Drive syncs, as planned in
-[the architecture](architecture.md#planned-registers-in-a-synced-folder). Everything else on this
+**This section describes a plan. No version offers it, and nothing can create such a register
+yet.** It covers registers kept in a folder that Dropbox, Google Drive or iCloud Drive syncs, as
+planned in [the architecture](architecture.md#planned-registers-in-a-synced-folder). Everything else on this
 page is about buckets and does not change.
 
-**The recovery and audit part below is weaker than for buckets. The owner has not signed it off
-yet; nothing is built before that.**
+**The recovery and audit part below is weaker than for buckets.** The owner of the project accepted
+that for synced folders only.
 
 ### What is different
 

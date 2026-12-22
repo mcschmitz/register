@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { RegisterId } from "./registerTypes";
-import type { AppInfo, Engine, EngineEvent } from "./types";
+import { type AppInfo, type Engine, EngineError, type EngineEvent } from "./types";
 
 const EngineContext = createContext<{ engine: Engine; app: AppInfo } | null>(null);
 
@@ -37,6 +37,8 @@ export function useAppInfo(): AppInfo {
 }
 
 const SETTLE_MS = 35_000;
+/** How often to try again while access is not active yet, which can take some minutes. */
+const ACTIVATING_MS = 15_000;
 
 export type Live<T> =
   { state: "loading" } | { state: "error"; error: unknown } | { state: "ready"; data: T };
@@ -53,6 +55,8 @@ function changesProjects(event: EngineEvent, register: RegisterId): boolean {
       const update = event.update;
       return (
         update.type === "local-changes" ||
+        // Loading again shows that access is gone and the way back.
+        (update.type === "failed" && update.project === null && update.refused) ||
         (update.type === "polled" &&
           update.latestChanged.length +
             update.newerVersions.length +
@@ -80,13 +84,20 @@ export function useLive<T>(
   });
   useEffect(() => {
     let current = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const run = () => {
+      clearTimeout(retry);
       load(engine).then(
         (data) => {
           if (current) setResult({ key, live: { state: "ready", data } });
         },
         (error: unknown) => {
-          if (current) setResult({ key, live: { state: "error", error } });
+          if (!current) return;
+          setResult({ key, live: { state: "error", error } });
+          if (isAccessNotActive(error)) {
+            clearTimeout(retry);
+            retry = setTimeout(run, ACTIVATING_MS);
+          }
         },
       );
     };
@@ -107,6 +118,7 @@ export function useLive<T>(
     });
     return () => {
       current = false;
+      clearTimeout(retry);
       timers.forEach(clearTimeout);
       unsubscribe();
     };
@@ -114,6 +126,11 @@ export function useLive<T>(
   }, [engine, key, register]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return result.key === key ? result.live : { state: "loading" };
+}
+
+/** The storage refused access that was only just given; the engine says so for some minutes. */
+export function isAccessNotActive(error: unknown): boolean {
+  return error instanceof EngineError && error.kind === "access-not-active";
 }
 
 /** Whether the register's background checks currently fail to reach the online storage. */
@@ -124,7 +141,9 @@ export function useUnreachable(register: RegisterId): boolean {
     () =>
       engine.subscribe((event) => {
         if (event.type !== "activity" || event.register !== register) return;
-        if (event.update.type === "failed" && event.update.project === null) setUnreachable(true);
+        if (event.update.type === "failed" && event.update.project === null) {
+          setUnreachable(!event.update.refused);
+        }
         if (event.update.type === "polled") setUnreachable(false);
       }),
     [engine, register],

@@ -34,6 +34,10 @@ const PARALLEL_PROJECTS: usize = 8;
 impl Register {
     /// Every project, including those in the trash, with its state on this computer.
     pub async fn projects(&self) -> Result<ProjectList> {
+        (self.read_projects().await).map_err(|e| self.explain(e))
+    }
+
+    async fn read_projects(&self) -> Result<ProjectList> {
         let list = self.versions.projects().await?;
         let working = &self.others_working().await?;
         // Owned ids keep the future `Send`, so applications can run it on any thread.
@@ -77,6 +81,10 @@ impl Register {
     }
 
     pub async fn project(&self, project: ProjectId) -> Result<ProjectDetail> {
+        (self.read_project(project).await).map_err(|e| self.explain(e))
+    }
+
+    async fn read_project(&self, project: ProjectId) -> Result<ProjectDetail> {
         let (mut summary, status) = {
             let mut copy = self.versions.working_copy(project).await?;
             self.summary(&mut copy).await?

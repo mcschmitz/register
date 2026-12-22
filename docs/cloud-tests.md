@@ -79,6 +79,7 @@ member lists and bucket settings.
 
 The test allows up to ten minutes each for a new member to join and list the project.
 It retries access refusals during those checks and connection failures during polling.
+A storage failure without a stated refusal ends the test, for listings too.
 The owner waits up to a minute for the member's ID and name to appear and two minutes for
 the ID to disappear after removal. Invalid input, local errors and unexpected responses
 fail immediately. A timeout reports the operation and the last result category.
@@ -88,9 +89,7 @@ The test uses the app's three requests and bounded retries for throttling. It st
 any permission remains unconfirmed.
 
 Amazon must list this owner computer. Within a minute of removal, a new CLI listing must
-fail and a fresh connection must be denied a read of the register. An S3 listing can lose
-the reason for a refusal, so a generic storage failure counts only for the listing checks.
-An existing connection can continue to read for longer.
+be refused and a fresh connection must be denied a read of the register. An existing connection can continue to read for longer.
 On Google, an existing token can outlive removal. The test checks that the account disappears
 from the service account list and Google stops publishing that key's
 [public certificate](https://docs.cloud.google.com/iam/docs/keys-create-delete).

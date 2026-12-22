@@ -16,7 +16,7 @@ impl Check {
     pub(super) fn command_error(error: Failure) -> Self {
         match error {
             Failure::Engine(Error::Offline) => Self::Retry("offline"),
-            Failure::Engine(Error::AccessDenied) => Self::Failed("access denied"),
+            error if refused(&error) => Self::Failed("access denied"),
             Failure::Engine(Error::StorageFailed) => Self::Failed("storage failure"),
             Failure::Engine(Error::ProviderFailed) => Self::Failed("provider failure"),
             Failure::Engine(Error::InviteCode(_) | Error::SetupCode(_)) | Failure::Input(_) => {
@@ -74,13 +74,19 @@ pub(super) fn join(result: Result<Value, Failure>) -> Check {
     }
 }
 
-pub(super) fn projects(result: Result<Value, Failure>, amazon: bool) -> Check {
+/// Refused, whether or not the access was given just now.
+pub(super) fn refused(error: &Failure) -> bool {
+    matches!(
+        error,
+        Failure::Engine(Error::AccessDenied | Error::AccessNotActive)
+    )
+}
+
+pub(super) fn projects(result: Result<Value, Failure>) -> Check {
     match result {
         Ok(list) if list["projects"][0]["name"] == "Song" => Check::Ready,
         Ok(_) => Check::Failed("unexpected project list"),
-        Err(Failure::Engine(Error::AccessDenied)) => Check::Retry("access denied"),
-        // object_store can lose the HTTP status of an S3 list refusal.
-        Err(Failure::Engine(Error::StorageFailed)) if amazon => Check::Retry("S3 list failed"),
+        Err(error) if refused(&error) => Check::Retry("access denied"),
         Err(error) => Check::command_error(error),
     }
 }
@@ -126,16 +132,22 @@ async fn a_damaged_invitation_fails_on_the_first_attempt() {
 
 #[tokio::test(start_paused = true)]
 async fn timeout_reports_the_last_completed_check_even_during_a_request() {
-    let mut replies = [Error::AccessDenied, Error::StorageFailed].into_iter();
+    let mut replies = [Error::Offline, Error::AccessNotActive].into_iter();
     let result = wait("list", 12, async || match replies.next() {
-        Some(error) => projects(Err(error.into()), true),
+        Some(error) => projects(Err(error.into())),
         None => std::future::pending().await,
     })
     .await;
     assert_eq!(
         result.unwrap_err(),
-        "Timed out checking list: S3 list failed"
+        "Timed out checking list: access denied"
     );
+}
+
+#[test]
+fn a_failed_listing_is_not_retried_as_if_it_were_refused() {
+    let check = projects(Err(Error::StorageFailed.into()));
+    assert!(matches!(check, Check::Failed("storage failure")));
 }
 
 #[test]

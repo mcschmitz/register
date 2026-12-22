@@ -5,7 +5,9 @@ use crate::model::{ProjectId, TrashRetention};
 
 impl Register {
     pub async fn storage_usage(&self) -> Result<StorageUsage> {
-        Ok(self.maintenance.usage().await?.into())
+        (self.maintenance.usage().await)
+            .map(Into::into)
+            .map_err(|e| self.explain(e))
     }
 
     /// What erasing a project in the trash removes and frees.
@@ -26,7 +28,7 @@ impl Register {
 
     /// How long projects moved to the trash from now on stay there.
     pub async fn trash_retention(&self) -> Result<TrashRetention> {
-        Ok(self.maintenance.trash_retention().await?)
+        (self.maintenance.trash_retention().await).map_err(|e| self.explain(e))
     }
 
     /// For the owner: changes how long projects moved to the trash from now on stay there.

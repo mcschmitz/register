@@ -27,6 +27,12 @@ impl Timestamp {
         text.parse().ok().map(Self)
     }
 
+    /// The time in an HTTP `Date` header.
+    pub(crate) fn parse_http_date(text: &str) -> Option<Self> {
+        let parser = jiff::fmt::rfc2822::DateTimeParser::new();
+        parser.parse_timestamp(text).ok().map(Self)
+    }
+
     /// `None` for a time too far from today to be a real file time.
     pub fn from_system_time(time: SystemTime) -> Option<Self> {
         jiff::Timestamp::try_from(time).ok().map(Self)

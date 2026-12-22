@@ -1,14 +1,27 @@
-import { CloudOff, FolderPlus, Settings as SettingsIcon, UserPlus, Users } from "lucide-react";
+import {
+  Clock,
+  CloudOff,
+  FolderPlus,
+  Settings as SettingsIcon,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, type Route } from "../app/route";
-import { useAppInfo, useLive, useUnreachable, type Live } from "../engine/context";
+import {
+  isAccessNotActive,
+  useAppInfo,
+  useLive,
+  useUnreachable,
+  type Live,
+} from "../engine/context";
 import type { ProjectList as Projects } from "../engine/projectTypes";
 import type { RegisterInfo } from "../engine/registerTypes";
 import { summarizeStorage } from "../format";
 import { RegisterDialog } from "./RegisterDialog";
 import { useRegisterActions, type Actions } from "./useRegisterActions";
-import { Skeleton, StorageText, errorMessage } from "../ui/ui";
+import { Notice, Skeleton, StorageText, errorMessage } from "../ui/ui";
 import { AddingDetail } from "./AddingDetail";
 import { Backups } from "./Backups";
 import { NotOwner, People } from "./People";
@@ -191,6 +204,10 @@ function RegisterPage({
           <OwnerAccessRefused register={register} />
         ) : isMemberAccessRefused(register, projects.error) ? (
           <MemberAccessRefused register={register} />
+        ) : isAccessNotActive(projects.error) ? (
+          <Notice tone="info" icon={Clock}>
+            {errorMessage(projects.error)}
+          </Notice>
         ) : (
           <p role="alert">{errorMessage(projects.error)}</p>
         )}

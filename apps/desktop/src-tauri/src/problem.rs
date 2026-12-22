@@ -247,7 +247,14 @@ impl From<Error> for Problem {
             E::AccessDenied => (
                 "access-denied",
                 "The online storage refused access. If the owner removed your access, ask them \
-                 for a new invite code."
+                 for a new invite code. If this is your own register, replace your owner access \
+                 in its Settings."
+                    .to_owned(),
+            ),
+            E::AccessNotActive => (
+                "access-not-active",
+                "Your access to the online storage isn’t active yet. That can take some minutes \
+                 after you get it. Register keeps trying."
                     .to_owned(),
             ),
             E::InvalidLocation => (

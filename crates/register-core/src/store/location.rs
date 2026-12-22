@@ -7,7 +7,7 @@ use object_store::azure::{AzureConfigKey, MicrosoftAzureBuilder};
 use object_store::gcp::GoogleCloudStorageBuilder;
 use serde::{Deserialize, Serialize};
 
-use super::StoreError;
+use super::{StoreError, refusal};
 
 /// Where a register lives. Contains no secrets, so it can be stored in the
 /// local config.
@@ -86,11 +86,7 @@ pub(super) fn build(
 ) -> Result<Arc<dyn ObjectStore>, StoreError> {
     let built: object_store::Result<Arc<dyn ObjectStore>> = match (bucket, credential) {
         (Bucket::Gcs { bucket }, Credential::GcsServiceAccountKey(key)) => {
-            GoogleCloudStorageBuilder::new()
-                .with_bucket_name(bucket)
-                .with_service_account_key(key.expose())
-                .build()
-                .map(|s| Arc::new(s) as _)
+            google(bucket, key).build().map(|s| Arc::new(s) as _)
         }
         (
             Bucket::S3 {
@@ -103,10 +99,7 @@ pub(super) fn build(
                 secret_access_key,
             },
         ) => {
-            let mut builder = AmazonS3Builder::new()
-                .with_bucket_name(bucket)
-                .with_access_key_id(access_key_id)
-                .with_secret_access_key(secret_access_key.expose());
+            let mut builder = amazon(bucket, access_key_id, secret_access_key);
             if let Some(region) = region {
                 builder = builder.with_region(region);
             }
@@ -139,4 +132,19 @@ pub(super) fn build(
         }
     };
     built.map_err(|e| StoreError::InvalidLocation(e.to_string()))
+}
+
+pub(super) fn google(bucket: &str, key: &Secret) -> GoogleCloudStorageBuilder {
+    GoogleCloudStorageBuilder::new()
+        .with_bucket_name(bucket)
+        .with_service_account_key(key.expose())
+        .with_http_connector(refusal::Connector::default())
+}
+
+pub(super) fn amazon(bucket: &str, id: &str, secret: &Secret) -> AmazonS3Builder {
+    AmazonS3Builder::new()
+        .with_bucket_name(bucket)
+        .with_access_key_id(id)
+        .with_secret_access_key(secret.expose())
+        .with_http_connector(refusal::Connector::default())
 }

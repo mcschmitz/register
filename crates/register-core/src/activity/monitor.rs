@@ -153,7 +153,11 @@ impl Monitor {
                             }
                             Vec::new()
                         }
-                        Err(e) => vec![Update::Failed { project: None, reason: e.to_string() }],
+                        Err(e) => vec![Update::Failed {
+                            project: None,
+                            refused: false,
+                            reason: e.to_string(),
+                        }],
                     }
                 },
             };

@@ -172,7 +172,10 @@ async fn owned(
     };
     let mut identities = match earlier {
         Some(earlier) => earlier.identities.clone(),
-        None => versions::sharers(store).await?,
+        None => match versions::sharers(store).await {
+            Err(StoreError::PermissionDenied(_)) => return Err(ProvisionError::SetupCodeRefused),
+            other => other?,
+        },
     };
     // A name the app would not accept from the owner could come from a crafted version record.
     identities.retain(|sharer| {

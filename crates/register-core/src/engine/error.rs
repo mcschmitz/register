@@ -99,6 +99,11 @@ pub enum Error {
     Offline,
     #[error("the storage refused access")]
     AccessDenied,
+    #[error(
+        "the storage has not activated this computer's access yet; wait a few minutes and try \
+         again"
+    )]
+    AccessNotActive,
     #[error("the storage location is not valid")]
     InvalidLocation,
     #[error("the storage request failed")]

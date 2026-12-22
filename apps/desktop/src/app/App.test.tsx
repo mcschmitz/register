@@ -895,11 +895,54 @@ describe("App", () => {
       engine.report({
         type: "activity",
         register: "reg-harbour-lane",
-        update: { type: "failed", project: null, reason: "offline" },
+        update: { type: "failed", project: null, refused: false, reason: "offline" },
       });
     });
     expect(screen.getByText(/can’t reach the online storage right now/)).toBeInTheDocument();
   });
+
+  it("offers a member the way back when the storage starts refusing their access", async () => {
+    const { engine } = renderApp("#/r/reg-film");
+    await screen.findByRole("main", { name: "Projects" });
+    vi.spyOn(engine, "listProjects").mockRejectedValue(new EngineError("access-denied", "refused"));
+    act(() => {
+      engine.report({
+        type: "activity",
+        register: "reg-film",
+        update: { type: "failed", project: null, refused: true, reason: "refused" },
+      });
+    });
+    expect(
+      await screen.findByRole("link", { name: "Join again with a new invite code…" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/can’t reach the online storage/)).not.toBeInTheDocument();
+  });
+
+  it("offers an owner the way back when the storage refuses their access", async () => {
+    const engine = new MockEngine({ delayScale: 0 });
+    vi.spyOn(engine, "listProjects").mockRejectedValue(new EngineError("access-denied", "refused"));
+    renderApp(studio, engine);
+    expect(await screen.findByRole("link", { name: "Replace owner access" })).toBeInTheDocument();
+  });
+
+  it("tries again by itself while access is not active yet", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const engine = new MockEngine({ delayScale: 0 });
+      const soon = "Your access isn’t active yet.";
+      vi.spyOn(engine, "listProjects").mockRejectedValueOnce(
+        new EngineError("access-not-active", soon),
+      );
+      renderApp("#/r/reg-film", engine);
+      expect(await screen.findByText(soon)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /Join again/ })).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(await screen.findByRole("main", { name: "Projects" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tells about others’ work inside and goes where a clicked notification leads", async () => {
     const { engine, user } = renderApp(studio);
     await screen.findByRole("main", { name: "Projects" });

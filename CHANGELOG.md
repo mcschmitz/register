@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
 
 ## [Unreleased]
 
+### Fixed
+
+- If someone removed your access, or you replaced owner access from another computer, the list
+  of projects now says that the online storage refused your access and offers the way back.
+  Before, it only said that the storage didn't finish the request.
+- Right after you join or replace owner access, Register now says that your access isn't active
+  yet and keeps trying by itself. The online storage can take some minutes to let you in.
+
 ## [0.3.2] - 2026-12-18
 
 ### Fixed

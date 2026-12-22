@@ -385,6 +385,12 @@ it, or the system lost the saved key): ask the owner for a new invite code and c
 again with a new invite code…** next to the register. Check the name you'll use before
 choosing **Join again**. You keep your folder and its files.
 
+**Register says your access isn't active yet.** After you join or replace owner access, the
+online storage can take some minutes to let you in. Leave the window open: Register keeps
+trying. If it still can't get in after ten minutes, it says that the storage refused your
+access and offers the way back: a new invite code for members, **Replace owner access** for
+owners.
+
 **You lost a computer or a setup code may have leaked.** Act right away.
 
 - [Google Cloud](threat-model.md#replace-the-owner-key) owners should follow steps 1 to 3

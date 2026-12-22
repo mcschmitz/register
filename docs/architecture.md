@@ -84,6 +84,7 @@ clock/<ulid>.json                     written and deleted again to read the stor
     config.json             register id and name, remote location, member id and name, owner or member — no secrets
     pending.json            a config not confirmed yet: a register being created or a member joining again
     device                  this folder's device id, which activity events name
+    new-access              when this computer was last given access
     projects/<id>.json      checked-out version, version being published, scan cache, whether
                             the folder was found missing
     adding/<id>.json        a folder being shared for the first time and the note for its version 1
@@ -901,6 +902,13 @@ credentials) and opens each at start. A folder that has moved or lost its access
 as unavailable, so it can be found again or removed. A member's register without saved access in
 the list, and one whose storage refuses the member's access, offers "Join again with a new invite
 code", which joins again into the same folder. Only one copy of the app runs at a time.
+
+A listing the storage refuses counts as refused access like a read does (`store/refusal.rs`),
+except when the storage's clock says the request was signed for another time, as with a wrong clock
+or a token kept while the computer slept. For ten minutes after this computer was given access, also
+across a restart, a refusal is reported as access that is not active yet (`AccessNotActive`), and
+the window tries again every 15 seconds. A refusal never counts as a missing project, and nothing
+is deleted because of one.
 
 An owner register's Settings list the owner's computers where the storage can (otherwise one
 sentence says it cannot yet) and end them after a confirmation that says how soon it takes

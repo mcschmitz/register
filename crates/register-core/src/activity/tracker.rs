@@ -6,6 +6,7 @@ use super::local::{FolderMap, Inspection};
 use super::poll::Poller;
 use super::{Settings, Update};
 use crate::model::{ActivityState, ProjectId};
+use crate::store::StoreError;
 use crate::timestamp::Timestamp;
 use crate::versions::{Register, VersionsError};
 
@@ -57,6 +58,7 @@ impl Tracker {
             Err(e) => {
                 return vec![Update::Failed {
                     project: Some(project),
+                    refused: false,
                     reason: e.to_string(),
                 }];
             }
@@ -110,6 +112,7 @@ impl Tracker {
             Err(e) => {
                 return vec![Update::Failed {
                     project: None,
+                    refused: matches!(e, StoreError::PermissionDenied(_)),
                     reason: e.to_string(),
                 }];
             }
@@ -193,6 +196,7 @@ impl Tracker {
         if let Err(e) = events::write(store, project, author, device, state).await {
             return Some(Update::Failed {
                 project: Some(project),
+                refused: matches!(e, StoreError::PermissionDenied(_)),
                 reason: e.to_string(),
             });
         }

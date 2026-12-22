@@ -75,7 +75,8 @@ export type ActivityUpdate =
       newerVersions: { project: ProjectId; localVersion: number; latest: number }[];
       activityChanged: { project: ProjectId; others: Activity[] }[];
     }
-  | { type: "failed"; project: ProjectId | null; reason: string };
+  /** `refused`: the storage was reached and refused this computer's access. */
+  | { type: "failed"; project: ProjectId | null; refused: boolean; reason: string };
 
 /** A version as the app tells about it: which project, who shared it, their note. */
 export interface SharedVersion {
@@ -138,6 +139,8 @@ type EngineErrorKind =
   | "not-owner"
   | "unsupported"
   | "access-denied"
+  /** Refused, but given so recently that it may still have to become active. */
+  | "access-not-active"
   | "owner-access-missing"
   | "owner-devices-unsupported"
   | "needs-storage-update"

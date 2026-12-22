@@ -81,6 +81,8 @@ pub enum Update {
     /// Checking a folder, writing an event or polling failed. It is tried again later.
     Failed {
         project: Option<ProjectId>,
+        /// The storage refused this member's access.
+        refused: bool,
         reason: String,
     },
 }

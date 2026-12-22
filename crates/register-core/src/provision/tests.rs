@@ -81,6 +81,7 @@ struct Flaky {
     inner: InMemory,
     next: Mutex<NextCreate>,
     reads_refused: Mutex<bool>,
+    lists_refused: Mutex<bool>,
 }
 
 impl Flaky {
@@ -89,6 +90,7 @@ impl Flaky {
             inner: InMemory::new(),
             next: Mutex::new(next),
             reads_refused: Mutex::new(false),
+            lists_refused: Mutex::new(false),
         });
         let store = RemoteStore::new(flaky.clone(), "").unwrap();
         (flaky, store)
@@ -165,6 +167,12 @@ impl ObjectStore for Flaky {
         &self,
         prefix: Option<&Key>,
     ) -> object_store::Result<object_store::ListResult> {
+        if *self.lists_refused.lock().unwrap() {
+            return Err(object_store::Error::PermissionDenied {
+                path: "".into(),
+                source: "refused".into(),
+            });
+        }
         self.inner.list_with_delimiter(prefix).await
     }
 
@@ -1264,4 +1272,19 @@ async fn opening_after_a_check_keeps_its_list_and_checks_membership_again() {
         "{error:?}"
     );
     assert_eq!(as_kim.unwrap().0.member, lost.kim);
+}
+
+#[tokio::test]
+async fn a_setup_code_that_may_not_list_yet_is_refused_as_a_setup_code() {
+    let (storage, store) = Flaky::store(NextCreate::Accepted);
+    let root = tempfile::tempdir().unwrap();
+    owner_register(root.path(), &store, &MemoryKeychain::default()).await;
+    *storage.lists_refused.lock().unwrap() = true;
+
+    let result = owned_register(&google(), &store, &MemoryKeychain::default()).await;
+
+    assert!(matches!(
+        result.err(),
+        Some(ProvisionError::SetupCodeRefused)
+    ));
 }

@@ -10,7 +10,7 @@ mod wire;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use config::{LOCAL_DIR, RegisterConfig, Role, device_in};
+pub use config::{LOCAL_DIR, RegisterConfig, Role, device_in, new_access_in, note_new_access};
 pub(crate) use config::{names_local_dir, resolves_into_local_dir};
 pub use invite::{Invite, InviteCode, InviteError};
 pub(crate) use invite::{is_google_issued_key, is_host_label, is_valid_name};
@@ -86,6 +86,7 @@ pub async fn join(
         Err(StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
             return Err(AccessError::WrongRegister);
         }
+        Err(StoreError::PermissionDenied(_)) => return Err(AccessError::InviteRefused),
         Err(e) => return Err(e.into()),
     };
     if record.id != invite.register {

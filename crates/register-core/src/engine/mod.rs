@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub use activity::{
     Activity, ActivityUpdate, LatestVersion, Monitor, NewerVersion, ProjectActivity, SharedVersion,
@@ -200,6 +201,10 @@ pub struct OwnerAccessReplaced {
     pub member_rights: MemberRights,
 }
 
+/// How long a refusal may only mean that access just given is not active yet. Google says a
+/// change of access takes two minutes, sometimes seven or more.
+const ACTIVATING_FOR: Duration = Duration::from_secs(10 * 60);
+
 /// One per application. Holds where credentials are kept and how storage is reached.
 #[derive(Clone)]
 pub struct Engine {
@@ -230,9 +235,15 @@ impl Engine {
             maintenance: Arc::new(Maintenance::new(versions.clone())),
             versions,
             config,
+            access_since: access::new_access_in(folder),
             engine: self.clone(),
             comparing: Arc::default(),
         })
+    }
+
+    fn open_with_new_access(&self, folder: &Path) -> Result<Register> {
+        access::note_new_access(folder);
+        self.open(folder)
     }
 
     /// Makes `folder` a new register in the storage a setup code describes, owned by this
@@ -257,7 +268,7 @@ impl Engine {
             &*self.keychain,
         )
         .await?;
-        self.open(folder)
+        self.open_with_new_access(folder)
     }
 
     /// For the owner of the register in `folder`: how to get a setup code that gives this
@@ -354,7 +365,7 @@ impl Engine {
         )
         .await?;
         Ok(OwnerAccessReplaced {
-            register: self.open(folder)?,
+            register: self.open_with_new_access(folder)?,
             storage_problems: checked.storage_problems,
             member_rights: checked.member_rights,
         })
@@ -376,7 +387,7 @@ impl Engine {
             provision::replace_owner_access(&config, setup, &*provisioner, &store, &*self.keychain)
                 .await?;
         Ok(OwnerAccessReplaced {
-            register: self.open(folder)?,
+            register: self.open_with_new_access(folder)?,
             storage_problems: checked.storage_problems,
             member_rights: checked.member_rights,
         })
@@ -403,7 +414,7 @@ impl Engine {
         let invite = InviteCode::parse(code)?.open(passphrase)?;
         let store = self.provider.store(&invite.location, &invite.credential)?;
         match access::join(&invite, folder, &store, &*self.keychain).await {
-            Ok(_) => self.open(folder),
+            Ok(_) => self.open_with_new_access(folder),
             Err(access::AccessError::Store(StoreError::NotFound(_))) => Err(Error::WrongRegister),
             Err(e) => Err(e.into()),
         }
@@ -421,7 +432,7 @@ impl Engine {
         let invite = InviteCode::parse(code)?.open(passphrase)?;
         let store = self.provider.store(&invite.location, &invite.credential)?;
         access::join_again(&invite, folder, &store, &*self.keychain).await?;
-        self.open(folder)
+        self.open_with_new_access(folder)
     }
 
     fn credential(&self, config: &RegisterConfig) -> Result<Credential> {
@@ -439,6 +450,8 @@ impl Engine {
 #[derive(Clone)]
 pub struct Register {
     config: RegisterConfig,
+    /// When this computer was last given access, if that is known.
+    access_since: Option<Timestamp>,
     versions: versions::Register,
     maintenance: Arc<Maintenance>,
     engine: Engine,
@@ -495,7 +508,7 @@ impl Register {
 
     /// For the owner: the members who have access.
     pub async fn members(&self) -> Result<Vec<Member>> {
-        let members = self.provisioner()?.members().await?;
+        let members = (self.provisioner()?.members().await).map_err(|e| self.explain(e))?;
         Ok(members
             .into_iter()
             .map(|access| Member {
@@ -524,6 +537,20 @@ impl Register {
             self.engine.keychain.delete(self.config.register)?;
         }
         Ok(ended)
+    }
+
+    /// A provider can refuse access for some minutes after giving it. A refusal in that time
+    /// says so instead of that the access may be gone.
+    fn explain(&self, error: impl Into<Error>) -> Error {
+        let age = self
+            .access_since
+            .and_then(|since| Timestamp::now().since(since));
+        match error.into() {
+            Error::AccessDenied if age.is_some_and(|age| age < ACTIVATING_FOR) => {
+                Error::AccessNotActive
+            }
+            other => other,
+        }
     }
 
     fn provisioner(&self) -> Result<Box<dyn Provisioner>> {

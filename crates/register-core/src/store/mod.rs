@@ -4,6 +4,7 @@
 mod blob;
 pub mod keys;
 mod location;
+mod refusal;
 
 use std::sync::Arc;
 use std::{fmt, io};
@@ -20,6 +21,7 @@ use serde::de::DeserializeOwned;
 
 pub use blob::{DOWNLOAD_TEMP_PREFIX, Progress, Transferred, Uploaded};
 pub use location::{Bucket, Credential, RemoteLocation, Secret};
+use refusal::ListingRefused;
 
 /// A register's bucket, scoped to its prefix: every key is relative to it.
 #[derive(Clone)]
@@ -264,23 +266,32 @@ fn remote(key: &Path) -> impl FnOnce(object_store::Error) -> StoreError + '_ {
         }
         object_store::Error::PermissionDenied { .. }
         | object_store::Error::Unauthenticated { .. } => StoreError::PermissionDenied(key.clone()),
+        other if caused_by::<ListingRefused>(&other).is_some() => {
+            StoreError::PermissionDenied(key.clone())
+        }
         other if is_connectivity(&other) => StoreError::Unreachable(other),
         other => StoreError::Storage(other),
     }
 }
 
 fn is_connectivity(error: &object_store::Error) -> bool {
+    caused_by::<HttpError>(error).is_some_and(|http| {
+        matches!(
+            http.kind(),
+            HttpErrorKind::Connect | HttpErrorKind::Timeout | HttpErrorKind::Interrupted
+        )
+    })
+}
+
+fn caused_by<E: std::error::Error + 'static>(error: &object_store::Error) -> Option<&E> {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(current) = source {
-        if let Some(http) = current.downcast_ref::<HttpError>() {
-            return matches!(
-                http.kind(),
-                HttpErrorKind::Connect | HttpErrorKind::Timeout | HttpErrorKind::Interrupted
-            );
+        if let Some(found) = current.downcast_ref() {
+            return Some(found);
         }
         source = current.source();
     }
-    false
+    None
 }
 
 #[cfg(test)]

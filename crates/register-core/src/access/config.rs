@@ -8,6 +8,7 @@ use ulid::Ulid;
 
 use crate::model::{Author, DeviceId, FORMAT_VERSION, RegisterId};
 use crate::store::RemoteLocation;
+use crate::timestamp::Timestamp;
 
 pub const LOCAL_DIR: &str = ".register";
 const CONFIG_FILE: &str = "config.json";
@@ -16,6 +17,8 @@ const DEVICE_FILE: &str = "device";
 /// A config that is not confirmed yet: a register being created, or a member joining again.
 /// Apps that do not know it find no register in the folder.
 const PENDING_FILE: &str = "pending.json";
+/// When this computer was last given access, apart from the config as the device id is.
+const NEW_ACCESS_FILE: &str = "new-access";
 /// Code points HFS+ leaves out when it compares names.
 const HFS_IGNORED: [char; 16] = [
     '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
@@ -189,6 +192,18 @@ pub fn device_in(root: &Path) -> DeviceId {
         Ok(_) => made,
         Err(_) => read().unwrap_or(made),
     }
+}
+
+/// Notes that this computer was just given access to the register in `root`. Only what the app
+/// says about a refusal depends on it, so failing to save it is no failure.
+pub fn note_new_access(root: &Path) {
+    let path = root.join(LOCAL_DIR).join(NEW_ACCESS_FILE);
+    let _ = std::fs::write(path, Timestamp::now().to_string());
+}
+
+pub fn new_access_in(root: &Path) -> Option<Timestamp> {
+    let path = root.join(LOCAL_DIR).join(NEW_ACCESS_FILE);
+    Timestamp::parse(std::fs::read_to_string(path).ok()?.trim())
 }
 
 /// Hiding is cosmetic, so failures are ignored. `attrib` stands in for

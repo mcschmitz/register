@@ -113,6 +113,8 @@ pub enum ActivityUpdate {
     /// Checking a folder, telling others or polling failed; it is tried again later.
     Failed {
         project: Option<ProjectId>,
+        /// The storage refused this member's access.
+        refused: bool,
         reason: String,
     },
 }
@@ -148,7 +150,15 @@ impl ActivityUpdate {
                     })
                     .collect(),
             },
-            Update::Failed { project, reason } => Self::Failed { project, reason },
+            Update::Failed {
+                project,
+                refused,
+                reason,
+            } => Self::Failed {
+                project,
+                refused,
+                reason,
+            },
         }
     }
 }

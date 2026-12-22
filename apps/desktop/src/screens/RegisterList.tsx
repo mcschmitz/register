@@ -10,7 +10,7 @@ import {
 import { useState } from "react";
 import { TopBar } from "../app/TopBar";
 import { href, navigate } from "../app/route";
-import { useAppInfo, useEngine, useLive } from "../engine/context";
+import { isAccessNotActive, useAppInfo, useEngine, useLive } from "../engine/context";
 import type { RegisterEntry, RegisterInfo } from "../engine/registerTypes";
 import { plural, summarizeStorage } from "../format";
 import { StorageText, errorMessage } from "../ui/ui";
@@ -91,6 +91,8 @@ function RegisterCard({ register }: { register: RegisterInfo }) {
               <span className="attention">The online storage refused your owner access</span>
             ) : isMemberAccessRefused(register, projects.error) ? (
               <span className="attention">The online storage refused your access</span>
+            ) : isAccessNotActive(projects.error) ? (
+              "Your access isn’t active yet. Register keeps trying."
             ) : (
               "Can’t reach the online storage right now"
             )

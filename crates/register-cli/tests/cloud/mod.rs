@@ -93,7 +93,7 @@ impl Computer {
     async fn ok(&self, args: &[&str]) -> Value {
         self.run(args, "").await.unwrap_or_else(|error| {
             eprintln!("Command failed: {}", args[0]);
-            if matches!(error, Failure::Engine(Error::AccessDenied)) {
+            if poll::refused(&error) {
                 eprintln!("Storage refused access");
             }
             panic!()
@@ -155,7 +155,7 @@ async fn join_again_takes_a_passphrase_per_invocation() {
     ));
 }
 
-async fn share(owner: &Computer, member: &Computer, amazon: bool) {
+async fn share(owner: &Computer, member: &Computer) {
     let song = owner.folder.join("Song");
     fs::create_dir(&song).unwrap();
     let mine = song.join("take.wav");
@@ -167,7 +167,7 @@ async fn share(owner: &Computer, member: &Computer, amazon: bool) {
         .check(
             "the shared project in the new member's list",
             600,
-            async || poll::projects(member.run(&["list"], "").await, amazon),
+            async || poll::projects(member.run(&["list"], "").await),
         )
         .await;
     member.ok(&["download", "Song"]).await;
@@ -239,8 +239,7 @@ async fn scenario(home: &Path, provider: Arc<dyn Provider>, cloud: Option<(&Owne
         .await;
 
     eprintln!("Sharing and resolving two edits to the same file");
-    let amazon = cloud.is_some() && matches!(credential, Credential::S3AccessKey { .. });
-    share(&owner, &member, amazon).await;
+    share(&owner, &member).await;
     if let Some((setup, _)) = cloud {
         eprintln!("Checking that members cannot read settings or manage access");
         let as_member = Cloud.provisioner(&setup.location, &credential).unwrap();
@@ -276,10 +275,9 @@ async fn scenario(home: &Path, provider: Arc<dyn Provider>, cloud: Option<(&Owne
     eprintln!("Revoking the member");
     owner.ok(&["revoke", &id.to_string()]).await;
     if let Some((setup, _)) = cloud
-        && amazon
+        && matches!(credential, Credential::S3AccessKey { .. })
     {
-        // A new CLI invocation opens a fresh connection. S3 list errors lose their HTTP
-        // status in object_store, so require a specific refusal when reading the register too.
+        // A new CLI invocation opens a fresh connection.
         eventually("Amazon refusing the removed member", 60, async || {
             let files = bucket::store(setup, &credential, "band");
             match files.read_json::<RegisterRecord>(&keys::register()).await {
@@ -289,7 +287,7 @@ async fn scenario(home: &Path, provider: Arc<dyn Provider>, cloud: Option<(&Owne
                 Err(_) => return Check::Failed("unexpected read failure"),
             }
             match member.run(&["list"], "").await {
-                Err(Failure::Engine(Error::AccessDenied | Error::StorageFailed)) => Check::Ready,
+                Err(error) if poll::refused(&error) => Check::Ready,
                 Ok(list) if list["projects"][0]["name"] == "Song" => {
                     Check::Retry("list still allowed")
                 }

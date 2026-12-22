@@ -266,10 +266,12 @@ pub(super) fn update_text(update: &engine::ActivityUpdate) -> String {
         U::Failed {
             project: Some(project),
             reason,
+            ..
         } => format!("{project}: {reason}"),
         U::Failed {
             project: None,
             reason,
+            ..
         } => reason.clone(),
     }
 }

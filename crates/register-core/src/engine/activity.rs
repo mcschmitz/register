@@ -4,7 +4,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
-use super::{Register, Result};
+use super::mode::InBucket;
+use super::{Operation, Register, Result};
 use crate::activity::{self, Control, Settings, Update, Working};
 use crate::maintenance::Maintenance;
 use crate::model::{Author, DeviceId, MemberId, ProjectId};
@@ -24,9 +25,9 @@ pub struct Activity {
 
 /// Who this app works as: the member, in this register folder on this computer.
 #[derive(Clone, Copy, Debug)]
-struct Me {
-    member: MemberId,
-    device: DeviceId,
+pub(super) struct Me {
+    pub member: MemberId,
+    pub device: DeviceId,
 }
 
 impl Me {
@@ -203,19 +204,17 @@ async fn erase_expired(maintenance: &Maintenance, first: Duration) {
 impl Register {
     /// `Settings::default()` suits an app; tests shorten the intervals. The first erase pass
     /// runs after the first poll interval.
-    pub fn monitor(&self, settings: Settings) -> (Monitor, Control) {
+    pub fn monitor(&self, settings: Settings) -> Result<(Monitor, Control)> {
+        let bucket = self.bucket(Operation::FollowActivity)?;
         let first_erase = settings.poll_every;
-        let (inner, control) = activity::Monitor::new(self.versions.clone(), settings);
+        let (inner, control) = activity::Monitor::new(bucket.versions.clone(), settings);
         let monitor = Monitor {
             inner,
-            me: Me {
-                member: self.config.member.id,
-                device: self.versions.device(),
-            },
-            maintenance: self.maintenance.clone(),
+            me: bucket.me(),
+            maintenance: bucket.maintenance.clone(),
             first_erase,
         };
-        (monitor, control)
+        Ok((monitor, control))
     }
 
     /// One version record, as for telling the member about a [`NewerVersion`]: one read.
@@ -225,7 +224,8 @@ impl Register {
         project: ProjectId,
         number: u64,
     ) -> Result<Option<SharedVersion>> {
-        let version = match self.versions.read_version(project, number).await {
+        let bucket = self.bucket(Operation::ViewProjects)?;
+        let version = match bucket.versions.read_version(project, number).await {
             Ok(version) => version,
             Err(VersionsError::ProjectNotFound) => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -243,19 +243,19 @@ impl Register {
     /// The name of a project on this computer, from its local state; no request. `None` when
     /// it is not on this computer. Waits while an operation of this app uses the project.
     pub async fn local_name(&self, project: ProjectId) -> Result<Option<String>> {
-        let copy = self.versions.working_copy(project).await?;
+        let bucket = self.bucket(Operation::ViewProjects)?;
+        let copy = bucket.versions.working_copy(project).await?;
         Ok(copy.checked_out().map(|version| version.name.clone()))
     }
+}
 
+impl InBucket {
     /// Who else is working on which project now.
     pub(super) async fn others_working(&self) -> Result<Vec<ProjectActivity>> {
         let window = Settings::default().window;
         let now = Timestamp::now();
         let read = activity::read(self.versions.store(), now, window).await?;
-        let me = Me {
-            member: self.config.member.id,
-            device: self.versions.device(),
-        };
+        let me = self.me();
         Ok((read.projects.into_iter())
             .map(|(project, working)| ProjectActivity {
                 project,

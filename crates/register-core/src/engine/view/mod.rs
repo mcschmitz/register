@@ -19,8 +19,8 @@ pub use projects::{
     ProjectSummary, StagedContent, UnreadableProject, UnreadableVersion, VersionInfo,
 };
 pub use register::{
-    ErasePreview, InviteDetails, KnownIdentity, Member, ProjectStorage, RegisterInfo, Storage,
-    StorageProvider, StorageSetup, StorageUsage,
+    ErasePreview, InviteDetails, KnownIdentity, Member, ProjectStorage, RegisterInfo,
+    RegisterStorage, Storage, StorageProvider, StorageSetup, StorageUsage,
 };
 
 /// Bytes and files of distinct content among `entries`.

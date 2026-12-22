@@ -24,6 +24,8 @@ pub enum Error {
     SettingsDamaged,
     #[error("this register was made by a newer version of Register")]
     NewerApp,
+    #[error("this is not available for a register in a synced folder")]
+    UnavailableInSyncedFolder,
     #[error("this computer has no access to this register; join it again with an invite code")]
     NotJoined,
     #[error(
@@ -236,6 +238,7 @@ impl From<AccessError> for Error {
             AccessError::Unfinished => Self::Unfinished,
             AccessError::JoinAgainUnfinished => Self::JoinAgainUnfinished,
             AccessError::NewerFormat => Self::NewerApp,
+            AccessError::InSyncedFolder => Self::UnavailableInSyncedFolder,
             AccessError::ConfigInvalid { .. } => Self::SettingsDamaged,
             AccessError::KeychainUnavailable(_) | AccessError::KeychainEntryTooLarge => {
                 Self::PasswordStorageUnavailable

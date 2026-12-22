@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::maintenance;
 use crate::model::{Author, MemberId, ProjectId, RegisterId};
 use crate::store::{Bucket, RemoteLocation};
+use crate::synced::SyncService;
 use crate::timestamp::Timestamp;
 use crate::versions;
 
@@ -90,6 +91,29 @@ impl Storage {
     }
 }
 
+/// Where an open register is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum RegisterStorage {
+    Bucket(Storage),
+    SyncedFolder {
+        service: SyncService,
+        folder: PathBuf,
+    },
+}
+
+impl RegisterStorage {
+    /// Like [`Storage::summary`]; for a synced folder, "Dropbox · " and its path.
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Bucket(storage) => storage.summary(),
+            Self::SyncedFolder { service, folder } => {
+                format!("{} · {}", service.plain_name(), folder.display())
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterInfo {
@@ -98,7 +122,7 @@ pub struct RegisterInfo {
     pub folder: PathBuf,
     pub me: Author,
     pub is_owner: bool,
-    pub storage: Storage,
+    pub storage: RegisterStorage,
 }
 
 /// What an invite code leads to. Holds nothing secret.

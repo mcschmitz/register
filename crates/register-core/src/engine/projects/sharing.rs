@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use super::{engine_choices, holding, modified_at, rules_for, written};
+use crate::engine::mode::InBucket;
 use crate::engine::progress::{OnProgress, Phase, Reporter};
 use crate::engine::view::{
     Applied, BackupInfo, ChangePreview, Conflict, ConflictChoice, FileChange, FileProblem,
     LiveSetInfo, Restored, SharePreview, VersionInfo, totals,
 };
-use crate::engine::{Error, Register, Result};
+use crate::engine::{Error, Operation, Register, Result};
 use crate::model::{FileEntry, ProjectId, RelPath};
 use crate::profile;
 use crate::scan::{Diff, IgnoreRules, diff};
@@ -20,11 +21,12 @@ impl Register {
         project: ProjectId,
         on_progress: OnProgress<'_>,
     ) -> Result<Applied> {
+        let bucket = self.bucket(Operation::Download)?;
         let reporter = Reporter::new(on_progress);
-        let mut copy = self.versions.working_copy(project).await?;
-        let latest = (self.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
-        let version = self.versions.read_version(project, latest).await?;
-        let (_, rules) = holding(&self.root().join(&version.name), &version.files);
+        let mut copy = bucket.versions.working_copy(project).await?;
+        let latest = (bucket.versions.latest(project).await?).ok_or(Error::ProjectNotFound)?;
+        let version = bucket.versions.read_version(project, latest).await?;
+        let (_, rules) = holding(&bucket.root().join(&version.name), &version.files);
         reporter.expect(Phase::Downloading, totals(&version.files));
         let progress = |moved| reporter.transferred(moved);
         let applied = copy.download(&rules, &progress).await?;
@@ -36,7 +38,8 @@ impl Register {
     }
 
     pub async fn preview_share(&self, project: ProjectId) -> Result<SharePreview> {
-        let mut copy = self.versions.working_copy(project).await?;
+        let bucket = self.bucket(Operation::Share)?;
+        let mut copy = bucket.versions.working_copy(project).await?;
         let folder = copy.folder().ok_or(Error::NotDownloaded)?;
         let profile = profile::detect(&folder);
         let rules = profile.ignore_rules();
@@ -68,8 +71,9 @@ impl Register {
         message: &str,
         on_progress: OnProgress<'_>,
     ) -> Result<VersionInfo> {
+        let bucket = self.bucket(Operation::Share)?;
         let reporter = Reporter::new(on_progress);
-        let mut copy = self.versions.working_copy(project).await?;
+        let mut copy = bucket.versions.working_copy(project).await?;
         let rules = downloaded_rules(&copy)?;
         let status = copy.status(&rules).await?;
         let base = (copy.checked_out().ok_or(Error::NotDownloaded)?.files).clone();
@@ -90,14 +94,15 @@ impl Register {
         project: ProjectId,
         choices: &BTreeMap<RelPath, ConflictChoice>,
     ) -> Result<ChangePreview> {
-        let mut copy = self.versions.working_copy(project).await?;
+        let bucket = self.bucket(Operation::Update)?;
+        let mut copy = bucket.versions.working_copy(project).await?;
         let folder = copy.folder().ok_or(Error::NotDownloaded)?;
         let rules = rules_for(&folder);
         let status = copy.status(&rules).await?;
         let plan = copy
             .preview_update(&engine_choices(choices), &rules)
             .await?;
-        let target = self.versions.read_version(project, plan.to).await?;
+        let target = bucket.versions.read_version(project, plan.to).await?;
         let conflicts = (plan.conflicts.iter())
             .map(|conflict| Conflict {
                 path: conflict.path.clone(),
@@ -122,11 +127,12 @@ impl Register {
         choices: &BTreeMap<RelPath, ConflictChoice>,
         on_progress: OnProgress<'_>,
     ) -> Result<Applied> {
+        let bucket = self.bucket(Operation::Update)?;
         let reporter = Reporter::new(on_progress);
-        let mut copy = self.versions.working_copy(project).await?;
+        let mut copy = bucket.versions.working_copy(project).await?;
         let rules = downloaded_rules(&copy)?;
         let base = (copy.checked_out().ok_or(Error::NotDownloaded)?.files).clone();
-        let target = self.versions.read_version(project, to).await?;
+        let target = bucket.versions.read_version(project, to).await?;
         reporter.expect(
             Phase::Downloading,
             new_content(&base, &diff(&base, &target.files)),
@@ -142,8 +148,9 @@ impl Register {
     }
 
     pub async fn preview_restore(&self, project: ProjectId, number: u64) -> Result<ChangePreview> {
-        let mut copy = self.versions.working_copy(project).await?;
-        let rules = self.restore_rules(&copy, number).await?;
+        let bucket = self.bucket(Operation::Restore)?;
+        let mut copy = bucket.versions.working_copy(project).await?;
+        let rules = bucket.restore_rules(&copy, number).await?;
         let local = match copy.folder() {
             Some(_) => copy.status(&rules).await?.changes,
             None => Diff::default(),
@@ -168,9 +175,10 @@ impl Register {
         message: &str,
         on_progress: OnProgress<'_>,
     ) -> Result<Restored> {
+        let bucket = self.bucket(Operation::Restore)?;
         let reporter = Reporter::new(on_progress);
-        let mut copy = self.versions.working_copy(project).await?;
-        let rules = self.restore_rules(&copy, number).await?;
+        let mut copy = bucket.versions.working_copy(project).await?;
+        let rules = bucket.restore_rules(&copy, number).await?;
         let preview = copy.preview_restore(number, &rules).await?;
         reporter.expect(Phase::Downloading, written(&preview.plan));
         let progress = |moved| reporter.transferred(moved);
@@ -179,14 +187,14 @@ impl Register {
         let (version, published) = match restored.outcome {
             RestoreOutcome::Published(version) => (version, true),
             RestoreOutcome::AlreadyLatest => {
-                let latest = self.versions.latest(project).await?;
+                let latest = bucket.versions.latest(project).await?;
                 let latest = latest.ok_or(Error::ProjectNotFound)?;
-                (self.versions.read_version(project, latest).await?, false)
+                (bucket.versions.read_version(project, latest).await?, false)
             }
             RestoreOutcome::SomeonePublishedFirst => return Err(Error::NewerVersionExists),
         };
         Ok(Restored {
-            version: self.version_info(&version).await?,
+            version: bucket.version_info(&version).await?,
             published,
             backup: restored.backup.map(Into::into),
         })
@@ -199,7 +207,8 @@ impl Register {
         project: ProjectId,
         discard_unshared: bool,
     ) -> Result<Option<BackupInfo>> {
-        let mut copy = self.versions.working_copy(project).await?;
+        let bucket = self.bucket(Operation::FreeUpSpace)?;
+        let mut copy = bucket.versions.working_copy(project).await?;
         let rules = downloaded_rules(&copy)?;
         let backup = copy.free_up_space(discard_unshared, &rules).await?;
         Ok(backup.map(Into::into))
@@ -208,16 +217,20 @@ impl Register {
     /// Moves the project to the trash for every member, for as long as the register's setting
     /// says now. Local copies stay until each member frees up the space.
     pub async fn trash(&self, project: ProjectId, message: &str) -> Result<VersionInfo> {
-        let retention = self.maintenance.trash_retention().await?;
-        let outcome = self.versions.trash(project, message, retention).await?;
-        self.published(outcome).await
+        let bucket = self.bucket(Operation::Trash)?;
+        let retention = bucket.maintenance.trash_retention().await?;
+        let outcome = bucket.versions.trash(project, message, retention).await?;
+        bucket.published(outcome).await
     }
 
     pub async fn put_back(&self, project: ProjectId, message: &str) -> Result<VersionInfo> {
-        let outcome = self.versions.bring_back(project, message).await?;
-        self.published(outcome).await
+        let bucket = self.bucket(Operation::Trash)?;
+        let outcome = bucket.versions.bring_back(project, message).await?;
+        bucket.published(outcome).await
     }
+}
 
+impl InBucket {
     async fn published(&self, outcome: PublishOutcome) -> Result<VersionInfo> {
         match outcome {
             PublishOutcome::Published(version) => self.version_info(&version).await,

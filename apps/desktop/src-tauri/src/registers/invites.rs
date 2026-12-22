@@ -212,7 +212,7 @@ impl Registers {
             .join_register(invite.code.expose(), invite.passphrase.as_ref(), &folder)
             .await?;
         self.forget_invite(check_id);
-        Ok(self.add(folder, register))
+        self.add(folder, register)
     }
 
     pub async fn join_again(&self, check_id: u64, folder: &Path) -> Result<RegisterInfo, Problem> {
@@ -224,7 +224,7 @@ impl Registers {
             .join_again(&folder, invite.code.expose(), invite.passphrase.as_ref())
             .await?;
         self.forget_invite(check_id);
-        Ok(self.reopened(&folder, register))
+        self.reopened(&folder, register)
     }
 }
 

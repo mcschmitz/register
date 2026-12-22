@@ -1136,12 +1136,13 @@ or lets one win. So no two computers ever write to the same name. Three rules fo
 later addition to the shared folder has to keep them:
 
 1. **Every file has one writer.** Its path holds an id that the writing computer made up for it.
-2. **Every folder has one maker** (*proposal*). A computer never makes a folder that another one
-   might be making too: Google Drive allows two folders of one name side by side, and the files of
-   one of them would then be somewhere nobody looks. `projects/` and `activity/` are made with the
-   register, a project's folder by the computer that adds the project, a publication's and a
-   device's folder by the computer they are named after. A folder that should be there and is not
-   has not arrived yet, or was removed; it is waited for, never made again.
+2. **Every folder has one maker, and is made with its first file** (*proposal*). A computer never
+   makes a folder that another one might be making too: Google Drive allows two folders of one name
+   side by side, and the files of one of them would then be somewhere nobody looks. The register's
+   folder is made by whoever creates the register, a project's by the computer that adds the
+   project, and a publication's and a device's by the computer they are named after. No empty
+   folder has a meaning, so nothing depends on a service syncing one. A folder that is gone is not
+   made again.
 3. **Nothing is changed after it is written.** Register never overwrites, moves or deletes a file
    in the shared folder. The single exception is a create or a write that fails: the same call
    removes again what it had just made.
@@ -1152,23 +1153,31 @@ later addition to the shared folder has to keep them:
 
 ```
 <shared folder>/
-  register-<register id>.json           the register record, written once, by whoever creates it
-  projects/<project id>/<publication id>/
-    <hash>                              content this publication adds, named by its BLAKE3 hash
-    version.json                        the publication's record, written last
-  activity/<device id>/<project id>-<sequence>-<event id>.json
-  ~<random id>.tmp                      a file being written, next to its final name
+  register-<register id>/               everything that belongs to the register, and nothing else
+    register.json                       the register record, written once, by whoever creates it
+    <project id>/<publication id>/
+      <hash>                            content this publication adds, named by its BLAKE3 hash
+      version.json                      the publication's record, written last
+    device-<device id>/
+      <project id>-<sequence>-<event id>.json
+                                        an activity event
+    ~<random id>.tmp                    a file being written, always next to its final name
 ```
 
+- **The register's folder carries its id**, because two people can create a register in the same
+  shared folder before it has synced. Both then keep a complete register of their own: neither
+  replaces the other, and no file of one is ever inside the other. The person keeps one by removing
+  the other's folder in the file manager; nothing in the kept one refers to it. Whoever had already
+  used the removed one still has the files in their working folder and adds them to the kept one.
 - Ids are ULIDs in upper case, hashes 64 lower-case hex digits, a sequence 8 digits. No name needs
   a character, a letter case or an ending that a service or system treats specially, and no two
   names differ only by case.
 - **Only the exact spelling counts.** An entry that is not spelled exactly so is not read as part
   of the register. Some are reported as possible copies, with name and place, and neither moved nor
-  deleted: ignoring case, a name that starts with `projects` or `activity`, or that starts with
-  `register` and contains `.json`, directly in the shared folder; one that starts with an id in
-  `projects/`; and one that starts with `version` or a hash in a publication's folder. Examples are
-  `version (1).json`, `projects 2` and `register-… (conflicted copy).json`. Anything else people
+  deleted. Ignoring case, these are names that continue differently after `register-<id>` in the
+  shared folder, after `register` in the register's folder, after an id or `device-<id>` there and
+  in a project's folder, and after `version` or a hash in a publication's folder. Examples are
+  `register-… (1)`, `register (conflicted copy).json` and `version (1).json`. Anything else people
   put there is ignored. A service's own placeholder for an exact name is that file, not here yet.
 - Nothing below the shared folder is followed or read through a link, on every component of the
   path, as for a project folder.
@@ -1184,11 +1193,9 @@ later addition to the shared folder has to keep them:
 {"format": 2, "kind": "synced_folder", "id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BN", "name": "Studio"}
 ```
 
-It is valid when it parses, has this format and kind, a name the app accepts, and the id its file
-name has. The id is in the name so that two people who create a register in the same shared
-folder before it has synced both keep theirs: the folder then holds two records, which every app
-sees and refuses, instead of one having silently replaced the other. The record does not name the
-service, so that moving the folder to another service later does not contradict it.
+It is valid when it parses, has this format and kind, a name the app accepts, and the id its folder
+is named after. The record does not name the service, so that moving the folder to another service
+later does not contradict it.
 
 **Format numbers** are shared by both kinds and never reused: 1 is buckets, 2 is synced folders,
 and the next change to either takes the next free number. Each app lists the numbers it reads for
@@ -1260,6 +1267,7 @@ buckets. *Proposal* for what differs:
   "shared_folder": "/Users/alex/Dropbox/Studio",
   "working_folder": "/Users/alex/Music/Studio",
   "member": {"id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BP", "name": "Alex"},
+  "computer": "<64 hex digits>",
   "location": {"provider": "gcs", "bucket": ""}
 }
 ```
@@ -1272,15 +1280,19 @@ buckets. *Proposal* for what differs:
   file before they look at `format`. Without it they call the settings damaged and advise joining
   again with an invite code; with it they say that the register needs a newer version of Register.
   It names no storage that can exist.
-- `member` is made up when creating or opening: a new id with the name the person gives. Names are
-  self-declared, as everywhere.
+- `member` is who the person is in this register: someone already in its history, or someone new
+  with a new id (see [Creating and opening](#creating-and-opening)). Names are self-declared, as
+  everywhere.
+- `computer` is a digest of the register's id and the id the system gives this computer, so that
+  the latter is not written down. It is left out where the system has none to give.
 - `projects/<id>.json` and `adding/<id>.json` keep their names. In a synced register,
   `checked_out` and `publishing` hold a publication record with its digest instead of a bucket
   version.
 - `known/<project id>.json` holds `{format, publications: {<id>: <digest>}}`: every publication
   this computer has read. It is how a version that later goes missing or changes is noticed.
-- `activity.json` holds `{format, next, seen}`: this device's next sequence, and for each other
-  device and project the last sequence seen with the time this computer first saw it.
+- `activity.json` holds `{format, next, last, seen}`: this device's next sequence, the id of the
+  last event it wrote, and for each other device and project the last sequence seen with the time
+  this computer first saw it.
 
 Paths on this computer, which can contain an account's email address, never go into the shared
 folder, and no other computer needs them.
@@ -1288,13 +1300,13 @@ folder, and no other computer needs them.
 **Released versions fail closed.** Register 0.1.0 and 0.3.2, given this `config.json` or
 `pending.json`, refuse to open the folder as made by a newer version (tried with both). The
 register record, too, parses there and is refused for its format wherever it is read as one. An
-older version never looks for `register-<id>.json`, though: started as a trial with the shared
-folder as its `--local-storage`, it would find no register and could put one of its own there.
-Register then refuses the folder, since it holds a second record.
+older version does not look inside `register-<id>/`, though: started as a trial with the shared
+folder as its `--local-storage`, it would find no register and could put one of its own next to
+that folder. That changes nothing in this one. Register reports it like a second register.
 
 ### Creating and opening
 
-Both take a service, a shared folder, a working folder and the person's name; creating also takes
+Both take a service, a shared folder, a working folder and who the person is; creating also takes
 the register's name. Both folders must exist already. Every check runs before the first write, and
 a failure leaves both folders exactly as they were.
 
@@ -1312,6 +1324,7 @@ a failure leaves both folders exactly as they were.
   itself (*proposal*): the service cannot share its top folder.
 - The working folder must not lie inside, or contain, a folder that any known service syncs,
   whichever service the register uses. Otherwise private state would be sent to other computers.
+  See [Places that are synced unnoticed](#places-that-are-synced-unnoticed).
 - Neither may lie inside another register's shared or working folder (*proposal*).
 - The shared folder's path must fit the [path budget](#path-budget).
 - The working folder must hold no register. It may hold project folders, which are then compared as
@@ -1319,35 +1332,88 @@ a failure leaves both folders exactly as they were.
 
 **Creating** needs an empty shared folder: nothing in it but files the system or service puts there
 by itself (`.DS_Store`, `.localized`, `Icon\r`, `desktop.ini`, `Thumbs.db`, `.dropbox`,
-`.dropbox.attr`; *proposal*). It writes `pending.json`, makes `projects/` and `activity/`, writes
-the register record, lists the folder once more to see that its record is the only one, and
-renames `pending.json` to `config.json`. When a step fails, what this call made is removed again in
-reverse: folders only while they are empty, the record only while it holds what was written. When
+`.dropbox.attr`; *proposal*). It writes `pending.json`, makes the register's folder, writes the
+register record in it, lists the shared folder once more to see that this register is the only one,
+and renames `pending.json` to `config.json`. When a step fails, what this call made is removed again
+in reverse: the record only while it holds what was written, the folder only while it is empty. When
 that is not possible, as when the drive went away, or when the app stops half way, `pending.json`
 stays and the folder does not open. Creating again with the same two folders finishes it, and
 accepts in the shared folder only what that creation makes.
 
-**Opening** needs exactly one entry that is, or may be a copy of, a register record, and it must be
-the valid one. It never writes to the shared folder, and on this computer only `config.json`. The
-answers it tells apart:
+**Opening for the first time** needs exactly one register in the shared folder, with a valid record
+and no possible copy of its folder or record. It never writes to the shared folder, and on this
+computer only `config.json`. The answers it tells apart:
 
 | Found | Answer |
 | --- | --- |
 | Nothing | No register here, or it has not arrived yet |
-| A record that is empty, cut off or not downloaded | It has not arrived yet; try again later |
-| Records with different ids | Two registers in one folder; the person decides which to keep |
-| A record and a possible copy of it | Named; the person removes the copy |
+| A register's folder whose record is missing, empty, cut off or not downloaded | It has not arrived yet; try again later |
+| Folders of two registers, or one next to a `register.json` of an older version | Two registers in one folder; the person decides which to keep |
+| A possible copy of the folder or the record | Named; the person removes the copy |
 | A record of a higher format | Made by a newer version |
 
-**Opening it again**, each time the app starts, repeats all checks against the saved paths. It
-never creates anything in either folder:
+**Who the person is** (*proposal*). Before opening, the app shows the register's name and the people
+in the part of its history that has arrived, each with how many versions they shared and the name
+and time of the latest, as when an owner opens their register on another computer. The person
+chooses themselves, so that earlier versions stay theirs and activity says "your other computer", or
+someone new. The list says that more may still arrive, and can be read again. The choice must be in
+the list when it is read again on opening. It decides names and activity only: authors are
+self-declared, and choosing one gives nobody any right. Until versions can be published there is
+no history, so everyone is new.
 
-- The shared folder is missing: it is unavailable, as when the service is not running.
-- It is there without the record, or with a record of another id: refused. A folder that vanished
-  or was replaced is never taken for a new, empty register.
-- The working folder is not where the config says, as after it was moved or copied to another
-  computer: refused, until the person confirms both folders again. That confirmation comes with the
-  window (*proposal*); it repeats the checks of opening and changes only the two paths.
+**Opening it again**, each time the app starts, repeats the checks of the two folders against the
+saved paths and reads the record in the folder of the saved id. It never creates anything in either
+folder:
+
+- The shared folder is missing: the register is unavailable, as when the service is not running.
+- The shared folder is there, but the register's folder or its record is missing, not valid or of
+  another id: refused. A folder that vanished or was replaced is never taken for a new, empty
+  register.
+- Everything is as saved, and there is also another register, or a possible copy of the folder or
+  the record: the register opens and works, with a warning that names them. Once this computer
+  knows which register is its own, a stray file or somebody else's mistake cannot lock anyone out.
+- The working folder is not where the config says, or the computer is not the one it names: refused
+  until the person confirms both folders.
+
+**Confirming the folders** (*proposal*) is for a working folder that was moved, or that a restored
+backup or a new computer's migration copied. It repeats the checks of first opening except that
+the working folder holds this register's config, and requires the saved register id. It then saves
+the paths and the computer, **makes a new device id**, and gives up what was under way: a
+publication whose record is not complete in the shared folder is dropped from the local state, and
+an unfinished add starts over as a new project. Files in the working folder and Backups stay. So
+of two computers that hold the same copy, the one that was asked to confirm goes on under an
+identity of its own. That dialog comes with the window.
+
+A copy that brings the computer's own id along, as a system image on different hardware can on
+Windows, is not noticed by that. A second sign catches it: a device's folder has one writer, so an
+event there with a sequence this computer has not written yet, or its last sequence under another
+event id, means that somebody else uses the same device id. This computer then takes a new one and
+gives up what was under way in the same way, without asking. Until that is noticed, both can at
+worst finish the same publication. They have the same complete record from the local state and take
+content only if it matches it, so both write identical files under the same names. A service may
+keep one of them, or of their folders, as a possible copy, which brings the warning above.
+
+### Places that are synced unnoticed
+
+A path does not always show that a folder is synced. The working folder is therefore checked against
+everything the known services sync, not only their main folder:
+
+| Place | Where | Status |
+| --- | --- | --- |
+| iCloud Drive's Desktop & Documents setting | It moves both folders into iCloud Drive; they are still reached as `~/Desktop` and `~/Documents` | Extract for the move, [Desktop and Documents](https://support.apple.com/en-us/109344); how a program can tell is unverified |
+| OneDrive's folder backup | Desktop, Documents and Pictures are redirected into the OneDrive folder | Unverified, forum answers |
+| Other folders added to Google Drive | Kept in place and mirrored | Read, [streaming and mirroring](https://support.google.com/drive/answer/13401938); how a program can tell is unverified |
+| Dropbox Backup | Kept in place and copied to Dropbox, not to other computers | Extract, [Dropbox Backup](https://help.dropbox.com/organize/dropbox-backup-faq) |
+
+OneDrive is a known service for this check only: no register can be kept there. Copying to a service
+without passing it on to other computers, as Dropbox Backup does, is a backup and is allowed.
+
+When it cannot be determined whether a system or service syncs Desktop, Documents or Pictures, the
+working folder must not lie in one of them, nor contain one (*proposal*). The person is told that
+Register cannot tell whether this folder is synced to other computers, that its private files must
+not be, and to choose a folder elsewhere, such as in their Music folder or directly in their home
+folder. A sync program Register does not know cannot be noticed; the screen that shows both folders
+says so.
 
 ### Publishing
 
@@ -1398,6 +1464,26 @@ may still be used to fill the working folder.
 
 Updating then follows the rules for buckets: everything is staged and verified first, then files
 are moved. Displaced files always stay in Backups.
+
+### When something never comes back
+
+Files can be gone for good, for example when a person leaves and their account goes with them.
+
+- **Only content is gone; every record is there.** The history is complete, so nothing is hidden and
+  the project is not blocked. Whoever has the latest version on their computer can go on saving:
+  content whose source cannot be verified is added again. Older versions stay listed as lacking
+  files.
+- **A record is gone or changed, or nobody can get the latest version any more.** Saving in that
+  project is blocked, since a competing version could be hidden. The way out is to **continue as a
+  new project** (*proposal*): the project's local record is removed, and the same folder is added
+  with a new id, starting at version 1 with the files as they are now. Nothing in the working folder
+  or in Backups is moved, changed or deleted by it. The dialog says that the old history does not
+  carry over, and that one person should do it.
+- Everybody else compares their folder with the new project, as someone who joins with a copy they
+  already had, and chooses for each file that differs.
+- The old project stays in the list, marked as incomplete. Its versions that are verified can still
+  be opened as a copy. If the missing files do come back, it works again; the new project remains a
+  project of its own.
 
 ### Competing versions
 
@@ -1467,7 +1553,7 @@ Each service implements one interface; tests use a stand-in that works on tempor
 
 | Operation | Answers |
 | --- | --- |
-| Find roots | The folders this service syncs on this computer |
+| Find roots | Every folder this service syncs on this computer, including system folders and folders added to it, or that it cannot tell |
 | Look at a file | Here, only online, or unknown, without downloading it |
 | Get content | The file's content, downloading it if needed; can be cancelled; fails cleanly offline |
 | Recognise trouble | Possible copies, view-only access, a stopped or full service, as far as it shows on disk |
@@ -1485,21 +1571,24 @@ Every name below the shared folder has a fixed longest length, so each computer 
 whether everything will fit:
 
 ```
-projects/<26>/<26>/<64>                         127 characters, the longest
-activity/<26>/<26>-<8>-<26>.json                103
+register-<26>/<26>/<26>/<64>                    154 characters, the longest
+register-<26>/device-<26>/<26>-<8>-<26>.json    137
 ```
 
-Together with the separator before it, 128 characters. A later kind of file must not be longer
-without a new format number. Lengths are counted in UTF-16 units, since Windows counts so and
-Dropbox counts some characters double, and without the `\\?\` prefix. The macOS limit is in bytes
-and applies to Dropbox there as well.
+Together with the separator before it, 155 characters. Keeping each register in a folder of its own
+costs 36 of them; leaving out a level above the projects won 9 back. A later kind of file must not
+be longer without a new format number. Lengths are counted in UTF-16 units, since Windows counts so
+and Dropbox counts some characters double, and without the `\\?\` prefix. The macOS limit is in
+bytes and applies to Dropbox there as well.
 
 | | Longest whole path | Longest shared folder path |
 | --- | --- | --- |
-| Dropbox | 259 | 131 |
-| Google Drive, Windows | 259 | 131 |
-| iCloud Drive, Windows | 250 | 122 |
-| Google Drive and iCloud Drive, macOS | 1023 bytes | 895 bytes |
+| Dropbox | 259 | 104 |
+| Google Drive, Windows | 259 | 104 |
+| iCloud Drive, Windows | 250 | 95 |
+| Google Drive and iCloud Drive, macOS | 1023 bytes | 868 bytes |
+
+For comparison, `C:\Users\alexandra.schmidt\iCloudDrive\Music\Register\Studio` has 60 characters.
 
 A shared folder that is exactly at the limit is accepted, one character more is refused before
 anything is written, with the number of characters to save. People's paths differ, so a folder that
@@ -1543,7 +1632,6 @@ real account.
 | iCloud Drive | Whether an item is in the cloud can be asked for each item | Read, [ubiquitousItemIsUploaded](https://developer.apple.com/documentation/foundation/urlresourcevalues/ubiquitousitemisuploaded) |
 | iCloud Drive | People can be given view-only or editing access; copies they made stay with them | Extract, [sharing](https://support.apple.com/guide/mac-help/share-and-collaborate-on-files-and-folders-mchl91854a7a/mac) |
 | iCloud Drive | Where its folder is on macOS and Windows; which temporary names it leaves out | Unverified |
-| All three | Empty folders are synced, which `projects/` and `activity/` rely on | Unverified |
 | All three | A file renamed right after it was written arrives under its final name only | Unverified; the leftover would be ignored |
 | macOS | A file without local content has the flag `SF_DATALESS`; opening it downloads it, and even asking about a file downloads the folders above it. A thread can switch that off and gets an error instead | Read, [TN3150](https://developer.apple.com/documentation/technotes/tn3150-getting-ready-for-data-less-files) |
 | macOS | A path holds at most 1,023 bytes | Unverified, from the system's headers |
@@ -1577,7 +1665,7 @@ The [invariants](#safety-invariants) keep their wording for buckets. For synced 
 > which Register cannot prevent. The service alone decides whether deleted or replaced files can be
 > recovered, by whom and for how long: Register promises no recovery period. There may be no record
 > of who changed a file. Register notices when a version it knows is missing or changed, says so and
-> makes no further changes to that project; it cannot bring the version back.
+> makes no further changes to that project while it is; it cannot bring the version back.
 
 What is given up is the promise of at least 7 days to undo a deletion, and the requirement of a
 record of who did it. What becomes stricter is that apps delete none of the register's content.
@@ -1613,11 +1701,13 @@ person's computer never go into the shared folder.
 | What does sharing wait for? | For the local files to be complete; delivery is a separate statement | Decided |
 | Online-only files? | Never read by a refresh; fetched on request; hash decides | Decided |
 | What protects the folder from people? | Nothing in Register; it notices and stops | Needs sign-off |
-| Names and lengths? | Fixed ASCII names of at most 127 characters | Proposal |
+| Names and lengths? | Fixed ASCII names of at most 154 characters | Proposal |
 | Which clock? | None. Trash never expires; activity is measured by sender and receiver | Decided |
 | Poll or watch? | Both | Decided |
 | Content on disk twice? | Yes, with the service's online-only setting as the remedy | Decided |
 | Members? | Authors and activity only | Decided |
+| One person on two computers? | They choose themselves from the history | Proposal |
+| Files that never come back? | Continue as a new project | Proposal |
 | One design for three services? | Yes, with a small interface for each | Decided |
 | Existing bucket registers? | Not converted | Decided |
 

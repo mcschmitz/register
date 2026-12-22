@@ -354,7 +354,8 @@ On purpose or by accident, for example by tidying up.
   - Read every project and its whole history.
   - Delete, move, rename or change any file, or the whole folder. The service passes that on to
     everyone.
-  - Add versions under another person's name, as in a bucket.
+  - Add versions under another person's name, as in a bucket, or choose that person when opening the
+    register. Names are what each app says they are.
   - Publish hostile files (see [A hostile project](#a-hostile-project)).
   - Put links or thousands of files there.
 - **Prevents:**
@@ -367,7 +368,10 @@ On purpose or by accident, for example by tidying up.
     nothing in it changes a working folder by itself.
 - **Limits:**
   - A computer that notices a known version missing or changed says so and makes no changes to
-    that project.
+    that project while it is.
+  - A second register, a copy or a stray file in the shared folder brings a warning. It does not
+    close the register for people who already have it open; only someone opening it for the first
+    time has to wait until the folder is tidied.
   - Files already in people's working folders and backups stay there.
 - **Not covered:**
   - Register cannot bring back what was deleted or changed. That takes the service's trash or
@@ -376,7 +380,9 @@ On purpose or by accident, for example by tidying up.
     whole history for a computer that has none yet, is not noticed there. There are no signatures.
   - Content that no computer has verified and nobody keeps elsewhere is gone with the folder.
 - **Afterwards:** remove them in the service, restore the files there, and wait until Register
-  shows the project as complete again.
+  shows the project as complete again. If the files are gone for good, one person
+  [continues as a new project](architecture.md#when-something-never-comes-back) from the files on
+  their computer. That loses the old history, but nothing in anyone's working folder or backups.
 
 ### Someone who leaves or is removed
 
@@ -384,7 +390,9 @@ They keep what their computer already has: their working folder and backups for 
 depending on the service a copy of the shared folder. Removing them stops new versions from
 reaching them; it does not take anything back. On Google Drive each file may belong to the account
 that uploaded it, so what a person who leaves had shared could go with their account. That is not
-verified yet, and has to be before Google Drive is offered.
+verified yet, and has to be before Google Drive is offered. If only files are gone, whoever has the
+latest version can go on sharing. If records are gone too, the way out is to continue as a new
+project, as above.
 
 ### The service
 
@@ -401,7 +409,12 @@ verified yet, and has to be before Google Drive is offered.
   everyone, without having to find a key.
 - `.register/` must never be synced itself: it holds this computer's own state and backups of files
   the person did not share. Register refuses a working folder inside, around or linked into any
-  synced folder it knows. It cannot recognise every sync program there is.
+  synced folder it knows, also of OneDrive. Desktop and Documents can be synced without their path
+  showing it; where Register cannot tell, it refuses a working folder there. It cannot recognise
+  every sync program there is.
+- A working folder copied to another computer, as by a migration or a restored backup, would make
+  two computers act as one. Register notices another path or another computer and asks to confirm
+  the folders, and a second writer under its own device id. Either way it goes on under a new id.
 - The saved settings hold the paths of both folders. A path can contain an account's email address,
   so paths never go into the shared folder.
 - Someone who can change the saved settings can point the register at another folder. Register then

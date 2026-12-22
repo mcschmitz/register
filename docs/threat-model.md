@@ -312,6 +312,119 @@ managing members. They cannot make another owner key.
    [recover deleted files](../setup/amazon/README.md#deleted-and-replaced-files) if needed.
 3. Add your other trusted computers again, choosing to keep the access you just made.
 
+## Planned: registers in a synced folder
+
+**This section describes a plan. None of it is built, and no released version offers it.** It
+covers registers kept in a folder that Dropbox, Google Drive or iCloud Drive syncs, as planned in
+[the architecture](architecture.md#planned-registers-in-a-synced-folder). Everything else on this
+page is about buckets and does not change.
+
+**The recovery and audit part below is weaker than for buckets. The owner has not signed it off
+yet; nothing is built before that.**
+
+### What is different
+
+- **There are no keys.** Nothing Register stores or sends gives access to the folder. Access is a
+  matter of accounts at the service: whoever the folder is shared with has it, and whoever takes
+  over one of their accounts has it too. There is no invite code or setup code to leak.
+- **No one is the owner in Register.** Everyone who can write to the folder can do the same things.
+  Sharing it, removing someone and leaving happen in the service.
+- **Register cannot protect the folder.** Every person can open it in the file manager, and every
+  program they run can write to it. A bucket at least takes a key.
+
+### What you give up compared with a bucket
+
+| | Bucket | Synced folder |
+| --- | --- | --- |
+| Undoing a deletion | At least 7 days, which Register's setup turns on | Whatever the service and your plan offer, often 30 days. Emptying the service's trash can end it at once |
+| Undoing a replaced file | The same 7 days | The service's own rules, which can differ from those for deleted files |
+| Who did it | On Google Cloud, a log names the key for 30 days. Not on Amazon | Only what the service shows, which may be nothing |
+| A second person sharing at once | Refused by the storage | Both versions are kept and have to be compared |
+| Knowing that others can get it | Certain once shared | Often unknown |
+
+What Register does not do itself is the other side: in this mode no app erases a project, empties
+the trash, or deletes backups. The risk is people, other programs and the service, not Register's
+own cleaning up.
+
+### Someone with access to the shared folder
+
+On purpose or by accident, for example by tidying up.
+
+- **They can:**
+  - Read every project and its whole history.
+  - Delete, move, rename or change any file, or the whole folder. The service passes that on to
+    everyone.
+  - Add versions under another person's name, as in a bucket, or choose that person when opening the
+    register. Names are what each app says they are.
+  - Publish hostile files (see [A hostile project](#a-hostile-project)).
+  - Put links or thousands of files there.
+- **Prevents:**
+  - Every record and file is checked as for a bucket, and content is used only once all of it
+    matches its hash.
+  - Each version names the ones before it with a hash of their records. Changing an old version
+    makes it differ from what the later ones name and from what each computer remembers.
+  - Links in the shared folder are not followed.
+  - A folder that was emptied, replaced or removed is never taken for a new register, and
+    nothing in it changes a working folder by itself.
+- **Limits:**
+  - A computer that notices a known version missing or changed says so and makes no changes to
+    that project while it is.
+  - A second register, a copy or a stray file in the shared folder brings a warning. It does not
+    close the register for people who already have it open; only someone opening it for the first
+    time has to wait until the folder is tidied.
+  - Files already in people's working folders and backups stay there.
+- **Not covered:**
+  - Register cannot bring back what was deleted or changed. That takes the service's trash or
+    earlier versions, within its time limit.
+  - Someone who changes the latest version before any computer has read it, or who rewrites a
+    whole history for a computer that has none yet, is not noticed there. There are no signatures.
+  - Content that no computer has verified and nobody keeps elsewhere is gone with the folder.
+- **Afterwards:** remove them in the service, restore the files there, and wait until Register
+  shows the project as complete again. If the files are gone for good, one person
+  [continues as a new project](architecture.md#when-something-never-comes-back) from the files on
+  their computer. That loses the old history, but nothing in anyone's working folder or backups.
+
+### Someone who leaves or is removed
+
+They keep what their computer already has: their working folder and backups for certain, and
+depending on the service a copy of the shared folder. Removing them stops new versions from
+reaching them; it does not take anything back. On Google Drive each file may belong to the account
+that uploaded it, so what a person who leaves had shared could go with their account. That is not
+verified yet, and has to be before Google Drive is offered. If only files are gone, whoever has the
+latest version can go on sharing. If records are gone too, the way out is to continue as a new
+project, as above.
+
+### The service
+
+- It can read everything: files are not encrypted before they reach it, as with a bucket.
+- It decides what is synced, when, and what it does with two files of one name. Every file has one
+  writer and a name of its own, so that this can delay versions but not mix them up.
+- It can remove the local content of files, keep an upload waiting or stop entirely, for example
+  when the account is full. **"Saved on this computer" is not "safe with others".** Register says
+  which of the two it knows, and never deletes a local copy because it assumes the other.
+
+### A computer that has the register
+
+- Malware running as the user can do what the user can: here that includes the shared folder, for
+  everyone, without having to find a key.
+- `.register/` must never be synced itself: it holds this computer's own state and backups of files
+  the person did not share. Register refuses a working folder inside, around or linked into any
+  synced folder it knows, also of OneDrive. Desktop and Documents can be synced without their path
+  showing it; where Register cannot tell, it refuses a working folder there. It cannot recognise
+  every sync program there is.
+- A working folder copied to another computer, as by a migration or a restored backup, would make
+  two computers act as one. Register notices another path or another computer and asks to confirm
+  the folders, and a second writer under its own device id. Either way it goes on under a new id.
+- The saved settings hold the paths of both folders. A path can contain an account's email address,
+  so paths never go into the shared folder.
+- Someone who can change the saved settings can point the register at another folder. Register then
+  finds another register's record, or none, and refuses it.
+
+### Earlier versions of Register
+
+They refuse such a register as made by a newer version, and find no storage in its settings that
+they could reach.
+
 ## Decisions on items left open earlier
 
 | Item | Decision |

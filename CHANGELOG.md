@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html);
   Before, it only said that the storage didn't finish the request.
 - Right after you join or replace owner access, Register now says that your access isn't active
   yet and keeps trying by itself. The online storage can take some minutes to let you in.
+- If the online storage doesn't accept a new invite code yet, joining now says to wait a minute
+  and try again. Before, it suggested that the owner had removed your access.
 
 ## [0.3.2] - 2026-12-18
 

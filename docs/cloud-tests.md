@@ -89,7 +89,8 @@ The test uses the app's three requests and bounded retries for throttling. It st
 any permission remains unconfirmed.
 
 Amazon must list this owner computer. Within a minute of removal, a new CLI listing must
-be refused and a fresh connection must be denied a read of the register. An existing connection can continue to read for longer.
+be refused and a fresh connection must be denied a read of the register. An existing
+connection can continue to read for longer.
 On Google, an existing token can outlive removal. The test checks that the account disappears
 from the service account list and Google stops publishing that key's
 [public certificate](https://docs.cloud.google.com/iam/docs/keys-create-delete).

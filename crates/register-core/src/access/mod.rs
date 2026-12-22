@@ -86,6 +86,7 @@ pub async fn join(
         Err(StoreError::InvalidJson { .. } | StoreError::TooLarge(_)) => {
             return Err(AccessError::WrongRegister);
         }
+        Err(StoreError::PermissionDenied(_)) => return Err(AccessError::InviteRefused),
         Err(e) => return Err(e.into()),
     };
     if record.id != invite.register {

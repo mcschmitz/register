@@ -69,7 +69,7 @@ pub(super) fn join(result: Result<Value, Failure>) -> Check {
     match result {
         Ok(info) if info["isOwner"] == false && info["me"]["name"] == "Alex" => Check::Ready,
         Ok(_) => Check::Failed("unexpected join result"),
-        Err(Failure::Engine(Error::AccessDenied)) => Check::Retry("access denied"),
+        Err(Failure::Engine(Error::InviteRefused)) => Check::Retry("invite refused"),
         Err(error) => Check::command_error(error),
     }
 }
@@ -112,7 +112,7 @@ pub(super) fn members(result: Result<Value, Failure>, id: MemberId, present: boo
 #[tokio::test(start_paused = true)]
 async fn join_retries_until_the_new_member_has_access() {
     let mut replies = [
-        Err(Failure::Engine(Error::AccessDenied)),
+        Err(Failure::Engine(Error::InviteRefused)),
         Ok(serde_json::json!({"isOwner": false, "me": {"name": "Alex"}})),
     ]
     .into_iter();

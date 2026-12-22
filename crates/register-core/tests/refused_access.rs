@@ -1,6 +1,7 @@
 //! What a member is told when the storage refuses their access.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -102,8 +103,8 @@ impl Provider for Storage {
     }
 }
 
-/// Alex's engine and folder, just after they joined storage that now refuses them.
-async fn just_joined(home: &std::path::Path) -> (Engine, std::path::PathBuf) {
+/// The storage of a register, with Alex's engine, folder and invite code to it.
+async fn invited(home: &Path) -> (Arc<Storage>, Engine, PathBuf, InviteCode) {
     let storage = Arc::new(Storage {
         folder: local::Folder(home.join("storage")),
         refuses: false.into(),
@@ -120,11 +121,28 @@ async fn just_joined(home: &std::path::Path) -> (Engine, std::path::PathBuf) {
         .unwrap();
     let code = register.invite("Alex", None).await.unwrap();
     let (alex, folder) = on("alex");
+    (storage, alex, folder, code)
+}
+
+/// Alex's engine and folder, just after they joined storage that now refuses them.
+async fn just_joined(home: &Path) -> (Engine, PathBuf) {
+    let (storage, alex, folder, code) = invited(home).await;
     (alex.join_register(code.expose(), None, &folder))
         .await
         .unwrap();
     storage.refuses.store(true, Ordering::SeqCst);
     (alex, folder)
+}
+
+#[tokio::test]
+async fn joining_with_a_code_the_storage_refuses_blames_the_code() {
+    let home = tempfile::tempdir().unwrap();
+    let (storage, alex, folder, code) = invited(home.path()).await;
+    storage.refuses.store(true, Ordering::SeqCst);
+
+    let result = alex.join_register(code.expose(), None, &folder).await;
+
+    assert!(matches!(result.err(), Some(Error::InviteRefused)));
 }
 
 #[tokio::test]

@@ -281,7 +281,7 @@ impl Registers {
             .map(ToString::to_string)
             .collect();
         Ok(OwnerAccessReplaced {
-            register: self.add(folder, opened.register),
+            register: self.add(folder, opened.register)?,
             storage_problems,
             members_confirmed,
         })
@@ -335,7 +335,7 @@ impl Registers {
         let replaced = self.engine.replace_owner_access(&folder, &setup).await?;
         self.forget_setup_code(id);
         let members_confirmed = replaced.member_rights == MemberRights::Confirmed;
-        let info = self.reopened(&folder, replaced.register);
+        let info = self.reopened(&folder, replaced.register)?;
         Ok(OwnerAccessReplaced {
             register: info,
             members_confirmed,
@@ -369,7 +369,7 @@ impl Registers {
         if trash_retention != TrashRetention::DEFAULT {
             let _ = register.set_trash_retention(trash_retention).await;
         }
-        Ok(self.add(folder, register))
+        self.add(folder, register)
     }
 
     /// For the owner: who has access besides them.

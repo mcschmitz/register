@@ -6,6 +6,7 @@ mod activity;
 mod error;
 pub mod local;
 mod maintenance;
+mod mode;
 mod progress;
 mod projects;
 mod view;
@@ -19,14 +20,15 @@ pub use activity::{
     Activity, ActivityUpdate, LatestVersion, Monitor, NewerVersion, ProjectActivity, SharedVersion,
 };
 pub use error::{Error, Result};
+pub use mode::{Operation, StorageMode};
 pub use progress::{OnProgress, Phase, Progress};
 pub use view::{
     AbsentAnswer, AbsentFiles, AddingProject, Applied, BackupInfo, ChangeCounts, ChangePreview,
     ComparedFile, Conflict, ConflictChoice, ErasePreview, FileChange, FileChangeKind, FileProblem,
     FolderComparison, InviteDetails, KnownIdentity, LiveSetInfo, Member, NewFolder, ProblemReason,
     ProjectDetail, ProjectList, ProjectStatus, ProjectStorage, ProjectSummary, RegisterInfo,
-    Restored, Settled, SharePreview, StagedContent, Storage, StorageProvider, StorageSetup,
-    StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
+    RegisterStorage, Restored, Settled, SharePreview, StagedContent, Storage, StorageProvider,
+    StorageSetup, StorageUsage, UnreadableProject, UnreadableVersion, VersionInfo,
 };
 
 pub use crate::access::{InviteCode, InviteError, Keychain, MemoryKeychain, OsKeychain};
@@ -38,13 +40,15 @@ pub use crate::provision::{
     OwnerDevice, OwnerDevices, OwnerSetup, Provisioner, SetupCodeError,
 };
 pub use crate::store::{Credential, RemoteLocation, RemoteStore, Secret};
+pub use crate::synced::SyncService;
 pub use crate::timestamp::Timestamp;
 
-use crate::access::{self, RegisterConfig, Role};
+use crate::access::{self, LocalConfig, RegisterConfig, Role};
 use crate::maintenance::Maintenance;
 use crate::provision::{self, ProvisionError, amazon, google};
 use crate::store::{Bucket, StoreError};
 use crate::versions;
+use mode::{InBucket, Mode};
 
 /// Reaches a register's storage and, for the owner, the account at the storage provider.
 /// [`Cloud`] is the real one; tests substitute local folders and fakes.
@@ -165,9 +169,9 @@ fn owner_access_steps_at(
 
 /// The register in `folder`, also while its setup is pending. Changes nothing and needs no access.
 pub fn register_in(folder: &Path) -> Result<RegisterId> {
-    match RegisterConfig::load_pending(folder)? {
-        Some(pending) => Ok(pending.register),
-        None => Ok(RegisterConfig::load(folder)?.register),
+    match LocalConfig::load_pending(folder)? {
+        Some(pending) => Ok(pending.register()),
+        None => Ok(LocalConfig::load(folder)?.register()),
     }
 }
 
@@ -220,19 +224,34 @@ impl Engine {
     /// Opens a register folder this computer created or joined. Fails with
     /// [`Error::NotJoined`] when the keychain has no access for it, and with
     /// [`Error::Unfinished`] or [`Error::JoinAgainUnfinished`] while a config is pending.
+    /// The kind of storage is decided first: a register in a synced folder never touches the
+    /// keychain, a storage provider or anything that erases.
     pub fn open(&self, folder: &Path) -> Result<Register> {
-        let config = RegisterConfig::load(folder)?;
+        let config = match LocalConfig::load(folder)? {
+            LocalConfig::Bucket(config) => config,
+            LocalConfig::SyncedFolder(config) => {
+                return Ok(self.register(folder, Mode::SyncedFolder(Box::new(config))));
+            }
+        };
         let credential = self.credential(&config)?;
         let store = self.provider.store(&config.location, &credential)?;
         let versions = versions::Register::new(folder, store, config.member.clone())
             .with_device(access::device_in(folder));
-        Ok(Register {
+        let bucket = InBucket {
             maintenance: Arc::new(Maintenance::new(versions.clone())),
             versions,
             config,
+        };
+        Ok(self.register(folder, Mode::Bucket(Box::new(bucket))))
+    }
+
+    fn register(&self, folder: &Path, mode: Mode) -> Register {
+        Register {
+            root: folder.to_path_buf(),
+            mode,
             engine: self.clone(),
             comparing: Arc::default(),
-        })
+        }
     }
 
     /// Makes `folder` a new register in the storage a setup code describes, owned by this
@@ -438,9 +457,8 @@ impl Engine {
 /// An open register folder, as used by the member this computer acts as.
 #[derive(Clone)]
 pub struct Register {
-    config: RegisterConfig,
-    versions: versions::Register,
-    maintenance: Arc<Maintenance>,
+    root: PathBuf,
+    mode: Mode,
     engine: Engine,
     /// Set to stop the comparison of a project's folder that is running.
     comparing: Arc<Mutex<HashMap<ProjectId, Arc<AtomicBool>>>>,
@@ -448,18 +466,32 @@ pub struct Register {
 
 impl Register {
     pub fn info(&self) -> RegisterInfo {
-        RegisterInfo {
-            id: self.config.register,
-            name: self.config.name.clone(),
-            folder: self.root().to_path_buf(),
-            me: self.config.member.clone(),
-            is_owner: self.config.role == Role::Owner,
-            storage: Storage::of(&self.config.location),
+        let folder = self.root.clone();
+        match &self.mode {
+            Mode::Bucket(bucket) => RegisterInfo {
+                id: bucket.config.register,
+                name: bucket.config.name.clone(),
+                folder,
+                me: bucket.config.member.clone(),
+                is_owner: bucket.config.role == Role::Owner,
+                storage: RegisterStorage::Bucket(Storage::of(&bucket.config.location)),
+            },
+            Mode::SyncedFolder(config) => RegisterInfo {
+                id: config.register,
+                name: config.name.clone(),
+                folder,
+                me: config.member.clone(),
+                is_owner: false,
+                storage: RegisterStorage::SyncedFolder {
+                    service: config.service,
+                    folder: config.shared_folder.clone(),
+                },
+            },
         }
     }
 
     pub fn root(&self) -> &Path {
-        self.versions.root()
+        &self.root
     }
 
     /// Where backups go, to show in the file manager.
@@ -481,8 +513,9 @@ impl Register {
         name: &str,
         passphrase: Option<&Secret>,
     ) -> Result<(MemberId, InviteCode)> {
-        let provisioner = self.provisioner()?;
-        let invite = provision::invite(&self.config, name, &*provisioner).await?;
+        let bucket = self.bucket(Operation::ManageMembers)?;
+        let provisioner = self.provisioner(bucket)?;
+        let invite = provision::invite(&bucket.config, name, &*provisioner).await?;
         let member = invite.member.id;
         match invite.encode(passphrase) {
             Ok(code) => Ok((member, code)),
@@ -495,7 +528,8 @@ impl Register {
 
     /// For the owner: the members who have access.
     pub async fn members(&self) -> Result<Vec<Member>> {
-        let members = self.provisioner()?.members().await?;
+        let bucket = self.bucket(Operation::ManageMembers)?;
+        let members = self.provisioner(bucket)?.members().await?;
         Ok(members
             .into_iter()
             .map(|access| Member {
@@ -507,30 +541,31 @@ impl Register {
 
     /// For the owner: deletes a member's access at the provider.
     pub async fn revoke(&self, member: MemberId) -> Result<()> {
-        Ok(self.provisioner()?.revoke(member).await?)
+        let bucket = self.bucket(Operation::ManageMembers)?;
+        Ok(self.provisioner(bucket)?.revoke(member).await?)
     }
 
     /// For the owner: the computers with owner access, this one marked.
     pub async fn owner_devices(&self) -> Result<OwnerDevices> {
-        Ok(self.provisioner()?.owner_devices().await?)
+        let bucket = self.bucket(Operation::ManageOwnerAccess)?;
+        Ok(self.provisioner(bucket)?.owner_devices().await?)
     }
 
     /// For the owner: ends the owner access of one of [`Self::owner_devices`]. Ending this
     /// computer's also forgets it here, so the register no longer opens on this computer until
     /// it gets owner access again.
     pub async fn end_owner_device(&self, device: &str) -> Result<Ended> {
-        let ended = self.provisioner()?.end_owner_device(device).await?;
+        let bucket = self.bucket(Operation::ManageOwnerAccess)?;
+        let ended = (self.provisioner(bucket)?.end_owner_device(device)).await?;
         if ended == Ended::ThisComputer {
-            self.engine.keychain.delete(self.config.register)?;
+            self.engine.keychain.delete(bucket.config.register)?;
         }
         Ok(ended)
     }
 
-    fn provisioner(&self) -> Result<Box<dyn Provisioner>> {
-        if self.config.role != Role::Owner {
-            return Err(Error::NotOwner);
-        }
-        let admin = self.engine.credential(&self.config)?;
-        Ok((self.engine.provider).provisioner(&self.config.location, &admin)?)
+    fn provisioner(&self, bucket: &InBucket) -> Result<Box<dyn Provisioner>> {
+        bucket.owner_only()?;
+        let admin = self.engine.credential(&bucket.config)?;
+        Ok((self.engine.provider).provisioner(&bucket.config.location, &admin)?)
     }
 }

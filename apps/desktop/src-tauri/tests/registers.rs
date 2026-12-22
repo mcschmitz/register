@@ -43,6 +43,38 @@ fn picked(registers: &Registers, target: FolderFor, folder: PathBuf) -> PathBuf 
 }
 
 #[tokio::test]
+async fn a_register_in_a_synced_folder_stays_closed_and_says_why() {
+    let (storage, home, files) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let folder = files.path().join("Studio");
+    let config = serde_json::json!({
+        "format": 2,
+        "kind": "synced_folder",
+        "register": "01JEMQ5Z1V8QK3D2W6X9Y4T7BN",
+        "name": "Studio",
+        "service": "dropbox",
+        "shared_folder": files.path().join("Dropbox"),
+        "working_folder": folder,
+        "member": {"id": "01JEMQ5Z1V8QK3D2W6X9Y4T7BP", "name": "Mia"},
+    });
+    std::fs::create_dir_all(folder.join(".register")).unwrap();
+    std::fs::write(folder.join(".register/config.json"), config.to_string()).unwrap();
+    std::fs::create_dir_all(home.path().join("app")).unwrap();
+    let listed = serde_json::json!({ "folders": [folder] });
+    std::fs::write(home.path().join("app/registers.json"), listed.to_string()).unwrap();
+
+    let app = computer(storage.path(), home.path());
+
+    let [RegisterEntry::Unavailable { message, .. }] = &app.list()[..] else {
+        panic!("{:?}", app.list());
+    };
+    assert!(message.contains("synced folder"), "{message}");
+}
+
+#[tokio::test]
 async fn reopens_its_registers_and_copes_with_a_moved_folder() {
     let (storage, home, files) = (
         TempDir::new().unwrap(),

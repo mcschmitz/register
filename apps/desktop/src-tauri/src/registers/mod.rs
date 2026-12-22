@@ -286,7 +286,7 @@ impl Registers {
                     entry.folder == old && matches!(entry.state, State::Unavailable(..))
                 })
                 .ok_or_else(Problem::not_open)?;
-            let control = self.start_monitor(&register);
+            let control = self.start_monitor(&register)?;
             entries[index] = Entry {
                 folder: new,
                 state: State::Open {
@@ -335,14 +335,15 @@ impl Registers {
     }
 
     fn entry(&self, folder: PathBuf) -> Entry {
-        let state = match self.engine.open(&folder) {
-            Ok(register) => {
-                let control = self.start_monitor(&register);
-                State::Open {
-                    register: Box::new(register),
-                    control,
-                }
-            }
+        let opened = (self.engine.open(&folder)).and_then(|register| {
+            let control = self.start_monitor(&register)?;
+            Ok((register, control))
+        });
+        let state = match opened {
+            Ok((register, control)) => State::Open {
+                register: Box::new(register),
+                control,
+            },
             Err(e) => {
                 let reason = match e {
                     Error::NotARegister(_) => Unavailable::FolderMissing,
@@ -360,12 +361,12 @@ impl Registers {
 
     /// Puts `register`, opened with new access, in place of the entry for `folder`. The register
     /// that entry had open used the old access; its monitor stops with it.
-    fn reopened(&self, folder: &Path, register: Register) -> RegisterInfo {
+    fn reopened(&self, folder: &Path, register: Register) -> Result<RegisterInfo, Problem> {
         let info = register.info();
         {
             let mut entries = lock(&self.entries);
             if let Some(entry) = entries.iter_mut().find(|entry| entry.folder == folder) {
-                let control = self.start_monitor(&register);
+                let control = self.start_monitor(&register)?;
                 entry.state = State::Open {
                     register: Box::new(register),
                     control,
@@ -373,11 +374,11 @@ impl Registers {
             }
         }
         self.saved();
-        info
+        Ok(info)
     }
 
-    fn add(&self, folder: PathBuf, register: Register) -> RegisterInfo {
-        let control = self.start_monitor(&register);
+    fn add(&self, folder: PathBuf, register: Register) -> Result<RegisterInfo, Problem> {
+        let control = self.start_monitor(&register)?;
         let info = register.info();
         lock(&self.entries).push(Entry {
             folder,
@@ -387,12 +388,12 @@ impl Registers {
             },
         });
         self.saved();
-        info
+        Ok(info)
     }
 
     /// The monitor stops when its [`Control`] is dropped with the entry.
-    fn start_monitor(&self, register: &Register) -> Control {
-        let (monitor, control) = register.monitor(Settings::default());
+    fn start_monitor(&self, register: &Register) -> Result<Control, Error> {
+        let (monitor, control) = register.monitor(Settings::default())?;
         apply_background(&control, *lock(&self.outlets.background));
         let id = register.info().id;
         let outlets = self.outlets.clone();
@@ -419,7 +420,7 @@ impl Registers {
                 }
             }
         }));
-        control
+        Ok(control)
     }
 
     fn saved(&self) {

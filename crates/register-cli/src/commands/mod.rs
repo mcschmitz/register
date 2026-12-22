@@ -47,7 +47,7 @@ async fn on_register(
         | Command::OpenAsOwner { .. } => {}
         Command::Info => projects::info(register, out),
         Command::List => projects::list(register, out).await?,
-        Command::Watch => projects::watch(register, out).await,
+        Command::Watch => projects::watch(register, out).await?,
         Command::Status { project } => projects::status(register, project, out).await?,
         Command::History { project } => projects::history(register, project, out).await?,
         Command::Folders => projects::folders(register, out).await?,

@@ -8,6 +8,7 @@ use ulid::Ulid;
 
 use crate::model::{Author, DeviceId, FORMAT_VERSION, RegisterId};
 use crate::store::RemoteLocation;
+use crate::synced::{self, SyncedConfig};
 
 pub const LOCAL_DIR: &str = ".register";
 const CONFIG_FILE: &str = "config.json";
@@ -58,7 +59,83 @@ pub(crate) fn names_local_dir(name: &str) -> bool {
     numbered && (stem == &letters[..6] || hashed)
 }
 
-/// `.register/config.json` in a register's root folder.
+/// `.register/config.json` in a register's root folder, for either kind of storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalConfig {
+    Bucket(RegisterConfig),
+    SyncedFolder(SyncedConfig),
+}
+
+/// Read first, since the rest depends on it. Configs of registers in a bucket have no `kind`.
+#[derive(Deserialize)]
+struct Header {
+    format: u32,
+    #[serde(default)]
+    kind: Option<serde_json::Value>,
+}
+
+impl LocalConfig {
+    /// Fails as [`RegisterConfig::load`] does while a config is pending.
+    pub fn load(root: &Path) -> Result<Self, AccessError> {
+        match Self::load_pending(root)? {
+            Some(Self::Bucket(pending)) => {
+                return Err(match pending.role {
+                    Role::Owner => AccessError::Unfinished,
+                    Role::Member => AccessError::JoinAgainUnfinished,
+                });
+            }
+            Some(Self::SyncedFolder(_)) => return Err(AccessError::InSyncedFolder),
+            None => {}
+        }
+        Self::read(&RegisterConfig::path(root))?
+            .ok_or_else(|| AccessError::NotARegister(root.to_path_buf()))
+    }
+
+    pub fn load_pending(root: &Path) -> Result<Option<Self>, AccessError> {
+        Self::read(&RegisterConfig::pending_path(root))
+    }
+
+    pub fn register(&self) -> RegisterId {
+        match self {
+            Self::Bucket(config) => config.register,
+            Self::SyncedFolder(config) => config.register,
+        }
+    }
+
+    fn read(path: &Path) -> Result<Option<Self>, AccessError> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let invalid = |source| AccessError::ConfigInvalid {
+            path: path.to_path_buf(),
+            source,
+        };
+        let header: Header = serde_json::from_slice(&bytes).map_err(invalid)?;
+        let Some(kind) = header.kind else {
+            let config: RegisterConfig = serde_json::from_slice(&bytes).map_err(invalid)?;
+            if config.format > FORMAT_VERSION {
+                return Err(AccessError::NewerFormat);
+            }
+            return Ok(Some(Self::Bucket(config)));
+        };
+        if kind != synced::KIND || header.format != synced::FORMAT {
+            return Err(AccessError::NewerFormat);
+        }
+        let config = serde_json::from_slice(&bytes).map_err(invalid)?;
+        Ok(Some(Self::SyncedFolder(config)))
+    }
+
+    fn in_bucket(self) -> Result<RegisterConfig, AccessError> {
+        match self {
+            Self::Bucket(config) => Ok(config),
+            Self::SyncedFolder(_) => Err(AccessError::InSyncedFolder),
+        }
+    }
+}
+
+/// The config of a register in a bucket.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegisterConfig {
     pub format: u32,
@@ -90,41 +167,21 @@ impl RegisterConfig {
     }
 
     /// Fails with [`AccessError::Unfinished`] or [`AccessError::JoinAgainUnfinished`] while a
-    /// pending config waits for confirmation.
+    /// pending config waits for confirmation, and with [`AccessError::InSyncedFolder`] for a
+    /// register in a synced folder.
     pub fn load(root: &Path) -> Result<Self, AccessError> {
-        if let Some(pending) = Self::load_pending(root)? {
-            return Err(match pending.role {
-                Role::Owner => AccessError::Unfinished,
-                Role::Member => AccessError::JoinAgainUnfinished,
-            });
-        }
-        Self::read(&Self::path(root))?.ok_or_else(|| AccessError::NotARegister(root.to_path_buf()))
+        LocalConfig::load(root)?.in_bucket()
     }
 
     pub fn load_pending(root: &Path) -> Result<Option<Self>, AccessError> {
-        Self::read(&Self::pending_path(root))
+        LocalConfig::load_pending(root)?
+            .map(LocalConfig::in_bucket)
+            .transpose()
     }
 
     /// Whether `root` holds a register's config, confirmed or not.
     pub fn exists_in(root: &Path) -> io::Result<bool> {
         Ok(Self::path(root).try_exists()? || Self::pending_path(root).try_exists()?)
-    }
-
-    fn read(path: &Path) -> Result<Option<Self>, AccessError> {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let config: Self =
-            serde_json::from_slice(&bytes).map_err(|source| AccessError::ConfigInvalid {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        if config.format > FORMAT_VERSION {
-            return Err(AccessError::NewerFormat);
-        }
-        Ok(Some(config))
     }
 
     /// Replaces the file atomically.

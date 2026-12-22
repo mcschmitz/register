@@ -11,12 +11,13 @@ use futures::{StreamExt, TryStreamExt, stream};
 use unicode_normalization::UnicodeNormalization;
 
 use super::activity::{Activity, ProjectActivity};
+use super::mode::InBucket;
 use super::view::{
     AddingProject, BackupInfo, ConflictChoice, FileChange, FileProblem, NewFolder, ProjectDetail,
     ProjectList, ProjectStatus, ProjectSummary, StagedContent, UnreadableProject,
     UnreadableVersion, VersionInfo, totals,
 };
-use super::{Error, Register, Result};
+use super::{Error, Operation, Register, Result};
 use crate::access::{LOCAL_DIR, names_local_dir, resolves_into_local_dir};
 use crate::maintenance;
 use crate::model::{FileEntry, ProjectId, RelPath, Version};
@@ -34,14 +35,15 @@ const PARALLEL_PROJECTS: usize = 8;
 impl Register {
     /// Every project, including those in the trash, with its state on this computer.
     pub async fn projects(&self) -> Result<ProjectList> {
-        let list = self.versions.projects().await?;
-        let working = &self.others_working().await?;
+        let bucket = self.bucket(Operation::ViewProjects)?;
+        let list = bucket.versions.projects().await?;
+        let working = &bucket.others_working().await?;
         // Owned ids keep the future `Send`, so applications can run it on any thread.
         let ids: Vec<ProjectId> = list.projects.iter().map(|project| project.id).collect();
         let projects = stream::iter(ids)
             .map(|id| async move {
-                let mut copy = self.versions.working_copy(id).await?;
-                let mut summary = self.summary(&mut copy).await?.0;
+                let mut copy = bucket.versions.working_copy(id).await?;
+                let mut summary = bucket.summary(&mut copy).await?.0;
                 summary.activity = activity_of(working, id);
                 Ok::<_, Error>(summary)
             })
@@ -58,32 +60,19 @@ impl Register {
         Ok(ProjectList {
             projects,
             unreadable,
-            adding: self.adding().await?,
+            adding: bucket.adding().await?,
         })
     }
 
-    /// Settled after the projects were read, so an add whose version 1 was created by an
-    /// earlier attempt shows as the project it is now.
-    async fn adding(&self) -> Result<Vec<AddingProject>> {
-        let adding = self.versions.adding().await?;
-        Ok((adding.into_iter())
-            .map(|adding| AddingProject {
-                id: adding.project,
-                name: adding.folder.nfc().collect(),
-                folder: self.root().join(&adding.folder),
-                message: adding.message,
-            })
-            .collect())
-    }
-
     pub async fn project(&self, project: ProjectId) -> Result<ProjectDetail> {
+        let bucket = self.bucket(Operation::ViewProjects)?;
         let (mut summary, status) = {
-            let mut copy = self.versions.working_copy(project).await?;
-            self.summary(&mut copy).await?
+            let mut copy = bucket.versions.working_copy(project).await?;
+            bucket.summary(&mut copy).await?
         };
         let mut versions = Vec::new();
         let mut unreadable_versions = Vec::new();
-        for entry in self.versions.history(project).await?.into_iter().rev() {
+        for entry in bucket.versions.history(project).await?.into_iter().rev() {
             match entry {
                 HistoryEntry::Version {
                     version,
@@ -105,7 +94,7 @@ impl Register {
                 }),
             }
         }
-        summary.activity = activity_of(&self.others_working().await?, project);
+        summary.activity = activity_of(&bucket.others_working().await?, project);
         if let Some(latest) = versions.first()
             && latest.number == summary.latest.number
         {
@@ -122,30 +111,79 @@ impl Register {
 
     /// Folders directly inside the register that are not projects yet.
     pub async fn new_folders(&self) -> Result<Vec<NewFolder>> {
-        let list = self.versions.projects().await?;
+        let bucket = self.bucket(Operation::AddProject)?;
+        let list = bucket.versions.projects().await?;
         let mut taken: Vec<String> = list.projects.iter().map(|p| p.name.clone()).collect();
-        taken.extend(self.versions.claimed_folders(None).await?);
+        taken.extend(bucket.versions.claimed_folders(None).await?);
         for project in &list.unreadable {
-            let folder = self.versions.working_copy(project.id).await?.folder();
+            let folder = bucket.versions.working_copy(project.id).await?.folder();
             let name = folder.as_deref().and_then(Path::file_name);
             taken.extend(name.and_then(|name| name.to_str()).map(str::to_owned));
         }
-        self.folders_apart_from(taken, None).await
+        bucket.folders_apart_from(taken, None).await
     }
 
     /// Folders directly inside the register that `project`, whose folder is missing, could use
     /// under their own name: neither another project's on this computer nor being added, nor
     /// named like another project. Those holding the project's files come first.
     pub async fn folders_for(&self, project: ProjectId) -> Result<Vec<NewFolder>> {
-        let list = self.versions.projects().await?;
+        let bucket = self.bucket(Operation::CompareFolder)?;
+        let list = bucket.versions.projects().await?;
         let mut taken: Vec<String> = (list.projects.iter())
             .filter(|other| other.id != project && !other.trashed)
             .map(|other| other.name.clone())
             .collect();
-        taken.extend(self.versions.claimed_folders(Some(project)).await?);
-        let mut folders = self.folders_apart_from(taken, Some(project)).await?;
+        taken.extend(bucket.versions.claimed_folders(Some(project)).await?);
+        let mut folders = bucket.folders_apart_from(taken, Some(project)).await?;
         folders.sort_by_key(|folder| folder.missing_project_id != Some(project));
         Ok(folders)
+    }
+
+    /// Oldest first.
+    pub async fn backups(&self) -> Result<Vec<BackupInfo>> {
+        let bucket = self.bucket(Operation::ViewBackups)?;
+        let backups = bucket.versions.backups().await?;
+        Ok(backups.into_iter().map(Into::into).collect())
+    }
+
+    /// Deletes a backup for good.
+    pub async fn remove_backup(&self, id: &str) -> Result<()> {
+        let bucket = self.bucket(Operation::RemoveBackup)?;
+        Ok(bucket.versions.remove_backup(id).await?)
+    }
+
+    pub async fn staged(&self) -> Result<Vec<StagedContent>> {
+        let bucket = self.bucket(Operation::LeftoverDownloads)?;
+        let staged = bucket.versions.staged().await?;
+        Ok((staged.into_iter())
+            .map(|staged| StagedContent {
+                project: staged.project,
+                size_bytes: staged.size,
+                folder: (bucket.root().join(LOCAL_DIR).join("staging"))
+                    .join(staged.project.to_string()),
+            })
+            .collect())
+    }
+
+    pub async fn remove_staged(&self, project: ProjectId) -> Result<()> {
+        let bucket = self.bucket(Operation::LeftoverDownloads)?;
+        Ok(bucket.versions.remove_staged(project).await?)
+    }
+}
+
+impl InBucket {
+    /// Settled after the projects were read, so an add whose version 1 was created by an
+    /// earlier attempt shows as the project it is now.
+    async fn adding(&self) -> Result<Vec<AddingProject>> {
+        let adding = self.versions.adding().await?;
+        Ok((adding.into_iter())
+            .map(|adding| AddingProject {
+                id: adding.project,
+                name: adding.folder.nfc().collect(),
+                folder: self.root().join(&adding.folder),
+                message: adding.message,
+            })
+            .collect())
     }
 
     /// Folders not named like any of `taken`, each marked with the first project whose folder
@@ -188,33 +226,6 @@ impl Register {
             Ok(folders)
         });
         Ok(found.await.map_err(io::Error::other)??)
-    }
-
-    /// Oldest first.
-    pub async fn backups(&self) -> Result<Vec<BackupInfo>> {
-        let backups = self.versions.backups().await?;
-        Ok(backups.into_iter().map(Into::into).collect())
-    }
-
-    /// Deletes a backup for good.
-    pub async fn remove_backup(&self, id: &str) -> Result<()> {
-        Ok(self.versions.remove_backup(id).await?)
-    }
-
-    pub async fn staged(&self) -> Result<Vec<StagedContent>> {
-        let staged = self.versions.staged().await?;
-        Ok((staged.into_iter())
-            .map(|staged| StagedContent {
-                project: staged.project,
-                size_bytes: staged.size,
-                folder: (self.root().join(LOCAL_DIR).join("staging"))
-                    .join(staged.project.to_string()),
-            })
-            .collect())
-    }
-
-    pub async fn remove_staged(&self, project: ProjectId) -> Result<()> {
-        Ok(self.versions.remove_staged(project).await?)
     }
 
     async fn summary(&self, copy: &mut WorkingCopy) -> Result<(ProjectSummary, Status)> {

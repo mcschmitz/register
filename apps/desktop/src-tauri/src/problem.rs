@@ -83,6 +83,10 @@ impl From<Error> for Problem {
                  then try again."
                     .to_owned(),
             ),
+            E::UnavailableInSyncedFolder => (
+                "unsupported",
+                "This isn’t available for a register in a synced folder.".to_owned(),
+            ),
             E::NotJoined | E::PasswordStorageDamaged => (
                 "not-joined",
                 "This computer no longer has access to this register. Ask the owner for a new \

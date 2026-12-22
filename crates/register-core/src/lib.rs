@@ -8,5 +8,6 @@ mod project_folder;
 pub mod provision;
 pub mod scan;
 pub mod store;
+pub mod synced;
 pub mod timestamp;
 pub mod versions;

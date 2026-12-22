@@ -10,7 +10,7 @@ mod wire;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use config::{LOCAL_DIR, RegisterConfig, Role, device_in};
+pub use config::{LOCAL_DIR, LocalConfig, RegisterConfig, Role, device_in};
 pub(crate) use config::{names_local_dir, resolves_into_local_dir};
 pub use invite::{Invite, InviteCode, InviteError};
 pub(crate) use invite::{is_google_issued_key, is_host_label, is_valid_name};
@@ -46,6 +46,8 @@ pub enum AccessError {
     JoinAgainUnfinished,
     #[error("this register was made by a newer version of Register")]
     NewerFormat,
+    #[error("this is not available for a register in a synced folder")]
+    InSyncedFolder,
     #[error("the register settings in {} could not be read", .path.display())]
     ConfigInvalid {
         path: PathBuf,

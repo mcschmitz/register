@@ -187,7 +187,7 @@ async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
     let last = reported.last().unwrap();
     assert_eq!((last.done_files, last.done_bytes), (2, 9));
 
-    let (monitor, control) = alex.monitor(quick());
+    let (monitor, control) = alex.monitor(quick()).unwrap();
     let monitoring = tokio::spawn(monitor.run(|_| {}));
     write(kims, "Song/Song.als", "kim 2");
     write(alexs, "Song/Song.als", "alex 2");
@@ -267,7 +267,7 @@ async fn two_members_add_edit_conflict_restore_trash_and_erase_a_project() {
     assert!(kim.projects().await.unwrap().projects.is_empty());
 
     // Alex's app forgets the project; the folder stays and can be shared as a new project.
-    let (monitor, control) = alex.monitor(quick());
+    let (monitor, control) = alex.monitor(quick()).unwrap();
     let monitoring = tokio::spawn(monitor.run(|_| {}));
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while alex.add("Song", "again", &no_progress).await.is_err() {

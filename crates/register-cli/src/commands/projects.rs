@@ -29,8 +29,8 @@ pub(super) async fn list(register: &Register, out: &Out) -> Outcome {
     Ok(())
 }
 
-pub(super) async fn watch(register: &Register, out: &Out) {
-    let (monitor, _control) = register.monitor(engine::Settings::default());
+pub(super) async fn watch(register: &Register, out: &Out) -> Outcome {
+    let (monitor, _control) = register.monitor(engine::Settings::default())?;
     let json = matches!(out, Out::Json);
     monitor
         .run(move |update| match json {
@@ -38,6 +38,7 @@ pub(super) async fn watch(register: &Register, out: &Out) {
             false => println!("{}", update_text(&update)),
         })
         .await;
+    Ok(())
 }
 
 pub(super) async fn status(register: &Register, project: &str, out: &Out) -> Outcome {
